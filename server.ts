@@ -38,6 +38,7 @@ import {
   CURRICULUM_LEVELS,
   CurriculumLessonSeed,
   DAILY_CURRICULUM_QUOTA_PER_LEVEL,
+  MAX_ON_DEMAND_CURRICULUM_PER_LEVEL,
   isTopicDuplicate,
   registerSeenTopic,
   selectFallbackSeedsForLevel,
@@ -306,11 +307,13 @@ Return strict JSON with:
 });
 
 app.post('/api/lesson/quiz', async (req, res) => {
-  const { lessonId, titleEn, level, textAr } = req.body as {
+  const { lessonId, titleEn, level, textAr, attemptNumber, previousQuestions } = req.body as {
     lessonId?: string;
     titleEn?: string;
     level?: string;
     textAr?: string;
+    attemptNumber?: number;
+    previousQuestions?: string[];
   };
 
   if (!textAr || typeof textAr !== 'string' || !textAr.trim()) {
@@ -318,11 +321,18 @@ app.post('/api/lesson/quiz', async (req, res) => {
   }
 
   const cleanTitle = titleEn?.trim() || 'Arabic Reading Passage';
+  const safeAttempt = Math.max(1, Number(attemptNumber) || 1);
+  const cleanPrevious = Array.isArray(previousQuestions)
+    ? previousQuestions.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).slice(-18)
+    : [];
   const apiKey = getConfiguredApiKey();
 
   if (!apiKey) {
     const payload: LessonQuizResponse = {
-      questions: generateFallbackLessonQuiz(lessonId, textAr, cleanTitle),
+      questions: generateFallbackLessonQuiz(lessonId, textAr, cleanTitle, {
+        attemptNumber: safeAttempt,
+        previousQuestions: cleanPrevious,
+      }),
       source: 'fallback',
       notice: 'Showing built-in comprehension questions for this passage.',
     };
@@ -331,8 +341,18 @@ app.post('/api/lesson/quiz', async (req, res) => {
 
   try {
     const ai = createServerGeminiClient(apiKey);
+    const antiRepeatSection =
+      cleanPrevious.length > 0
+        ? `\n\nPREVIOUSLY ASKED QUESTIONS (DO NOT REPEAT OR REWORD THESE):\n${cleanPrevious
+            .map((q, idx) => `${idx + 1}. ${q}`)
+            .join('\n')}`
+        : '';
 
-    const prompt = `Create exactly 3 multiple-choice reading comprehension questions based strictly on this Arabic passage for a ${level || 'intermediate'} learner.
+    const prompt = `Create exactly 3 multiple-choice reading comprehension questions based strictly on this Arabic passage for a ${level || 'intermediate'} learner.${
+      safeAttempt > 1 || cleanPrevious.length > 0
+        ? ` This is retake attempt #${safeAttempt}: produce 3 COMPLETELY NEW questions targeting different facts, details, vocabulary nuances, or inferences.`
+        : ''
+    }
 
 Passage Title: "${cleanTitle}"
 Arabic Text:
@@ -342,7 +362,7 @@ ${textAr.slice(0, 3000)}
 
 Rules:
 - Each question must test real comprehension of facts, actions, or ideas stated directly in the passage above.
-- Provide questionEn (clear English question), questionAr (Arabic question formatted with Smart Partial Tashkeel), 4 distinct options (concise English answers with key Arabic phrase in parentheses where helpful), correctIndex (0-3), and explanation (1 short sentence quoting or citing the relevant passage detail).`;
+- Provide questionEn (clear English question), questionAr (Arabic question formatted with Smart Partial Tashkeel), 4 distinct options (concise English answers with key Arabic phrase in parentheses where helpful), correctIndex (0-3), and explanation (1 short sentence quoting or citing the relevant passage detail).${antiRepeatSection}`;
 
     const responseSchema = {
       type: Type.OBJECT,
@@ -379,7 +399,7 @@ Rules:
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           systemInstruction:
-            'You are an Arabic reading comprehension assessment designer. Return exactly 3 grounded multiple-choice questions in compact JSON.',
+            'You are an Arabic reading comprehension assessment designer. Return exactly 3 grounded, distinct multiple-choice questions in compact JSON.',
           responseMimeType: 'application/json',
           responseSchema,
         },
@@ -406,8 +426,9 @@ Rules:
       throw new Error('Incomplete quiz returned from Gemini API.');
     }
 
+    const nonce = Date.now().toString(36).slice(-4);
     const questions: LessonQuizQuestion[] = parsed.questions.slice(0, 3).map((q, idx) => ({
-      id: `ai-q-${idx + 1}`,
+      id: `ai-q-${safeAttempt}-${idx + 1}-${nonce}`,
       questionEn: q.questionEn,
       questionAr: applySmartPartialTashkeel(q.questionAr),
       options: q.options.slice(0, 4),
@@ -422,7 +443,10 @@ Rules:
     return res.json(payload);
   } catch {
     const payload: LessonQuizResponse = {
-      questions: generateFallbackLessonQuiz(lessonId, textAr, cleanTitle),
+      questions: generateFallbackLessonQuiz(lessonId, textAr, cleanTitle, {
+        attemptNumber: safeAttempt,
+        previousQuestions: cleanPrevious,
+      }),
       source: 'fallback',
       notice: 'Gemini API is temporarily busy. Showing built-in comprehension questions for this passage.',
     };
@@ -2165,6 +2189,7 @@ app.post('/api/curriculum/daily', async (req, res) => {
     missingCounts?: Partial<Record<ProficiencyLevel, number>>;
     existingTopics?: string[];
     apiKey?: string;
+    onDemand?: boolean;
   };
 
   const dateKey =
@@ -2172,17 +2197,23 @@ app.post('/api/curriculum/daily', async (req, res) => {
       ? body.date
       : getTodayUtcOrLocalDateKey();
 
+  const isOnDemand = Boolean(body.onDemand);
+  const maxAllowedPerLevel = isOnDemand
+    ? MAX_ON_DEMAND_CURRICULUM_PER_LEVEL
+    : DAILY_CURRICULUM_QUOTA_PER_LEVEL;
+  const uniqueSuffix = isOnDemand ? Date.now().toString(36).slice(-4) : undefined;
+
   const missingCounts: Record<ProficiencyLevel, number> = {
     beginner: Math.min(
-      DAILY_CURRICULUM_QUOTA_PER_LEVEL,
+      maxAllowedPerLevel,
       Math.max(0, Number(body.missingCounts?.beginner ?? DAILY_CURRICULUM_QUOTA_PER_LEVEL))
     ),
     intermediate: Math.min(
-      DAILY_CURRICULUM_QUOTA_PER_LEVEL,
+      maxAllowedPerLevel,
       Math.max(0, Number(body.missingCounts?.intermediate ?? DAILY_CURRICULUM_QUOTA_PER_LEVEL))
     ),
     advanced: Math.min(
-      DAILY_CURRICULUM_QUOTA_PER_LEVEL,
+      maxAllowedPerLevel,
       Math.max(0, Number(body.missingCounts?.advanced ?? DAILY_CURRICULUM_QUOTA_PER_LEVEL))
     ),
   };
@@ -2314,7 +2345,12 @@ app.post('/api/curriculum/daily', async (req, res) => {
               registerSeenTopic(candidateSeed, seenTopics);
               filledCounts[lvl] += 1;
               generatedLessons.push(
-                buildDailyCurriculumDraftLesson(candidateSeed, dateKey, filledCounts[lvl])
+                buildDailyCurriculumDraftLesson(
+                  candidateSeed,
+                  dateKey,
+                  filledCounts[lvl],
+                  uniqueSuffix
+                )
               );
             }
             source = 'gemini';
@@ -2335,7 +2371,7 @@ app.post('/api/curriculum/daily', async (req, res) => {
     notice = 'Gemini API key not configured on server; curated Arabic bank used for today’s drafts.';
   }
 
-  // Ensure every requested level reaches DAILY_CURRICULUM_QUOTA_PER_LEVEL (4) unique lessons/day even if Gemini skipped a duplicate or returned 503
+  // Ensure every requested level reaches its requested quota without duplicates even if Gemini skipped a duplicate or returned 503
   for (const level of CURRICULUM_LEVELS) {
     const remaining = Math.max(0, missingCounts[level] - filledCounts[level]);
     if (remaining > 0) {
@@ -2343,18 +2379,20 @@ app.post('/api/curriculum/daily', async (req, res) => {
       backupSeeds.forEach((seed) => {
         filledCounts[level] += 1;
         generatedLessons.push(
-          buildDailyCurriculumDraftLesson(seed, dateKey, filledCounts[level])
+          buildDailyCurriculumDraftLesson(seed, dateKey, filledCounts[level], uniqueSuffix)
         );
       });
     }
   }
 
-  dailyCurriculumMemoryCache.set(dateKey, {
-    date: dateKey,
-    lessons: generatedLessons,
-    source,
-    modelUsed,
-  });
+  if (!isOnDemand) {
+    dailyCurriculumMemoryCache.set(dateKey, {
+      date: dateKey,
+      lessons: generatedLessons,
+      source,
+      modelUsed,
+    });
+  }
 
   return res.json({
     ok: true,

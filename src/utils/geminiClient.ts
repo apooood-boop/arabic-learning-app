@@ -5,6 +5,7 @@ import {
 } from '../data/fallbackLexicon';
 import { generateFallbackLessonQuiz } from '../data/lessonQuizzes';
 import type {
+  FreeSpeechEvaluation,
   GeneratedConversation,
   GeneratedExam,
   LessonContentType,
@@ -14,6 +15,7 @@ import type {
   TranscriptSegment,
   WordAnalysis,
 } from '../types/arabic';
+import { buildFallbackFreeSpeechEvaluation } from './arabicSpeechEval';
 import {
   applySmartPartialTashkeel,
   extractYouTubeVideoId,
@@ -974,16 +976,31 @@ export async function generateLessonQuizClient(params: {
   titleEn?: string;
   textAr: string;
   level?: ProficiencyLevel;
+  attemptNumber?: number;
+  previousQuestions?: string[];
+  bypassCache?: boolean;
 }): Promise<LessonQuizResponse> {
   const cleanTitle = params.titleEn?.trim() || 'Arabic Reading Passage';
+  const attemptNumber = Math.max(1, params.attemptNumber ?? 1);
+  const previousQuestions = (params.previousQuestions || [])
+    .map((q) => q.trim())
+    .filter(Boolean)
+    .slice(-18);
+  const isRetake = attemptNumber > 1 || previousQuestions.length > 0 || Boolean(params.bypassCache);
+
   const cacheKey = `quiz::${params.level || 'intermediate'}::${params.lessonId || ''}::${normalizePhraseCacheKey(params.textAr).slice(0, 220)}`;
-  const cached = getCachedGeminiResult<LessonQuizResponse>(cacheKey);
-  if (cached) {
-    return cached;
+  if (!isRetake) {
+    const cached = getCachedGeminiResult<LessonQuizResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
   }
 
   const fallbackPayload: LessonQuizResponse = {
-    questions: generateFallbackLessonQuiz(params.lessonId, params.textAr, cleanTitle),
+    questions: generateFallbackLessonQuiz(params.lessonId, params.textAr, cleanTitle, {
+      attemptNumber,
+      previousQuestions,
+    }),
     source: 'fallback',
     notice: getActiveQuotaNotice() || 'Built-in comprehension questions for this passage.',
   };
@@ -993,7 +1010,18 @@ export async function generateLessonQuizClient(params: {
     return fallbackPayload;
   }
 
-  const prompt = `Create exactly 3 multiple-choice reading comprehension questions based strictly on this Arabic passage for a ${params.level || 'intermediate'} learner.
+  const antiRepeatSection =
+    previousQuestions.length > 0
+      ? `\n\nPREVIOUSLY ASKED QUESTIONS (DO NOT REPEAT, REWORD, OR TEST THE SAME DETAIL AS THESE):\n${previousQuestions
+          .map((q, idx) => `${idx + 1}. ${q}`)
+          .join('\n')}`
+      : '';
+
+  const prompt = `Create exactly 3 multiple-choice reading comprehension questions based strictly on this Arabic passage for a ${params.level || 'intermediate'} learner.${
+    isRetake
+      ? ` This is retake attempt #${attemptNumber}: generate 3 COMPLETELY FRESH, distinct questions targeting different sentences, actions, details, vocabulary meanings, or inferences from the passage.`
+      : ''
+  }
 
 Passage Title: "${cleanTitle}"
 Arabic Text:
@@ -1003,7 +1031,7 @@ ${params.textAr.slice(0, 3000)}
 
 Rules:
 - Each question must test real comprehension of facts, actions, or ideas stated directly in the passage above.
-- Provide questionEn (clear English question), questionAr (Arabic question formatted with Smart Partial Tashkeel), 4 distinct options (concise English answers with key Arabic phrase in parentheses where helpful), correctIndex (0-3), and explanation (1 short sentence quoting or citing the relevant passage detail).`;
+- Provide questionEn (clear English question), questionAr (Arabic question formatted with Smart Partial Tashkeel), 4 distinct options (concise English answers with key Arabic phrase in parentheses where helpful), correctIndex (0-3), and explanation (1 short sentence quoting or citing the relevant passage detail).${antiRepeatSection}`;
 
   const parsed = await generateGeminiJson<{
     questions?: Array<{
@@ -1016,7 +1044,7 @@ Rules:
   }>({
     prompt,
     systemInstruction:
-      'You are an Arabic reading comprehension assessment designer. Return exactly 3 grounded multiple-choice questions in compact JSON.',
+      'You are an Arabic reading comprehension assessment designer. Return exactly 3 grounded, distinct multiple-choice questions in compact JSON.',
     timeoutMs: GEMINI_FETCH_TIMEOUT_MS,
     responseSchema: {
       type: 'OBJECT',
@@ -1047,6 +1075,7 @@ Rules:
     return fallbackPayload;
   }
 
+  const nonce = Date.now().toString(36).slice(-4);
   const sanitized: LessonQuizQuestion[] = parsed.questions.slice(0, 3).map((q, idx) => {
     const options =
       Array.isArray(q.options) && q.options.length >= 2
@@ -1057,7 +1086,7 @@ Rules:
         ? q.correctIndex
         : 0;
     return {
-      id: `ai-q-${idx + 1}`,
+      id: `ai-q-${attemptNumber}-${idx + 1}-${nonce}`,
       questionEn: q.questionEn || 'What does the passage describe?',
       questionAr: applySmartPartialTashkeel(q.questionAr || ''),
       options,
@@ -1070,7 +1099,9 @@ Rules:
     questions: sanitized,
     source: 'gemini',
   };
-  setCachedGeminiResult(cacheKey, quizResult);
+  if (!isRetake) {
+    setCachedGeminiResult(cacheKey, quizResult);
+  }
   return quizResult;
 }
 
@@ -1590,6 +1621,154 @@ Requirements:
   };
   setCachedGeminiResult(cacheKey, convResult);
   return convResult;
+}
+
+export async function evaluateFreeArabicSpeechClient(params: {
+  transcript: string;
+  level: ProficiencyLevel;
+}): Promise<FreeSpeechEvaluation> {
+  const cleanTranscript = params.transcript.trim();
+  if (!cleanTranscript) {
+    return buildFallbackFreeSpeechEvaluation('');
+  }
+
+  const cacheKey = `freespeech::${params.level}::${normalizePhraseCacheKey(cleanTranscript).slice(0, 260)}`;
+  const cached = getCachedGeminiResult<FreeSpeechEvaluation>(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const apiKey = getClientGeminiApiKey();
+  if (!apiKey || Date.now() < getCooldownUntil()) {
+    return buildFallbackFreeSpeechEvaluation(cleanTranscript, getActiveQuotaNotice() || undefined);
+  }
+
+  const prompt = `A ${params.level} learner spoke freely in Arabic and their speech-to-text transcript is below.
+Transcribed Arabic speech:
+"${cleanTranscript}"
+
+Evaluate this spoken Arabic in a light, warm, encouraging way without nitpicking minor details or over-correcting fine sentences.
+
+Strict Rules:
+1. clarityScore (integer 0-100): Assess overall speech clarity and comprehensibility fairly. Give 85-98 if the message is easily understood.
+2. encouragementAr & encouragementEn: 1-2 warm, encouraging sentences praising what they communicated.
+3. pronunciationIssues: Highlight ONLY words that genuinely appear garbled, unclear, misheard due to sound confusion (e.g., ص/س, ط/ت, ح/هـ, ع/أ), or clearly mispronounced. If all words are clear and reasonable, return an EMPTY array []. Do NOT invent tiny spelling/diacritic complaints.
+4. sentenceSuggestions: Inspect the sentences. ONLY include sentences that have clear grammatical/syntactic errors or noticeably unnatural/non-communicative phrasing. Provide the learner's original sentence (originalAr), a natural communicative Arabic alternative (naturalAlternativeAr with Smart Partial Tashkeel), and a brief, kind explanation (explanationAr, explanationEn). Leave well-formed, natural sentences completely UNTOUCHED (if all sentences are already fine, return an EMPTY array []).`;
+
+  const parsed = await generateGeminiJson<{
+    clarityScore?: number;
+    encouragementAr?: string;
+    encouragementEn?: string;
+    pronunciationIssues?: Array<{
+      spokenWordAr?: string;
+      targetWordAr?: string;
+      noteAr?: string;
+      noteEn?: string;
+    }>;
+    sentenceSuggestions?: Array<{
+      originalAr?: string;
+      naturalAlternativeAr?: string;
+      explanationAr?: string;
+      explanationEn?: string;
+    }>;
+  }>({
+    prompt,
+    systemInstruction:
+      'You are a supportive, balanced Arabic speaking coach. Never nitpick minor harakat, missing punctuation, or perfectly understandable Arabic sentences. Only surface genuinely unclear words and clearly ungrammatical/unnatural sentences.',
+    timeoutMs: GEMINI_FETCH_TIMEOUT_MS,
+    responseSchema: {
+      type: 'OBJECT',
+      properties: {
+        clarityScore: { type: 'INTEGER' },
+        encouragementAr: { type: 'STRING' },
+        encouragementEn: { type: 'STRING' },
+        pronunciationIssues: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              spokenWordAr: { type: 'STRING' },
+              targetWordAr: { type: 'STRING' },
+              noteAr: { type: 'STRING' },
+              noteEn: { type: 'STRING' },
+            },
+            required: ['spokenWordAr', 'targetWordAr', 'noteAr', 'noteEn'],
+          },
+        },
+        sentenceSuggestions: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              originalAr: { type: 'STRING' },
+              naturalAlternativeAr: { type: 'STRING' },
+              explanationAr: { type: 'STRING' },
+              explanationEn: { type: 'STRING' },
+            },
+            required: ['originalAr', 'naturalAlternativeAr', 'explanationAr', 'explanationEn'],
+          },
+        },
+      },
+      required: [
+        'clarityScore',
+        'encouragementAr',
+        'encouragementEn',
+        'pronunciationIssues',
+        'sentenceSuggestions',
+      ],
+    },
+  });
+
+  if (!parsed || typeof parsed.clarityScore !== 'number') {
+    return buildFallbackFreeSpeechEvaluation(cleanTranscript);
+  }
+
+  const sanitizedIssues = Array.isArray(parsed.pronunciationIssues)
+    ? parsed.pronunciationIssues
+        .filter((item) => item.spokenWordAr?.trim() && item.targetWordAr?.trim())
+        .slice(0, 6)
+        .map((item) => ({
+          spokenWordAr: item.spokenWordAr!.trim(),
+          targetWordAr: applySmartPartialTashkeel(item.targetWordAr!.trim()),
+          noteAr: item.noteAr?.trim() || 'انتبه لمخرج هذه الكلمة بوضوح.',
+          noteEn: item.noteEn?.trim() || 'Listen to the target pronunciation for clarity.',
+        }))
+    : [];
+
+  const sanitizedSentences = Array.isArray(parsed.sentenceSuggestions)
+    ? parsed.sentenceSuggestions
+        .filter((item) => {
+          const orig = item.originalAr?.trim() || '';
+          const alt = item.naturalAlternativeAr?.trim() || '';
+          if (!orig || !alt) return false;
+          // Guard against nitpicking trivial harakat-only rewrites
+          return stripTashkeel(orig) !== stripTashkeel(alt);
+        })
+        .slice(0, 5)
+        .map((item) => ({
+          originalAr: item.originalAr!.trim(),
+          naturalAlternativeAr: applySmartPartialTashkeel(item.naturalAlternativeAr!.trim()),
+          explanationAr: item.explanationAr?.trim() || 'صياغة أكثر سلاسة ووضوحاً.',
+          explanationEn: item.explanationEn?.trim() || 'More natural everyday phrasing.',
+        }))
+    : [];
+
+  const result: FreeSpeechEvaluation = {
+    transcriptAr: applySmartPartialTashkeel(cleanTranscript),
+    clarityScore: Math.max(40, Math.min(100, Math.round(parsed.clarityScore))),
+    encouragementAr:
+      parsed.encouragementAr?.trim() ||
+      'أحسنت! حديثك واضح ويعبّر عن فكرتك بشكل جميل.',
+    encouragementEn:
+      parsed.encouragementEn?.trim() ||
+      'Well done! You expressed your thoughts clearly in Arabic.',
+    pronunciationIssues: sanitizedIssues,
+    sentenceSuggestions: sanitizedSentences,
+    source: 'gemini',
+  };
+
+  setCachedGeminiResult(cacheKey, result);
+  return result;
 }
 
 function sanitizeExtractedArabicOnlyText(rawText: string): string {

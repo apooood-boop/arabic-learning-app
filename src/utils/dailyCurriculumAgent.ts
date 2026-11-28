@@ -4,6 +4,7 @@ import {
   CURRICULUM_LEVELS,
   DAILY_CURRICULUM_QUOTA_PER_LEVEL,
   isTopicDuplicate,
+  MAX_ON_DEMAND_CURRICULUM_PER_LEVEL,
   registerSeenTopic,
   selectFallbackSeedsForLevel,
 } from '../data/dailyCurriculumBank';
@@ -14,6 +15,7 @@ import { isSupabaseConfigured } from './supabaseClient';
 import { upsertLessonsBatchToCloud } from './supabaseSync';
 
 const DAILY_CURRICULUM_LAST_RUN_KEY = 'qalam_daily_curriculum_last_run_v1';
+const RECENT_CURRICULUM_TOPICS_KEY = 'qalam_recent_curriculum_topics_v1';
 
 function getLocalDateKey(): string {
   const now = new Date();
@@ -82,14 +84,49 @@ export function markDailyCurriculumRanForDate(dateKey: string): void {
   }
 }
 
+function loadRecentGeneratedTopicStrings(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_CURRICULUM_TOPICS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentGeneratedTopics(lessons: Lesson[]): void {
+  if (typeof window === 'undefined' || lessons.length === 0) return;
+  try {
+    const existing = loadRecentGeneratedTopicStrings();
+    const freshEntries: string[] = [];
+    for (const lesson of lessons) {
+      if (lesson.topicKey) freshEntries.push(lesson.topicKey);
+      if (lesson.titleEn) freshEntries.push(lesson.titleEn);
+      if (lesson.titleAr) freshEntries.push(lesson.titleAr);
+    }
+    const merged = Array.from(new Set([...freshEntries, ...existing])).slice(0, 150);
+    window.localStorage.setItem(RECENT_CURRICULUM_TOPICS_KEY, JSON.stringify(merged));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function collectExistingTopicStrings(lessons: Lesson[]): string[] {
+  const ordered = [...lessons, ...SAMPLE_LESSONS];
   const topics: string[] = [];
-  for (const lesson of [...SAMPLE_LESSONS, ...lessons]) {
+  for (const lesson of ordered) {
     if (lesson.topicKey) topics.push(lesson.topicKey);
     if (lesson.titleEn) topics.push(lesson.titleEn);
     if (lesson.titleAr) topics.push(lesson.titleAr);
   }
-  return topics;
+  for (const recent of loadRecentGeneratedTopicStrings()) {
+    topics.push(recent);
+  }
+  return Array.from(new Set(topics));
 }
 
 function normalizeDraftLessons(lessons: Lesson[]): Lesson[] {
@@ -103,6 +140,151 @@ function normalizeDraftLessons(lessons: Lesson[]): Lesson[] {
     authorId: 'system-curriculum-agent',
     authorRole: 'admin',
   }));
+}
+
+async function requestCurriculumDraftsFromApi(params: {
+  dateKey: string;
+  requestedCounts: Record<ProficiencyLevel, number>;
+  existingLessons: Lesson[];
+  currentUser: AuthUser | null;
+  onDemand: boolean;
+}): Promise<{
+  drafts: Lesson[];
+  source: 'gemini' | 'curated-fallback';
+  modelUsed?: string;
+  notice?: string;
+}> {
+  const existingTopics = collectExistingTopicStrings(params.existingLessons);
+  const seenTopics = buildExistingTopicSet(existingTopics);
+  const apiKey = getClientGeminiApiKey() || undefined;
+  const uniqueSuffix = params.onDemand ? Date.now().toString(36).slice(-4) : undefined;
+
+  // Compute slot offsets so new on-demand drafts for the same date/level never reuse slot IDs
+  const existingCountsForDate: Record<ProficiencyLevel, number> = {
+    beginner: 0,
+    intermediate: 0,
+    advanced: 0,
+  };
+  for (const lesson of params.existingLessons) {
+    if (lesson.isDailyCurriculum && lesson.curriculumDate === params.dateKey) {
+      existingCountsForDate[lesson.level] = (existingCountsForDate[lesson.level] || 0) + 1;
+    }
+  }
+
+  let generatedDrafts: Lesson[] = [];
+  let source: 'gemini' | 'curated-fallback' = 'curated-fallback';
+  let modelUsed: string | undefined;
+  let notice: string | undefined;
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(
+      () => controller.abort(new DOMException('Curriculum request timed out', 'TimeoutError')),
+      50000
+    );
+
+    let response: Response;
+    try {
+      response = await fetch('/api/curriculum/daily', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: params.dateKey,
+          missingCounts: params.requestedCounts,
+          existingTopics,
+          apiKey,
+          onDemand: params.onDemand,
+        }),
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+
+    if (response.ok) {
+      const data = (await response.json()) as {
+        ok?: boolean;
+        lessons?: Lesson[];
+        source?: 'gemini' | 'curated-fallback';
+        modelUsed?: string;
+        notice?: string;
+      };
+
+      if (Array.isArray(data.lessons) && data.lessons.length > 0) {
+        const accepted: Lesson[] = [];
+        const acceptedCounts: Record<ProficiencyLevel, number> = {
+          beginner: 0,
+          intermediate: 0,
+          advanced: 0,
+        };
+
+        const existingIds = new Set(params.existingLessons.map((l) => l.id));
+
+        for (const rawLesson of data.lessons) {
+          const lvl = rawLesson.level;
+          if (!CURRICULUM_LEVELS.includes(lvl)) continue;
+          if (acceptedCounts[lvl] >= params.requestedCounts[lvl]) continue;
+          if (isTopicDuplicate(rawLesson, seenTopics)) continue;
+
+          registerSeenTopic(rawLesson, seenTopics);
+          acceptedCounts[lvl] += 1;
+
+          const safeId =
+            !rawLesson.id || existingIds.has(rawLesson.id)
+              ? `daily-${params.dateKey}-${lvl}-${existingCountsForDate[lvl] + acceptedCounts[lvl]}-${Date.now().toString(36).slice(-4)}`
+              : rawLesson.id;
+
+          accepted.push({
+            ...rawLesson,
+            id: safeId,
+          });
+        }
+
+        generatedDrafts = normalizeDraftLessons(accepted);
+        source = data.source || 'gemini';
+        modelUsed = data.modelUsed;
+        notice = data.notice;
+      }
+    } else {
+      notice = `Curriculum endpoint returned HTTP ${response.status}; using curated Arabic bank.`;
+    }
+  } catch (err) {
+    console.warn('[Qalam Curriculum Agent] Curriculum endpoint error, using local curated bank:', err);
+    notice = 'Live AI curriculum service busy; drafted lessons from curated Arabic bank.';
+  }
+
+  // Fill any remaining requested slots locally without duplicating existing DB/recent topics
+  for (const level of CURRICULUM_LEVELS) {
+    const currentlyFilled = generatedDrafts.filter((l) => l.level === level).length;
+    const remaining = Math.max(0, params.requestedCounts[level] - currentlyFilled);
+    if (remaining > 0) {
+      const seeds = selectFallbackSeedsForLevel(level, remaining, seenTopics, params.dateKey);
+      seeds.forEach((seed, idx) => {
+        generatedDrafts.push(
+          buildDailyCurriculumDraftLesson(
+            seed,
+            params.dateKey,
+            existingCountsForDate[level] + currentlyFilled + idx + 1,
+            uniqueSuffix
+          )
+        );
+      });
+    }
+  }
+
+  generatedDrafts = normalizeDraftLessons(generatedDrafts);
+  saveRecentGeneratedTopics(generatedDrafts);
+
+  if (generatedDrafts.length > 0 && isSupabaseConfigured()) {
+    await upsertLessonsBatchToCloud(params.currentUser, generatedDrafts);
+  }
+
+  return {
+    drafts: generatedDrafts,
+    source,
+    modelUsed,
+    notice,
+  };
 }
 
 let inFlightDailyRun: Promise<DailyCurriculumRunResult> | null = null;
@@ -146,99 +328,13 @@ export async function runDailyCurriculumAgent(options: {
   }
 
   inFlightDailyRun = (async (): Promise<DailyCurriculumRunResult> => {
-    const existingTopics = collectExistingTopicStrings(options.existingLessons);
-    const seenTopics = buildExistingTopicSet(existingTopics);
-    const apiKey = getClientGeminiApiKey() || undefined;
-
-    let generatedDrafts: Lesson[] = [];
-    let source: 'gemini' | 'curated-fallback' = 'curated-fallback';
-    let modelUsed: string | undefined;
-    let notice: string | undefined;
-
-    try {
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(
-        () => controller.abort(new DOMException('Curriculum request timed out', 'TimeoutError')),
-        45000
-      );
-
-      let response: Response;
-      try {
-        response = await fetch('/api/curriculum/daily', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            date: dateKey,
-            missingCounts,
-            existingTopics,
-            apiKey,
-          }),
-          signal: controller.signal,
-        });
-      } finally {
-        window.clearTimeout(timeoutId);
-      }
-
-      if (response.ok) {
-        const data = (await response.json()) as {
-          ok?: boolean;
-          lessons?: Lesson[];
-          source?: 'gemini' | 'curated-fallback';
-          modelUsed?: string;
-          notice?: string;
-        };
-
-        if (Array.isArray(data.lessons) && data.lessons.length > 0) {
-          const accepted: Lesson[] = [];
-          const acceptedCounts: Record<ProficiencyLevel, number> = {
-            beginner: 0,
-            intermediate: 0,
-            advanced: 0,
-          };
-
-          for (const rawLesson of data.lessons) {
-            const lvl = rawLesson.level;
-            if (!CURRICULUM_LEVELS.includes(lvl)) continue;
-            if (acceptedCounts[lvl] >= missingCounts[lvl]) continue;
-            if (isTopicDuplicate(rawLesson, seenTopics)) continue;
-
-            registerSeenTopic(rawLesson, seenTopics);
-            acceptedCounts[lvl] += 1;
-            accepted.push(rawLesson);
-          }
-
-          generatedDrafts = normalizeDraftLessons(accepted);
-          source = data.source || 'gemini';
-          modelUsed = data.modelUsed;
-          notice = data.notice;
-        }
-      } else {
-        notice = `Curriculum endpoint returned HTTP ${response.status}; using curated curriculum bank.`;
-      }
-    } catch (err) {
-      console.warn('[Qalam Curriculum Agent] Daily curriculum endpoint error, using local curated bank:', err);
-      notice = 'Live AI curriculum service busy; drafted lessons from curated Arabic bank.';
-    }
-
-    // Fill any remaining missing slots cleanly without duplicates
-    for (const level of CURRICULUM_LEVELS) {
-      const currentlyFilled = generatedDrafts.filter((l) => l.level === level).length;
-      const remaining = Math.max(0, missingCounts[level] - currentlyFilled);
-      if (remaining > 0) {
-        const seeds = selectFallbackSeedsForLevel(level, remaining, seenTopics, dateKey);
-        seeds.forEach((seed, idx) => {
-          generatedDrafts.push(
-            buildDailyCurriculumDraftLesson(seed, dateKey, currentlyFilled + idx + 1)
-          );
-        });
-      }
-    }
-
-    generatedDrafts = normalizeDraftLessons(generatedDrafts);
-
-    if (generatedDrafts.length > 0 && isSupabaseConfigured()) {
-      await upsertLessonsBatchToCloud(options.currentUser, generatedDrafts);
-    }
+    const result = await requestCurriculumDraftsFromApi({
+      dateKey,
+      requestedCounts: missingCounts,
+      existingLessons: options.existingLessons,
+      currentUser: options.currentUser,
+      onDemand: false,
+    });
 
     markDailyCurriculumRanForDate(dateKey);
 
@@ -246,10 +342,10 @@ export async function runDailyCurriculumAgent(options: {
       ok: true,
       date: dateKey,
       skipped: false,
-      addedLessons: generatedDrafts,
-      source,
-      modelUsed,
-      notice,
+      addedLessons: result.drafts,
+      source: result.source,
+      modelUsed: result.modelUsed,
+      notice: result.notice,
     };
   })();
 
@@ -258,4 +354,46 @@ export async function runDailyCurriculumAgent(options: {
   } finally {
     inFlightDailyRun = null;
   }
+}
+
+export async function runOnDemandCurriculumAgent(options: {
+  targetLevel: 'all' | ProficiencyLevel;
+  count: number;
+  existingLessons: Lesson[];
+  currentUser: AuthUser | null;
+  dateKey?: string;
+}): Promise<DailyCurriculumRunResult> {
+  const dateKey = options.dateKey || getLocalDateKey();
+  const safeCount = Math.min(
+    MAX_ON_DEMAND_CURRICULUM_PER_LEVEL,
+    Math.max(1, Math.round(options.count || 1))
+  );
+
+  const requestedCounts: Record<ProficiencyLevel, number> = {
+    beginner: options.targetLevel === 'all' || options.targetLevel === 'beginner' ? safeCount : 0,
+    intermediate:
+      options.targetLevel === 'all' || options.targetLevel === 'intermediate' ? safeCount : 0,
+    advanced: options.targetLevel === 'all' || options.targetLevel === 'advanced' ? safeCount : 0,
+  };
+
+  const result = await requestCurriculumDraftsFromApi({
+    dateKey,
+    requestedCounts,
+    existingLessons: options.existingLessons,
+    currentUser: options.currentUser,
+    onDemand: true,
+  });
+
+  return {
+    ok: true,
+    date: dateKey,
+    skipped: result.drafts.length === 0,
+    addedLessons: result.drafts,
+    source: result.drafts.length > 0 ? result.source : 'skipped',
+    modelUsed: result.modelUsed,
+    notice:
+      result.drafts.length === 0
+        ? 'No fresh unique topics remained for that selection; try another level or add custom topics.'
+        : result.notice,
+  };
 }

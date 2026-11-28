@@ -6,6 +6,7 @@ import {
   CurriculumLessonSeed,
   DAILY_CURRICULUM_QUOTA_PER_LEVEL,
   isTopicDuplicate,
+  MAX_ON_DEMAND_CURRICULUM_PER_LEVEL,
   registerSeenTopic,
   selectFallbackSeedsForLevel,
 } from './src/data/dailyCurriculumBank';
@@ -72,6 +73,7 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
   missingCounts: Record<ProficiencyLevel, number>;
   existingTopics: string[];
   clientApiKey?: string;
+  uniqueSuffix?: string;
 }): Promise<{
   date: string;
   lessons: Lesson[];
@@ -180,7 +182,12 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
               registerSeenTopic(seed, seenTopics);
               filledCounts[lvl] += 1;
               generatedLessons.push(
-                buildDailyCurriculumDraftLesson(seed, dateKey, filledCounts[lvl])
+                buildDailyCurriculumDraftLesson(
+                  seed,
+                  dateKey,
+                  filledCounts[lvl],
+                  params.uniqueSuffix
+                )
               );
             }
             source = 'gemini';
@@ -206,7 +213,7 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
       seeds.forEach((seed) => {
         filledCounts[level] += 1;
         generatedLessons.push(
-          buildDailyCurriculumDraftLesson(seed, dateKey, filledCounts[level])
+          buildDailyCurriculumDraftLesson(seed, dateKey, filledCounts[level], params.uniqueSuffix)
         );
       });
     }
@@ -306,6 +313,7 @@ export default {
         missingCounts?: Partial<Record<ProficiencyLevel, number>>;
         existingTopics?: string[];
         apiKey?: string;
+        onDemand?: boolean;
       } = {};
       try {
         const parsed = (await request.json()) as unknown;
@@ -321,17 +329,22 @@ export default {
           ? body.date
           : getDateKey();
 
+      const isOnDemand = Boolean(body.onDemand);
+      const maxAllowedPerLevel = isOnDemand
+        ? MAX_ON_DEMAND_CURRICULUM_PER_LEVEL
+        : DAILY_CURRICULUM_QUOTA_PER_LEVEL;
+
       const missingCounts: Record<ProficiencyLevel, number> = {
         beginner: Math.min(
-          DAILY_CURRICULUM_QUOTA_PER_LEVEL,
+          maxAllowedPerLevel,
           Math.max(0, Number(body.missingCounts?.beginner ?? DAILY_CURRICULUM_QUOTA_PER_LEVEL))
         ),
         intermediate: Math.min(
-          DAILY_CURRICULUM_QUOTA_PER_LEVEL,
+          maxAllowedPerLevel,
           Math.max(0, Number(body.missingCounts?.intermediate ?? DAILY_CURRICULUM_QUOTA_PER_LEVEL))
         ),
         advanced: Math.min(
-          DAILY_CURRICULUM_QUOTA_PER_LEVEL,
+          maxAllowedPerLevel,
           Math.max(0, Number(body.missingCounts?.advanced ?? DAILY_CURRICULUM_QUOTA_PER_LEVEL))
         ),
       };
@@ -346,6 +359,7 @@ export default {
         missingCounts,
         existingTopics,
         clientApiKey: body.apiKey,
+        uniqueSuffix: isOnDemand ? Date.now().toString(36).slice(-4) : undefined,
       });
 
       return jsonResponse({

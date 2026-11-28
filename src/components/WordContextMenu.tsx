@@ -73,7 +73,7 @@ export function WordContextMenu({
         onClose();
       }
     };
-    const handleClickOutside = (e: MouseEvent) => {
+    const handleClickOutside = (e: MouseEvent | globalThis.PointerEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         const target = e.target as HTMLElement | null;
         if (target?.dataset?.arabicWord === 'true') return;
@@ -83,9 +83,11 @@ export function WordContextMenu({
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('pointerdown', handleClickOutside);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('pointerdown', handleClickOutside);
     };
   }, [selection, onClose]);
 
@@ -227,7 +229,7 @@ export function WordContextMenu({
         <div
           aria-hidden="true"
           onClick={onClose}
-          className="fixed inset-0 z-40 bg-[#182111]/45 backdrop-blur-[1px]"
+          className="fixed inset-0 z-40 bg-[#182111]/45 backdrop-blur-[1px] cursor-pointer touch-manipulation"
         />
       )}
       <div
@@ -237,7 +239,7 @@ export function WordContextMenu({
         style={isMobileSheet ? undefined : desktopPositionStyle}
         className={
           isMobileSheet
-            ? 'animate-popover-in fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-[#DCE5D3] bg-[#FAFBF8]/98 backdrop-blur-md shadow-2xl shadow-[#182111]/25 max-h-[85dvh] flex flex-col overflow-hidden'
+            ? 'animate-popover-in fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-[#DCE5D3] bg-[#FAFBF8]/98 backdrop-blur-md shadow-2xl shadow-[#182111]/25 max-h-[68vh] supports-[height:68dvh]:max-h-[68dvh] flex flex-col overflow-hidden'
             : 'animate-popover-in z-50 rounded-2xl border border-[#DCE5D3] bg-white/98 backdrop-blur-md shadow-2xl shadow-[#182111]/18 flex flex-col overflow-hidden'
         }
       >

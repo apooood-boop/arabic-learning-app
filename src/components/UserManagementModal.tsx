@@ -94,6 +94,10 @@ interface UserManagementModalProps {
   onEditDraft?: (updatedLesson: Lesson) => void;
   onDeleteDraft?: (lessonId: string) => void;
   onGenerateDailyDrafts?: () => Promise<void>;
+  onGenerateMoreDrafts?: (options: {
+    targetLevel: 'all' | ProficiencyLevel;
+    count: number;
+  }) => Promise<void>;
   generatingDailyDrafts?: boolean;
   dailyCurriculumNotice?: string | null;
   onVocabRepaired: (nextCards: VocabCard[]) => void;
@@ -126,6 +130,7 @@ export function UserManagementModal({
   onEditDraft,
   onDeleteDraft,
   onGenerateDailyDrafts,
+  onGenerateMoreDrafts,
   generatingDailyDrafts = false,
   dailyCurriculumNotice,
   onVocabRepaired,
@@ -135,6 +140,8 @@ export function UserManagementModal({
 }: UserManagementModalProps) {
   const [activeAdminTab, setActiveAdminTab] = useState<AdminTab>('users');
   const [draftLevelFilter, setDraftLevelFilter] = useState<'all' | ProficiencyLevel>('all');
+  const [moreTargetLevel, setMoreTargetLevel] = useState<'all' | ProficiencyLevel>('all');
+  const [moreCount, setMoreCount] = useState<number>(1);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [draftTitleArInput, setDraftTitleArInput] = useState('');
   const [draftTitleEnInput, setDraftTitleEnInput] = useState('');
@@ -1094,7 +1101,7 @@ export function UserManagementModal({
                     <span>Pending Drafts Review · مراجعة مسودات المناهج اليومية</span>
                   </h3>
                   <p className="text-[11px] text-[#5A6552] mt-0.5">
-                    Daily Curriculum Agent generates 4 drafts per level (12/day) saved privately until you approve &amp; publish.
+                    Daily Curriculum Agent generates 1 draft per level (3/day) by default, saved privately until you approve &amp; publish.
                   </p>
                 </div>
 
@@ -1118,6 +1125,90 @@ export function UserManagementModal({
                   </button>
                 )}
               </div>
+
+              {onGenerateMoreDrafts && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#2D3B22]">
+                      توليد نصوص أكثر:
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Target level for additional curriculum drafts"
+                      className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white p-0.5"
+                    >
+                      {(
+                        [
+                          { key: 'all', label: 'الكل' },
+                          { key: 'beginner', label: 'مبتدئ' },
+                          { key: 'intermediate', label: 'متوسط' },
+                          { key: 'advanced', label: 'متقدم' },
+                        ] as const
+                      ).map((lvl) => (
+                        <button
+                          key={lvl.key}
+                          type="button"
+                          disabled={generatingDailyDrafts}
+                          onClick={() => setMoreTargetLevel(lvl.key)}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60 ${
+                            moreTargetLevel === lvl.key
+                              ? 'bg-[#2D3B22] text-[#FACC15]'
+                              : 'text-[#5A6552] hover:text-[#1F2718]'
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Number of additional lessons per selected level"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white p-0.5"
+                    >
+                      {[1, 2, 3, 5].map((cnt) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          disabled={generatingDailyDrafts}
+                          onClick={() => setMoreCount(cnt)}
+                          className={`rounded-md px-2 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60 ${
+                            moreCount === cnt
+                              ? 'bg-[#FACC15] text-[#1F2718]'
+                              : 'text-[#5A6552] hover:text-[#1F2718]'
+                          }`}
+                        >
+                          {cnt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={generatingDailyDrafts}
+                    onClick={() =>
+                      void onGenerateMoreDrafts({
+                        targetLevel: moreTargetLevel,
+                        count: moreCount,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-[#EEF2E9] px-3 py-1.5 text-xs font-bold text-[#2D3B22] hover:bg-[#DCE5D3] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {generatingDailyDrafts ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                    )}
+                    <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                      توليد نصوص أكثر
+                    </span>
+                    <span className="font-mono text-[11px] text-[#5A6552]">
+                      ({moreTargetLevel === 'all' ? `${moreCount * 3}` : `${moreCount}`})
+                    </span>
+                  </button>
+                </div>
+              )}
 
               {dailyCurriculumNotice && (
                 <div className="rounded-xl border border-[#3B4D2B]/30 bg-[#EEF2E9] px-3.5 py-2 text-xs font-medium text-[#2D3B22]">
@@ -1170,7 +1261,7 @@ export function UserManagementModal({
                     لا توجد مسودات معلقة حاليًا · No Pending Drafts
                   </p>
                   <p className="text-xs text-[#5A6552] max-w-md mx-auto">
-                    All generated daily lessons have been reviewed, or click &ldquo;Generate Today’s Drafts&rdquo; above to check for today’s 12 curated lessons (4 per level).
+                    All generated daily lessons have been reviewed. Click &ldquo;Generate Today’s Drafts&rdquo; (1 per level / 3 per day) or use &ldquo;توليد نصوص أكثر&rdquo; above to add more on demand.
                   </p>
                 </div>
               ) : (

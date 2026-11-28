@@ -6,7 +6,7 @@ export type NavSection =
   | 'levels'
   | 'vocabulary'
   | 'exams'
-  | 'conversation';
+  | 'listening';
 
 export interface AppNavigationRoute {
   tab: ActiveTab;
@@ -30,7 +30,7 @@ const VALID_TABS = new Set<ActiveTab>([
   'vocabulary',
   'history',
   'exams',
-  'conversation',
+  'listening',
 ]);
 
 const NAV_ROUTE_STORAGE_PREFIX = 'qalam_nav_route_v1::';
@@ -50,7 +50,7 @@ export function serializeRouteToHash(route: AppNavigationRoute): string {
   if (route.tab === 'vocabulary') return '#/vocabulary';
   if (route.tab === 'history') return '#/history';
   if (route.tab === 'exams') return '#/exams';
-  if (route.tab === 'conversation') return '#/conversation';
+  if (route.tab === 'listening') return '#/listening';
   return '#/lessons';
 }
 
@@ -103,9 +103,9 @@ export function parseHashToRoute(rawHash: string): ParsedHashResult | null {
       isValid: true,
     };
   }
-  if (normalized === 'conversation') {
+  if (normalized === 'listening' || normalized === 'conversation') {
     return {
-      route: { tab: 'conversation', navSection: 'conversation', lessonId: null },
+      route: { tab: 'listening', navSection: 'listening', lessonId: null },
       isValid: true,
     };
   }
@@ -170,22 +170,28 @@ export function readSavedRoute(scope: string): AppNavigationRoute | null {
   try {
     const raw = window.sessionStorage.getItem(`${NAV_ROUTE_STORAGE_PREFIX}${scope}`);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AppNavigationRoute>;
-    if (!parsed || typeof parsed !== 'object' || !parsed.tab || !VALID_TABS.has(parsed.tab)) {
+    const parsed = JSON.parse(raw) as {
+      tab?: ActiveTab | 'conversation';
+      navSection?: NavSection | 'conversation';
+      lessonId?: string | null;
+    };
+    const normalizedTab: ActiveTab | undefined =
+      parsed?.tab === 'conversation' ? 'listening' : parsed?.tab;
+    if (!parsed || typeof parsed !== 'object' || !normalizedTab || !VALID_TABS.has(normalizedTab)) {
       return null;
     }
     const lessonId =
-      parsed.tab === 'lessons' && typeof parsed.lessonId === 'string' && parsed.lessonId.trim()
+      normalizedTab === 'lessons' && typeof parsed.lessonId === 'string' && parsed.lessonId.trim()
         ? parsed.lessonId.trim()
         : null;
     const navSection: NavSection =
-      parsed.tab === 'lessons'
+      normalizedTab === 'lessons'
         ? parsed.navSection === 'levels' && !lessonId
           ? 'levels'
           : 'home'
-        : parsed.tab;
+        : normalizedTab;
     return {
-      tab: parsed.tab,
+      tab: normalizedTab,
       navSection,
       lessonId,
     };

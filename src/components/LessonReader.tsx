@@ -171,6 +171,8 @@ export function LessonReader({
   const [quizLoading, setQuizLoading] = useState(false);
   const [quizError, setQuizError] = useState<string | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+  const [quizAttempt, setQuizAttempt] = useState(0);
+  const askedQuizQuestionsRef = useRef<string[]>([]);
 
   // Video timeline synchronization state
   const [videoSync, setVideoSync] = useState<VideoTimeSyncInfo>({
@@ -381,6 +383,8 @@ export function LessonReader({
     setQuizSource(null);
     setQuizError(null);
     setSelectedAnswers({});
+    setQuizAttempt(0);
+    askedQuizQuestionsRef.current = [];
     setInteractedWordKeys(new Set());
     setHasListenedAudio(false);
     return () => {
@@ -668,6 +672,8 @@ export function LessonReader({
   };
 
   const handleGenerateQuiz = async () => {
+    const nextAttempt = quizAttempt + 1;
+    const previousQuestions = askedQuizQuestionsRef.current.slice(-18);
     setQuizLoading(true);
     setQuizError(null);
     setSelectedAnswers({});
@@ -677,9 +683,15 @@ export function LessonReader({
         titleEn: lesson.titleEn,
         textAr: lesson.textAr,
         level: lesson.level,
+        attemptNumber: nextAttempt,
+        previousQuestions,
+        bypassCache: nextAttempt > 1,
       });
       setQuizQuestions(typed.questions);
       setQuizSource(typed.source);
+      setQuizAttempt(nextAttempt);
+      const newlyAsked = typed.questions.flatMap((q) => [q.questionEn, q.questionAr]).filter(Boolean);
+      askedQuizQuestionsRef.current = [...askedQuizQuestionsRef.current, ...newlyAsked].slice(-24);
     } catch (err) {
       setQuizError(
         err instanceof Error ? err.message : 'Unable to generate comprehension quiz.'
@@ -1257,7 +1269,9 @@ export function LessonReader({
                   <Sparkles className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
                   <span>
                     {quizLoading
-                      ? 'Generating 3 Questions...'
+                      ? quizAttempt > 0
+                        ? 'Generating 3 Fresh Questions...'
+                        : 'Generating 3 Questions...'
                       : 'اختبر فهمك (Test Your Understanding)'}
                   </span>
                 </button>

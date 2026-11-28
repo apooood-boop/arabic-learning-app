@@ -9,12 +9,12 @@ import {
   Feather,
   Flame,
   GraduationCap,
+  Headphones,
   History,
   Layers,
   LayoutGrid,
   LogIn,
   LogOut,
-  MessageSquare,
   Minus,
   NotebookPen,
   Plus,
@@ -43,7 +43,7 @@ const NAVBAR_LEVEL_META: Array<{
 
 interface NavbarProps {
   activeTab: ActiveTab;
-  activeNavSection: 'home' | 'history' | 'levels' | 'vocabulary' | 'exams' | 'conversation';
+  activeNavSection: 'home' | 'history' | 'levels' | 'vocabulary' | 'exams' | 'listening';
   selectedLevel: ProficiencyLevel;
   onSelectLevel: (level: ProficiencyLevel) => void;
   levelCounts?: Record<ProficiencyLevel, number>;
@@ -203,7 +203,7 @@ export function Navbar({
     activeNavSection === 'levels';
   const isVocabActive = activeTab === 'vocabulary';
   const isExamsActive = activeTab === 'exams';
-  const isConversationActive = activeTab === 'conversation';
+  const isListeningActive = activeTab === 'listening';
 
   if (!currentUser) {
     return (
@@ -877,16 +877,16 @@ export function Navbar({
 
           <button
             type="button"
-            onClick={() => onSelectTab('conversation')}
-            title="المحادثة · Conversation"
+            onClick={() => onSelectTab('listening')}
+            title="الاستماع والنطق · Listening & Pronunciation"
             className={`relative py-5 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
-              isConversationActive
+              isListeningActive
                 ? 'text-[#FEF08A] font-bold after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-[#FACC15]'
                 : 'text-[#DCE5D3] hover:text-white'
             }`}
           >
-            <span className="font-arabic-cairo">المحادثة</span>
-            <span className="hidden xl:inline ml-1.5 text-xs opacity-80">Conversation</span>
+            <span className="font-arabic-cairo">الاستماع والنطق</span>
+            <span className="hidden xl:inline ml-1.5 text-xs opacity-80">Listening</span>
           </button>
 
           <button
@@ -998,14 +998,14 @@ export function Navbar({
 
           <button
             type="button"
-            onClick={() => onSelectTab('conversation')}
+            onClick={() => onSelectTab('listening')}
             className={`relative py-2.5 px-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
-              isConversationActive
+              isListeningActive
                 ? 'text-[#FEF08A] font-bold after:absolute after:bottom-0 after:left-1 after:right-1 after:h-0.5 after:bg-[#FACC15]'
                 : 'text-[#DCE5D3] hover:text-white'
             }`}
           >
-            <span className="font-arabic-cairo">المحادثة</span>
+            <span className="font-arabic-cairo">الاستماع والنطق</span>
           </button>
 
           <button
@@ -1145,12 +1145,12 @@ export function Navbar({
                 type="button"
                 onClick={() => {
                   setBottomMenuOpen(false);
-                  onSelectTab('conversation');
+                  onSelectTab('listening');
                 }}
                 className="flex min-h-[44px] items-center gap-2 rounded-xl border border-white/12 bg-[#16200F]/70 px-3 py-2 text-left text-xs font-semibold text-[#FAFBF8] hover:border-[#FACC15]/60 hover:bg-[#3B4D2B]/70 transition-colors cursor-pointer touch-manipulation"
               >
-                <MessageSquare className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
-                <span className="truncate font-arabic-cairo">المحادثة · Chat</span>
+                <Headphones className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                <span className="truncate font-arabic-cairo">الاستماع والنطق · Audio</span>
               </button>
 
               <button

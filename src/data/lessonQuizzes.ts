@@ -250,68 +250,422 @@ const SAMPLE_LESSON_QUIZZES: Record<string, LessonQuizQuestion[]> = {
   ],
 };
 
-export function generateFallbackLessonQuiz(
-  lessonId: string | undefined,
-  textAr: string,
-  titleEn: string
-): LessonQuizQuestion[] {
-  if (lessonId && SAMPLE_LESSON_QUIZZES[lessonId]) {
-    return SAMPLE_LESSON_QUIZZES[lessonId].map((q) => ({
-      ...q,
-      questionAr: applySmartPartialTashkeel(q.questionAr),
-    }));
-  }
+const SAMPLE_LESSON_QUIZZES_ALT: Record<string, LessonQuizQuestion[]> = {
+  'beg-morning-market': [
+    {
+      id: 'q-alt-1',
+      questionEn: 'At what time of day does Kareem head to the old market?',
+      questionAr: 'في أيِّ وقتٍ يتوجّهُ كريمٌ إلى السّوقِ القديمِ؟',
+      options: [
+        'Late at night',
+        'In the morning (في الصّباحِ)',
+        'At noon',
+        'During sunset',
+      ],
+      correctIndex: 1,
+      explanation: 'The title and opening paragraph describe Kareem going out in the morning.',
+    },
+    {
+      id: 'q-alt-2',
+      questionEn: 'Which shop does Kareem stop in front of to ask about apples and dates?',
+      questionAr: 'أمامَ أيِّ دكّانٍ يقفُ كريمٌ للسّؤالِ عنِ التّفّاحِ والتّمرِ؟',
+      options: [
+        'The fruit stall (دكّانِ الفواكهِ)',
+        'The spice stall',
+        'The bookshop',
+        'The tailor shop',
+      ],
+      correctIndex: 0,
+      explanation: 'The text mentions he stands in front of دكّانِ الفواكهِ.',
+    },
+    {
+      id: 'q-alt-3',
+      questionEn: 'How does Kareem feel when returning home at the end of the passage?',
+      questionAr: 'كيْفَ يشعرُ كريمٌ عندَما يعودُ إلى المنزلِ؟',
+      options: [
+        'Tired and upset',
+        'Busy and hurried',
+        'Happy / pleased (مسرورًا)',
+        'Worried about the rain',
+      ],
+      correctIndex: 2,
+      explanation: 'The closing line reads: "ثمَّ يعودُ إلى المنزلِ مسرورًا."',
+    },
+  ],
+  'beg-family-garden': [
+    {
+      id: 'q-alt-1',
+      questionEn: 'How often does Salma’s family gather in the garden?',
+      questionAr: 'متى تجتمعُ أسرةُ سلمى في الحديقةِ؟',
+      options: [
+        'Every evening (في كلِّ مساءٍ)',
+        'Once a year',
+        'Only on winter mornings',
+        'At midnight',
+      ],
+      correctIndex: 0,
+      explanation: 'The passage notes they sit there every evening (في كلِّ مساءٍ).',
+    },
+    {
+      id: 'q-alt-2',
+      questionEn: 'What furniture does Tariq sit on while reading his book?',
+      questionAr: 'على ماذا يجلسُ طارقٌ بيْنما يقرأُ كتابَهُ؟',
+      options: [
+        'A stone step',
+        'A wooden bench (المقعدِ الخشبيِّ)',
+        'A woven rug',
+        'A metal chair',
+      ],
+      correctIndex: 1,
+      explanation: 'Tariq reads "على المقعدِ الخشبيِّ" (on the wooden bench).',
+    },
+    {
+      id: 'q-alt-3',
+      questionEn: 'Which aromatic ingredient does the mother use in the tea?',
+      questionAr: 'ما الإضافةُ الطّازجةُ في الشّايِ الّذي تحضّرُهُ الأمُّ؟',
+      options: [
+        'Mint (النّعناعِ الطّازجِ)',
+        'Cardamom pods',
+        'Lemon peel',
+        'Rose water',
+      ],
+      correctIndex: 0,
+      explanation: 'The passage states she prepares "الشّايَ بالنّعناعِ الطّازجِ."',
+    },
+  ],
+  'int-house-of-wisdom': [
+    {
+      id: 'q-alt-1',
+      questionEn: 'In which city was the House of Wisdom located?',
+      questionAr: 'في أيِّ مدينةٍ أُنشئَ بيْتُ الحكمةِ؟',
+      options: [
+        'Baghdad (بغدادَ)',
+        'Cordoba',
+        'Cairo',
+        'Damascus',
+      ],
+      correctIndex: 0,
+      explanation: 'The passage centers on the House of Wisdom in Baghdad.',
+    },
+    {
+      id: 'q-alt-2',
+      questionEn: 'What role did the scholars perform regarding ancient manuscripts?',
+      questionAr: 'ما الدّوْرُ الّذي قامَ بهِ العلماءُ تجاهَ المخطوطاتِ القديمةِ؟',
+      options: [
+        'They hid them away',
+        'They translated them and added commentaries and innovations',
+        'They sold them to travelers',
+        'They burned outdated scrolls',
+      ],
+      correctIndex: 1,
+      explanation: 'They translated manuscripts and added commentaries and new innovations.',
+    },
+    {
+      id: 'q-alt-3',
+      questionEn: 'What broader impact did these research efforts achieve?',
+      questionAr: 'ما الأثرُ العامُّ الّذي أسهمتْ فيهِ جهودُ الباحثينَ؟',
+      options: [
+        'The advancement of human knowledge (تقدّمِ المعرفةِ الإنسانيّةِ)',
+        'The invention of modern railways',
+        'Sea navigation around the Atlantic',
+        'Agricultural irrigation taxes',
+      ],
+      correctIndex: 0,
+      explanation: 'The text concludes that their work contributed to "تقدّمِ المعرفةِ الإنسانيّةِ."',
+    },
+  ],
+  'int-art-of-hospitality': [
+    {
+      id: 'q-alt-1',
+      questionEn: 'When are the cardamom and saffron added in the preparation process?',
+      questionAr: 'معَ ماذا تُغلى حبوبُ القهوةِ المطحونةُ؟',
+      options: [
+        'With cardamom and saffron (الهيلِ والزّعفرانِ)',
+        'With cold milk',
+        'With crushed ice',
+        'With olive oil',
+      ],
+      correctIndex: 0,
+      explanation: 'Freshly ground coffee is boiled with cardamom and saffron for aroma.',
+    },
+    {
+      id: 'q-alt-2',
+      questionEn: 'Why does the host avoid filling the guest’s cup completely?',
+      questionAr: 'على ماذا يدلُّ أسلوبُ صبِّ القهوةِ بكمّيّةٍ قليلةٍ؟',
+      options: [
+        'To preserve traditional etiquette and allow warm refills',
+        'Because the pot is empty',
+        'To signal the guest to depart immediately',
+        'To keep the coffee cold',
+      ],
+      correctIndex: 0,
+      explanation: 'Pouring a small amount at a time reflects classical Arabic hospitality etiquette.',
+    },
+    {
+      id: 'q-alt-3',
+      questionEn: 'Which quality besides generosity is symbolized by Arabic coffee in the opening?',
+      questionAr: 'ما الصّفةُ المقترنةُ بالكرمِ في بدايةِ النّصِّ؟',
+      options: [
+        'Warm hospitality (حسنِ الضّيافةِ)',
+        'Quiet isolation',
+        'Military courage',
+        'Fast commerce',
+      ],
+      correctIndex: 0,
+      explanation: 'The passage pairs الكرمِ (generosity) with حسنِ الضّيافةِ (warm hospitality).',
+    },
+  ],
+  'adv-language-and-thought': [
+    {
+      id: 'q-alt-1',
+      questionEn: 'What contrast does the author draw regarding the nature of language?',
+      questionAr: 'ما المقارنةُ الّتي يطرحُها الكاتبُ حولَ طبيعةِ اللّغةِ؟',
+      options: [
+        'Not merely a tool for data transfer, but a living vessel of concepts',
+        'A replacement for visual painting',
+        'An obstacle to scientific inquiry',
+        'A fixed set of numbers',
+      ],
+      correctIndex: 0,
+      explanation: 'Language is described as a living vessel (الوعاءُ الحيُّ) shaping thought.',
+    },
+    {
+      id: 'q-alt-2',
+      questionEn: 'What does a contemplative reader discover between the lines besides hidden connotations?',
+      questionAr: 'ما التّناغمُ الّذي يدركُهُ القارئُ المتأمّلُ في ختامِ النّصِّ؟',
+      options: [
+        'Harmony between linguistic form and meaning (التّناغمَ بيْنَ المبنى والمعنى)',
+        'Translation speeds between dialects',
+        'Ancient trade itineraries',
+        'Simple vocabulary drills',
+      ],
+      correctIndex: 0,
+      explanation: 'The text highlights "التّناغمَ البديعَ بيْنَ المبنى والمعنى."',
+    },
+    {
+      id: 'q-alt-3',
+      questionEn: 'Through what medium do philosophical visions crystallize according to the essay?',
+      questionAr: 'مِنْ خلالِ ماذا تتبلورُ الرّؤى الفلسفيّةُ بحسْبِ المقالِ؟',
+      options: [
+        'Through living language (مِنْ خلالِ اللّغةِ)',
+        'Through silent statues alone',
+        'Through weather changes',
+        'Through seasonal trade',
+      ],
+      correctIndex: 0,
+      explanation: 'The text writes: "تتبلورُ مِنْ خلالِهِ الرّؤى الفلسفيّةُ."',
+    },
+  ],
+  'adv-andalusian-architecture': [
+    {
+      id: 'q-alt-1',
+      questionEn: 'Which architectural elements filter light in the opening description?',
+      questionAr: 'عبرَ أيِّ عنصرٍ معماريٍّ يتسلّلُ الضّوْءُ في النّصِّ؟',
+      options: [
+        'Through arches (عبرَ الأقواسِ)',
+        'Through iron chimneys',
+        'Through glass domes',
+        'Through underground tunnels',
+      ],
+      correctIndex: 0,
+      explanation: 'Light gently filters "عبرَ الأقواسِ" (through the arches).',
+    },
+    {
+      id: 'q-alt-2',
+      questionEn: 'Which famous palace’s courtyards are highlighted in the second paragraph?',
+      questionAr: 'ما القصرُ المذكورُ في الفقرةِ الثّانيةِ؟',
+      options: [
+        'The Alhambra (قصرِ الحمراءِ)',
+        'The Citadel of Aleppo',
+        'Topkapi Palace',
+        'Palace of Versailles',
+      ],
+      correctIndex: 0,
+      explanation: 'The second paragraph refers explicitly to the courtyards of قصرِ الحمراءِ.',
+    },
+    {
+      id: 'q-alt-3',
+      questionEn: 'What atmosphere do water and symmetry bring to the courtyards?',
+      questionAr: 'ما الشّعورُ الّذي يبعثُهُ تكاملُ الماءِ والفُسيفساءِ؟',
+      options: [
+        'Coolness and serenity / tranquility (الطّمأنينةِ)',
+        'Noisy urgency',
+        'Harsh winter chill',
+        'Commercial competition',
+      ],
+      correctIndex: 0,
+      explanation: 'Together they ease the heat and instill الطّمأنينةُ (serenity).',
+    },
+  ],
+};
 
-  // Grounded fallback for custom user-uploaded texts when offline
+function normalizeQuestionFingerprint(text: string): string {
+  return text
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildDynamicPassageCandidates(
+  textAr: string,
+  titleEn: string,
+  attemptNumber: number
+): LessonQuizQuestion[] {
   const sentences = textAr
     .split(/[.؟!؛\n]+/)
     .map((s) => applySmartPartialTashkeel(s.trim()))
     .filter((s) => s.length > 10);
 
-  const s1 = sentences[0] || applySmartPartialTashkeel(textAr.slice(0, 80));
-  const s2 = sentences[1] || s1;
-  const words = s1.split(/\s+/).filter((w) => w.length >= 3);
-  const focusWord = words[Math.min(1, words.length - 1)] || words[0] || 'النّصّ';
+  const safeSentences =
+    sentences.length > 0 ? sentences : [applySmartPartialTashkeel(textAr.slice(0, 80) || 'النّصّ العربيّ')];
 
-  return [
-    {
-      id: 'custom-q1',
-      questionEn: `Which statement directly appears in "${titleEn}"?`,
-      questionAr: 'أيُّ عبارةٍ وردتْ في النّصِّ الّذي قرأتَهُ للتّوِّ؟',
-      options: [
-        s1.slice(0, 72) + (s1.length > 72 ? '...' : ''),
-        'يتحدّثُ النّصُّ عنْ رحلةٍ فضائيّةٍ إلى كوكبِ المشتري.',
-        'يصفُ النّصُّ قواعدَ لعبةِ الشّطرنجِ في القرونِ الوسطى.',
-        'يتناولُ النّصُّ أسعارَ العملاتِ في البورصةِ العالميّةِ.',
-      ],
-      correctIndex: 0,
-      explanation: 'This sentence comes directly from the opening of the passage.',
-    },
-    {
-      id: 'custom-q2',
-      questionEn: `Which Arabic word appears in the opening sentence of the reading?`,
-      questionAr: 'أيُّ كلمةٍ وردتْ في الجملةِ الأولى منَ النّصِّ؟',
-      options: [
-        'الصّاروخُ',
-        focusWord,
-        'المحيطُ الأطلسيُّ',
-        'المختبرُ النّوويُّ',
-      ],
-      correctIndex: 1,
-      explanation: `The word "${focusWord}" appears in the passage you just read.`,
-    },
-    {
-      id: 'custom-q3',
-      questionEn: 'Which continuation matches the passage?',
-      questionAr: 'أيُّ جملةٍ تنسجمُ معَ سياقِ النّصِّ؟',
-      options: [
-        'لا توجدُ أيُّ تفاصيلَ عربيّةٍ في هذا الدّرسِ.',
-        'ينصحُ النّصُّ بتركِ القراءةِ فورًا.',
-        s2.slice(0, 72) + (s2.length > 72 ? '...' : ''),
-        'يتكوّنُ النّصُّ مِنْ أرقامٍ رياضيّةٍ فقطْ.',
-      ],
-      correctIndex: 2,
-      explanation: 'This line is taken directly from the text you read.',
-    },
+  const allWords = Array.from(
+    new Set(
+      safeSentences
+        .join(' ')
+        .split(/\s+/)
+        .map((w) => w.replace(/^[«»"'(]+|[«»"')،؟.!؛]+$/g, '').trim())
+        .filter((w) => w.length >= 3 && /[\u0600-\u06FF]/.test(w))
+    )
+  );
+
+  const distractorSentences = [
+    'يتحدّثُ النّصُّ عنْ رحلةٍ فضائيّةٍ إلى كوكبِ المشتري.',
+    'يصفُ النّصُّ قواعدَ لعبةِ الشّطرنجِ في القرونِ الوسطى.',
+    'يتناولُ النّصُّ أسعارَ العملاتِ في البورصةِ العالميّةِ.',
+    'يشرحُ الكاتبُ كيفيّةَ إصلاحِ محرّكاتِ الطّائراتِ النّفّاثةِ.',
+    'يركّزُ الدّرسُ على مسابقاتِ التّزلّجِ على الجليدِ في القطبِ الشّماليِّ.',
+    'يناقشُ المقطعُ تربيةَ البطاريقِ في المزارعِ الصّحراويّةِ.',
   ];
+
+  const distractorWords = [
+    'الصّاروخُ',
+    'المحيطُ الأطلسيُّ',
+    'المختبرُ النّوويُّ',
+    'الدّيناصورُ',
+    'الغوّاصةُ',
+    'البركانُ الجليديُّ',
+  ];
+
+  const candidates: LessonQuizQuestion[] = [];
+
+  safeSentences.forEach((sentence, sIdx) => {
+    const snippet = sentence.slice(0, 78) + (sentence.length > 78 ? '...' : '');
+    const dOffset = (sIdx + attemptNumber) % distractorSentences.length;
+    const d1 = distractorSentences[dOffset];
+    const d2 = distractorSentences[(dOffset + 1) % distractorSentences.length];
+    const d3 = distractorSentences[(dOffset + 2) % distractorSentences.length];
+    const correctPos = (sIdx + attemptNumber) % 4;
+    const opts = [d1, d2, d3];
+    opts.splice(correctPos, 0, snippet);
+
+    candidates.push({
+      id: `dyn-s-${attemptNumber}-${sIdx + 1}`,
+      questionEn:
+        sIdx === 0
+          ? `Which statement directly appears near the start of "${titleEn}"?`
+          : `Which statement accurately belongs to sentence #${sIdx + 1} of "${titleEn}"?`,
+      questionAr:
+        sIdx === 0
+          ? 'أيُّ عبارةٍ وردتْ في بدايةِ النّصِّ الّذي قرأتَهُ؟'
+          : `أيُّ جملةٍ تنتمي إلى الجملةِ رقم ${sIdx + 1} في النّصِّ؟`,
+      options: opts,
+      correctIndex: correctPos,
+      explanation: `Taken directly from sentence ${sIdx + 1} of "${titleEn}".`,
+    });
+  });
+
+  allWords.slice(0, 6).forEach((word, wIdx) => {
+    const wOffset = (wIdx + attemptNumber) % distractorWords.length;
+    const d1 = distractorWords[wOffset];
+    const d2 = distractorWords[(wOffset + 1) % distractorWords.length];
+    const d3 = distractorWords[(wOffset + 2) % distractorWords.length];
+    const correctPos = (wIdx + attemptNumber + 1) % 4;
+    const opts = [d1, d2, d3];
+    opts.splice(correctPos, 0, word);
+
+    candidates.push({
+      id: `dyn-w-${attemptNumber}-${wIdx + 1}`,
+      questionEn: `Which Arabic vocabulary word (check #${wIdx + 1}) actually appears in "${titleEn}"?`,
+      questionAr: `أيُّ مفردةٍ عربيّةٍ وردتْ بالفعلِ في هذا الدّرسِ (اختبار رقم ${wIdx + 1})؟`,
+      options: opts,
+      correctIndex: correctPos,
+      explanation: `The Arabic word "${word}" appears in the passage.`,
+    });
+  });
+
+  // Final guaranteed extra comprehension-style variation if passage is very short
+  const lastSentence = safeSentences[safeSentences.length - 1];
+  const closingSnippet =
+    lastSentence.slice(0, 78) + (lastSentence.length > 78 ? '...' : '');
+  candidates.push({
+    id: `dyn-close-${attemptNumber}`,
+    questionEn: `Which line closes or concludes the passage "${titleEn}"?`,
+    questionAr: 'أيُّ عبارةٍ وردتْ في نهايةِ هذا المقطعِ؟',
+    options: [
+      distractorSentences[0],
+      closingSnippet,
+      distractorSentences[3],
+      distractorSentences[4],
+    ],
+    correctIndex: 1,
+    explanation: 'This line concludes the passage you read.',
+  });
+
+  return candidates;
+}
+
+export function generateFallbackLessonQuiz(
+  lessonId: string | undefined,
+  textAr: string,
+  titleEn: string,
+  options?: {
+    attemptNumber?: number;
+    previousQuestions?: string[];
+  }
+): LessonQuizQuestion[] {
+  const attemptNumber = Math.max(1, options?.attemptNumber ?? 1);
+  const seenSet = new Set(
+    (options?.previousQuestions || [])
+      .map((q) => normalizeQuestionFingerprint(q))
+      .filter(Boolean)
+  );
+
+  const curatedPrimary = lessonId && SAMPLE_LESSON_QUIZZES[lessonId] ? SAMPLE_LESSON_QUIZZES[lessonId] : [];
+  const curatedAlt = lessonId && SAMPLE_LESSON_QUIZZES_ALT[lessonId] ? SAMPLE_LESSON_QUIZZES_ALT[lessonId] : [];
+  const dynamicPool = buildDynamicPassageCandidates(textAr, titleEn, attemptNumber);
+
+  // Order pools based on attempt number so attempt 1 uses primary, attempt 2 prefers alt, attempt 3+ explores dynamic passage checks
+  const orderedPool =
+    attemptNumber === 1
+      ? [...curatedPrimary, ...curatedAlt, ...dynamicPool]
+      : attemptNumber === 2
+        ? [...curatedAlt, ...dynamicPool, ...curatedPrimary]
+        : [...dynamicPool, ...curatedAlt, ...curatedPrimary];
+
+  const freshCandidates = orderedPool.filter((q) => {
+    const enFp = normalizeQuestionFingerprint(q.questionEn);
+    const arFp = normalizeQuestionFingerprint(q.questionAr);
+    return !seenSet.has(enFp) && !seenSet.has(arFp);
+  });
+
+  const poolToPick = freshCandidates.length >= 3 ? freshCandidates : orderedPool;
+  const startOffset =
+    freshCandidates.length >= 3
+      ? 0
+      : ((attemptNumber - 1) * 3) % Math.max(1, poolToPick.length);
+
+  const selected: LessonQuizQuestion[] = [];
+  for (let i = 0; i < poolToPick.length && selected.length < 3; i += 1) {
+    const item = poolToPick[(startOffset + i) % poolToPick.length];
+    selected.push({
+      ...item,
+      id: `${item.id}-att${attemptNumber}-${selected.length + 1}`,
+      questionAr: applySmartPartialTashkeel(item.questionAr),
+    });
+  }
+
+  return selected;
 }

@@ -6,7 +6,7 @@ export type PracticeStatus = 'needs_review' | 'learned';
 
 export type SrsRating = 'hard' | 'good' | 'easy';
 
-export type ActiveTab = 'lessons' | 'vocabulary' | 'exams' | 'conversation' | 'history';
+export type ActiveTab = 'lessons' | 'vocabulary' | 'exams' | 'listening' | 'history';
 
 export type LessonContentType = 'text' | 'video';
 
@@ -186,6 +186,31 @@ export interface GeneratedConversation {
   notice?: string;
 }
 
+export interface FreeSpeechPronunciationIssue {
+  spokenWordAr: string;
+  targetWordAr: string;
+  noteAr: string;
+  noteEn: string;
+}
+
+export interface FreeSpeechSentenceSuggestion {
+  originalAr: string;
+  naturalAlternativeAr: string;
+  explanationAr: string;
+  explanationEn: string;
+}
+
+export interface FreeSpeechEvaluation {
+  transcriptAr: string;
+  clarityScore: number;
+  encouragementAr: string;
+  encouragementEn: string;
+  pronunciationIssues: FreeSpeechPronunciationIssue[];
+  sentenceSuggestions: FreeSpeechSentenceSuggestion[];
+  source: 'gemini' | 'fallback';
+  notice?: string;
+}
+
 export interface ReadingHistoryItem {
   lessonId: string;
   titleEn: string;
@@ -201,7 +226,7 @@ export interface ReadingHistoryItem {
 }
 
 export interface NoteContextTag {
-  type: 'lesson' | 'vocab' | 'exam' | 'conversation' | 'general';
+  type: 'lesson' | 'vocab' | 'exam' | 'listening' | 'conversation' | 'general';
   label: string;
   refId?: string;
 }

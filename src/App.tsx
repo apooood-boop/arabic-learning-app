@@ -20,10 +20,11 @@ import {
 } from 'lucide-react';
 import { AddLessonModal } from './components/AddLessonModal';
 import { AuthModal } from './components/AuthModal';
-import { ConversationView } from './components/ConversationView';
 import { ExamsView } from './components/ExamsView';
+import { FloatingNotesButton } from './components/FloatingNotesButton';
 import { LandingPage } from './components/LandingPage';
 import { LessonReader } from './components/LessonReader';
+import { ListeningPronunciationView } from './components/ListeningPronunciationView';
 import { Navbar } from './components/Navbar';
 import { NotesDrawer, type SaveNoteResult } from './components/NotesDrawer';
 import { PracticeScope } from './components/PracticeMode';
@@ -56,7 +57,10 @@ import {
   logoutUser,
   syncAuthUserFromSupabaseSession,
 } from './utils/auth';
-import { runDailyCurriculumAgent } from './utils/dailyCurriculumAgent';
+import {
+  runDailyCurriculumAgent,
+  runOnDemandCurriculumAgent,
+} from './utils/dailyCurriculumAgent';
 import {
   consumePendingRecoveryEvent,
   getSupabaseClient,
@@ -358,6 +362,11 @@ export default function App() {
   const [apiNotice, setApiNotice] = useState<string | null>(null);
   const [audioToast, setAudioToast] = useState<string | null>(null);
   const [lessonToast, setLessonToast] = useState<{ ok: boolean; message: string } | null>(null);
+  const [vocabToast, setVocabToast] = useState<{
+    wordAr: string;
+    meaning: string;
+    alreadySaved?: boolean;
+  } | null>(null);
   const [resolvedCloudUserId, setResolvedCloudUserId] = useState<string | null>(null);
   const [publishNotice, setPublishNotice] = useState<{
     lessonId: string;
@@ -378,14 +387,34 @@ export default function App() {
   // In-flight deduplication map for background prefetching
   const inFlightRequests = useRef<Map<string, Promise<WordAnalysis>>>(new Map());
   const levelsSectionRef = useRef<HTMLElement | null>(null);
+  const customLessonsRef = useRef<Lesson[]>(customLessons);
   const audioToastTimerRef = useRef<number | null>(null);
   const lessonToastTimerRef = useRef<number | null>(null);
+  const vocabToastTimerRef = useRef<number | null>(null);
   const pendingInitialScrollRef = useRef<number>(initialNavRef.current.restoreScrollY);
   const hasRestoredInitialScrollRef = useRef<boolean>(
     initialNavRef.current.restoreScrollY <= 0
   );
   const hasInitializedRouteSyncRef = useRef<boolean>(false);
   const isSyncingFromHistoryRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    customLessonsRef.current = customLessons;
+  }, [customLessons]);
+
+  const showVocabToast = useCallback(
+    (toast: { wordAr: string; meaning: string; alreadySaved?: boolean }) => {
+      setVocabToast(toast);
+      if (vocabToastTimerRef.current !== null) {
+        window.clearTimeout(vocabToastTimerRef.current);
+      }
+      vocabToastTimerRef.current = window.setTimeout(() => {
+        setVocabToast(null);
+        vocabToastTimerRef.current = null;
+      }, 4200);
+    },
+    []
+  );
 
   const showLessonToast = useCallback((ok: boolean, message: string) => {
     setLessonToast({ ok, message });
@@ -429,6 +458,9 @@ export default function App() {
       }
       if (lessonToastTimerRef.current !== null) {
         window.clearTimeout(lessonToastTimerRef.current);
+      }
+      if (vocabToastTimerRef.current !== null) {
+        window.clearTimeout(vocabToastTimerRef.current);
       }
     };
   }, []);
@@ -552,7 +584,7 @@ export default function App() {
     };
   }, [currentUser?.id, currentUser?.role, setCustomLessons]);
 
-  // Daily Curriculum Agent: generates 2 drafts per level (6/day) saved as status='draft', isPublic=false for admin review
+  // Daily Curriculum Agent: generates 1 draft per level (3/day) saved as status='draft', isPublic=false for admin review
   useEffect(() => {
     if (!currentUser || currentUser.isGuest) return;
     let isMounted = true;
@@ -560,7 +592,7 @@ export default function App() {
     async function checkAndRunDailyCurriculum() {
       try {
         const result = await runDailyCurriculumAgent({
-          existingLessons: customLessons,
+          existingLessons: customLessonsRef.current,
           currentUser,
           force: false,
         });
@@ -584,7 +616,7 @@ export default function App() {
 
     const timer = window.setTimeout(() => {
       void checkAndRunDailyCurriculum();
-    }, 1200);
+    }, 1500);
 
     return () => {
       isMounted = false;
@@ -1235,6 +1267,7 @@ export default function App() {
     setIsUserManagementOpen(false);
     setPublishNotice(null);
     setLessonToast(null);
+    setVocabToast(null);
     setWordSelection(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1322,7 +1355,7 @@ export default function App() {
     setDailyCurriculumNotice(null);
     try {
       const result = await runDailyCurriculumAgent({
-        existingLessons: customLessons,
+        existingLessons: customLessonsRef.current,
         currentUser,
         force: true,
       });
@@ -1341,12 +1374,52 @@ export default function App() {
       } else {
         setDailyCurriculumNotice(
           result.notice ||
-            `All 12 curated daily lessons for ${result.date} (4 per level) already exist.`
+            `All 3 curated daily lessons for ${result.date} (1 per level) already exist.`
         );
       }
     } catch (err) {
       setDailyCurriculumNotice(
         err instanceof Error ? err.message : 'Failed to generate daily curriculum drafts.'
+      );
+    } finally {
+      setGeneratingDailyDrafts(false);
+    }
+  };
+
+  const handleGenerateMoreDrafts = async (options: {
+    targetLevel: 'all' | ProficiencyLevel;
+    count: number;
+  }) => {
+    if (!isAdminUser(currentUser) || generatingDailyDrafts) return;
+    setGeneratingDailyDrafts(true);
+    setDailyCurriculumNotice(null);
+    try {
+      const result = await runOnDemandCurriculumAgent({
+        targetLevel: options.targetLevel,
+        count: options.count,
+        existingLessons: customLessonsRef.current,
+        currentUser,
+      });
+
+      if (result.addedLessons.length > 0) {
+        setCustomLessons((prev) => {
+          const existingIds = new Set(prev.map((l) => l.id));
+          const fresh = result.addedLessons.filter((l) => !existingIds.has(l.id));
+          return fresh.length > 0 ? [...fresh, ...prev] : prev;
+        });
+        setDailyCurriculumNotice(
+          `تم توليد ${result.addedLessons.length} مسودة إضافية (${result.date})${
+            result.modelUsed ? ` via ${result.modelUsed}` : ''
+          }. راجعها واعتمدها للنشر.`
+        );
+      } else {
+        setDailyCurriculumNotice(
+          result.notice || 'لم يتم توليد نصوص إضافية جديدة؛ جرّب مستوى آخر.'
+        );
+      }
+    } catch (err) {
+      setDailyCurriculumNotice(
+        err instanceof Error ? err.message : 'تعذر توليد نصوص إضافية.'
       );
     } finally {
       setGeneratingDailyDrafts(false);
@@ -1469,19 +1542,19 @@ export default function App() {
     );
 
     if (vocabStatusMap.has(normalizedKey) || vocabStatusMap.has(rawNormalized)) {
-      setJustSaved(true);
-      if (!wordAnalysis) {
-        const existing = vocabCards.find(
-          (c) =>
-            c.normalizedKey === normalizedKey ||
-            c.normalizedKey === rawNormalized ||
-            normalizeStandaloneArabicKey(c.wordWithTashkeel) === normalizedKey
-        );
-        if (existing) {
-          setWordAnalysis(existing);
-        }
-      }
-      setPopoverMode('translation');
+      const existing = vocabCards.find(
+        (c) =>
+          c.normalizedKey === normalizedKey ||
+          c.normalizedKey === rawNormalized ||
+          normalizeStandaloneArabicKey(c.wordWithTashkeel) === normalizedKey
+      );
+      setWordSelection(null);
+      setJustSaved(false);
+      showVocabToast({
+        wordAr: existing?.wordWithTashkeel || applySmartPartialTashkeel(wordSelection.word),
+        meaning: existing?.englishMeaning || 'Saved in your flashcards',
+        alreadySaved: true,
+      });
       return;
     }
 
@@ -1552,17 +1625,19 @@ export default function App() {
     };
 
     setVocabCards((prev) => [newCard, ...prev]);
-    setWordAnalysis({
-      ...instantAnalysis,
-      word: newCard.word,
-      wordWithTashkeel: newCard.wordWithTashkeel,
-      vocalizedWord: newCard.vocalizedWord,
-    });
     setAnalysisError(null);
     setSavingVocab(false);
     recordStudyActivity('added');
-    setJustSaved(true);
-    setPopoverMode('translation');
+    setWordSelection(null);
+    setJustSaved(false);
+    showVocabToast({
+      wordAr: newCard.wordWithTashkeel,
+      meaning:
+        newCard.englishMeaning && !newCard.englishMeaning.includes('Translation pending')
+          ? newCard.englishMeaning
+          : 'Added to Flashcards',
+      alreadySaved: false,
+    });
 
     // Background AI enrichment: upgrades the saved card seamlessly if Gemini responds with real translation data
     if (instantAnalysis.source !== 'gemini' && instantAnalysis.source !== 'cache') {
@@ -1758,10 +1833,10 @@ export default function App() {
         label: 'الامتحانات · Exams',
       };
     }
-    if (activeTab === 'conversation') {
+    if (activeTab === 'listening') {
       return {
-        type: 'conversation',
-        label: 'المحادثة · Conversation',
+        type: 'listening',
+        label: 'الاستماع والنطق · Listening & Pronunciation',
       };
     }
     return null;
@@ -2623,8 +2698,8 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'conversation' && (
-          <ConversationView
+        {activeTab === 'listening' && (
+          <ListeningPronunciationView
             cards={vocabCards}
             selectedLevel={selectedLevel}
             speechRate={preferences.speechRate}
@@ -2713,6 +2788,7 @@ export default function App() {
               onEditDraft={handleEditDraft}
               onDeleteDraft={handleDeleteDraft}
               onGenerateDailyDrafts={handleGenerateDailyDrafts}
+              onGenerateMoreDrafts={handleGenerateMoreDrafts}
               generatingDailyDrafts={generatingDailyDrafts}
               dailyCurriculumNotice={dailyCurriculumNotice}
               onVocabRepaired={setVocabCards}
@@ -2732,6 +2808,52 @@ export default function App() {
             onSaveNote={handleSaveNote}
             onDeleteNote={handleDeleteNote}
           />
+
+          {vocabToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="animate-fade-slide-up fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-40 flex items-center justify-between gap-3 sm:max-w-sm rounded-2xl border border-[#FACC15]/55 bg-[#24301B]/95 px-3.5 py-2.5 text-xs text-[#FAFBF8] shadow-xl backdrop-blur-md"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span dir="rtl" lang="ar" className="font-arabic-scheherazade text-base font-bold text-[#FACC15] leading-none truncate">
+                      {vocabToast.wordAr}
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#FAFBF8] truncate">
+                      {vocabToast.alreadySaved ? '· موجود بالبطاقات' : '· أُضيفت للبطاقات'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#DCE5D3] truncate mt-0.5">
+                    {vocabToast.meaning}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVocabToast(null);
+                    handleSelectTab('vocabulary');
+                  }}
+                  className="rounded-lg border border-[#FACC15]/45 bg-[#3B4D2B] px-2.5 py-1.5 text-[11px] font-bold text-[#FACC15] hover:bg-[#495E36] transition-colors whitespace-nowrap cursor-pointer touch-manipulation"
+                >
+                  عرض البطاقة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVocabToast(null)}
+                  aria-label="Dismiss vocabulary notification"
+                  className="rounded-md p-1 text-[#DCE5D3] hover:bg-white/10 hover:text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {lessonToast && (
             <div
@@ -2784,24 +2906,11 @@ export default function App() {
           )}
 
           {!isNotesOpen && (
-            <button
-              type="button"
-              onClick={() => handleOpenNotes()}
-              aria-label={`Open My Notes (${studyNotes.length} saved)`}
-              className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 sm:right-5 z-30 inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#DCE5D3] bg-white/95 px-4 py-2 text-xs font-semibold text-[#2D3B22] shadow-lg backdrop-blur-xs hover:border-[#D4A338] hover:bg-[#FAFBF8] transition-all cursor-pointer touch-manipulation active:scale-95"
-            >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FBF3DC] text-[#9A6F14]">
-                <NotebookPen className="h-3.5 w-3.5" aria-hidden="true" />
-              </span>
-              <span dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold leading-none text-[#2D3B22]">
-                ملاحظاتي
-              </span>
-              {studyNotes.length > 0 && (
-                <span className="font-mono text-[11px] font-bold tabular-nums text-[#9A6F14]">
-                  ({studyNotes.length})
-                </span>
-              )}
-            </button>
+            <FloatingNotesButton
+              notesCount={studyNotes.length}
+              isViewingLesson={isViewingLesson}
+              onOpenNotes={() => handleOpenNotes()}
+            />
           )}
         </>
       )}

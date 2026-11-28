@@ -10,7 +10,8 @@ export interface CurriculumLessonSeed {
   textAr: string;
 }
 
-export const DAILY_CURRICULUM_QUOTA_PER_LEVEL = 4;
+export const DAILY_CURRICULUM_QUOTA_PER_LEVEL = 1;
+export const MAX_ON_DEMAND_CURRICULUM_PER_LEVEL = 5;
 export const CURRICULUM_LEVELS: ProficiencyLevel[] = ['beginner', 'intermediate', 'advanced'];
 
 export function normalizeCurriculumTopicKey(input: string): string {
@@ -19,6 +20,15 @@ export function normalizeCurriculumTopicKey(input: string): string {
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .replace(/\s+/g, '-')
     .trim();
+}
+
+function extractTopicTokens(input: string): string[] {
+  return stripTashkeel(input || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .split(/\s+/)
+    .map((tok) => tok.trim())
+    .filter((tok) => tok.length >= 3 && !['the', 'and', 'for', 'with', 'من', 'في', 'على', 'إلى', 'عن', 'مع'].includes(tok));
 }
 
 export function buildExistingTopicSet(existingTopics: string[] = []): Set<string> {
@@ -37,7 +47,38 @@ export function isTopicDuplicate(
   const keys = [candidate.topicKey, candidate.titleAr, candidate.titleEn]
     .map((v) => normalizeCurriculumTopicKey(v || ''))
     .filter(Boolean);
-  return keys.some((k) => seenTopics.has(k));
+  if (keys.some((k) => seenTopics.has(k))) {
+    return true;
+  }
+
+  // Fuzzy containment and token-overlap detection to block closely paraphrased topics
+  const candidateTokens = new Set<string>(
+    [candidate.topicKey, candidate.titleAr, candidate.titleEn].flatMap((v) =>
+      extractTopicTokens(v || '')
+    )
+  );
+  if (candidateTokens.size === 0) return false;
+
+  for (const seen of seenTopics) {
+    for (const k of keys) {
+      if (k.length >= 10 && seen.length >= 10 && (seen.includes(k) || k.includes(seen))) {
+        return true;
+      }
+    }
+    const seenTokens = seen.split('-').filter((tok) => tok.length >= 3);
+    if (seenTokens.length >= 2) {
+      let overlap = 0;
+      for (const tok of seenTokens) {
+        if (candidateTokens.has(tok)) overlap += 1;
+      }
+      const ratio = overlap / Math.min(seenTokens.length, candidateTokens.size);
+      if (overlap >= 2 && ratio >= 0.65) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 export function registerSeenTopic(
@@ -58,28 +99,38 @@ export function buildDailyCurriculumPrompt(
   const avoidList = existingTopics
     .map((t) => t.trim())
     .filter(Boolean)
-    .slice(0, 60)
+    .slice(0, 100)
     .join(' | ');
+
+  const levelInstructions: string[] = [];
+  if (missingCounts.beginner > 0) {
+    levelInstructions.push(`- beginner (مبتدئ): ${missingCounts.beginner} lesson(s)
+  * Length: 55–85 Arabic words each across 2 short, approachable paragraphs.
+  * Communicative Everyday Style (MANDATORY): Write natural, simple, everyday communicative Modern Standard Arabic centered on daily life situations (e.g., chatting at a café, grocery shopping, greeting a neighbor, asking for directions, family dinner, taking a bus/train, visiting a clinic/pharmacy, weekend plans, ordering food).
+  * Sentence & Vocabulary Constraint: Use short, clear sentences (5–9 words each) and high-frequency daily vocabulary that beginners actually speak and recognize. STRICTLY AVOID complex literary, poetic, philosophical, academic, or art-theory phrasing.`);
+  }
+  if (missingCounts.intermediate > 0) {
+    levelInstructions.push(`- intermediate (متوسط): ${missingCounts.intermediate} lesson(s)
+  * Length: 95–140 Arabic words each across 2–3 well-connected paragraphs.
+  * Communicative & Practical Style: Natural conversational and narrative Arabic about real-world topics (travel stories, work/study life, community initiatives, practical technology, media habits, daily culture, personal experiences). Clear transitions and everyday-to-professional expressions.`);
+  }
+  if (missingCounts.advanced > 0) {
+    levelInstructions.push(`- advanced (متقدم): ${missingCounts.advanced} lesson(s)
+  * Length: 140–210 Arabic words each across 2–3 rich paragraphs.
+  * Analytical & Cultural Style: Richer analytical, cultural, societal, ecological, linguistic, or literary passages using nuanced structures and expressive prose.`);
+  }
 
   return `You are an expert Arabic language curriculum designer for Qalam (قَلَم).
 Today's curriculum date: ${dateKey}.
-Generate a curated set of fresh Modern Standard Arabic (الفصحى) reading lessons as JSON.
+Generate fresh Modern Standard Arabic (الفصحى) reading lessons as JSON.
 
-REQUIRED COUNTS PER LEVEL (generate EXACTLY these counts):
-- beginner (مبتدئ): ${missingCounts.beginner} lesson(s)
-  * Length: 55–85 Arabic words each across 2 short paragraphs.
-  * Vocabulary & grammar: Everyday life, nature, weather, bakery, library, train ride, hobbies, seasons. Short clear sentences.
-- intermediate (متوسط): ${missingCounts.intermediate} lesson(s)
-  * Length: 95–140 Arabic words each across 2–3 paragraphs.
-  * Vocabulary & grammar: Culture, journalism, science history, craftsmanship, urban planning, sustainability, education, travel journals.
-- advanced (متقدم): ${missingCounts.advanced} lesson(s)
-  * Length: 140–210 Arabic words each across 2–3 rich paragraphs.
-  * Vocabulary & grammar: Philosophy, classical heritage, rhetoric, literature, linguistics, ecology, ethics, architectural aesthetics.
+REQUIRED COUNTS PER LEVEL (generate EXACTLY these counts; omit levels with 0):
+${levelInstructions.join('\n')}
 
-STRICT RULES:
-1. Every lesson MUST have a distinct topic and title. NEVER repeat or closely paraphrase any of these existing topics/titles:
+STRICT ANTI-DUPLICATION & QUALITY RULES:
+1. Every lesson MUST explore a completely fresh scenario, title, and angle. NEVER repeat, translate, or closely paraphrase any of these existing database or recent titles/topics:
 ${avoidList || '(none yet)'}
-2. Write natural, engaging Arabic with clear vocalization (tashkeel) on key endings and ambiguous letters.
+2. Include helpful Smart Partial Tashkeel (tashkeel on key word endings, passive/ambiguous forms, and short vowels where helpful for learners).
 3. Return ONLY valid JSON (no markdown fences) matching this exact schema:
 {
   "lessons": [
@@ -184,6 +235,39 @@ export const CURATED_CURRICULUM_BANK: CurriculumLessonSeed[] = [
     textAr: `تزرعُ هدى نبتةَ نعناعٍ صغيرةً في أصيصٍ فخّاريٍّ على شُرفةِ الغُرفةِ. كلَّ صباحٍ، تفتحُ السّتائرَ وتَسقي الأوراقَ الخضراءَ بقليلٍ مِنَ الماءِ.
 
 تصلُ أشعّةُ الشّمسِ اللّطيفةُ إلى النّبتةِ فتكبرُ يومًا بعدَ يومٍ. وفي المساءِ، تقطفُ هدى ورقتَيْنِ لتُضيفَهما إلى إبريقِ الشّايِ الدّافئِ.`,
+  },
+  {
+    level: 'beginner',
+    topicKey: 'ordering-tea-corner-cafe',
+    titleAr: 'لقاءٌ معَ صديقٍ في المقهى',
+    titleEn: 'Meeting a Friend at the Café',
+    description:
+      'Practice ordering drinks politely, greeting friends, and simple everyday café phrases.',
+    textAr: `يدخلُ رامي المقهى القريبَ مِنَ الجامعةِ في السّاعةِ الخامسةِ مساءً. يرى صديقَهُ بلالًا يجلسُ عندَ طاولةٍ صغيرةٍ قربَ البابِ.
+
+يسألُ النّادلُ بلطفٍ: «ماذا تشربانِ اليومَ؟». يطلبُ رامي كوبًا مِنَ الشّايِ بالنّعناعِ، ويطلبُ بلالٌ قهوةً ساخنةً معَ قطعةِ حلوى، ثمَّ يتحدّثانِ عنِ الدّراسةِ.`,
+  },
+  {
+    level: 'beginner',
+    topicKey: 'asking-directions-pharmacy',
+    titleAr: 'السّؤالُ عنْ طريقِ الصّيدليّةِ',
+    titleEn: 'Asking Directions to the Pharmacy',
+    description:
+      'Master polite street directions (right, left, straight ahead) and basic neighborhood nouns.',
+    textAr: `تقفُ سارةُ في الشّارعِ الجديدِ وتبحثُ عنِ الصّيدليّةِ القريبةِ. تسألُ سيدةً تمشي أمامَها: «مِنْ فضلِكِ، أينَ الصّيدليّةُ؟».
+
+تبتسمُ السّيّدةُ وتقولُ: «امشي إلى الأمامِ، ثمَّ انعطفي يمينًا بعدَ الإشارةِ، وستجدينَها بجانبِ البقالةِ». تشكرُها سارةُ وتصلُ في دقيقتَيْنِ.`,
+  },
+  {
+    level: 'beginner',
+    topicKey: 'packing-bag-weekend-trip',
+    titleAr: 'ترتيبُ الحقيبةِ لرحلةِ العُطلةِ',
+    titleEn: 'Packing a Bag for the Weekend Trip',
+    description:
+      'Learn clothes, travel essentials, checking times, and everyday planning verbs.',
+    textAr: `غدًا يبدأُ يومُ العطلةِ، ويُجهّزُ أنسٌ حقيبتَهُ الصّغيرةَ قبلَ النّوْمِ. يضعُ قميصَيْنِ، وحذاءً مريحًا، وزجاجةَ ماءٍ، ونظّارةً شمسيّةً.
+
+يتأكّدُ مِنْ موعدِ الحافلةِ على هاتفِهِ في السّاعةِ التّاسعةِ صباحًا. يتمنّى لهُ والدُهُ رحلةً سعيدةً، وينامُ أنسٌ باكرًا ليستيقظَ بنشاطٍ.`,
   },
   // INTERMEDIATE
   {
@@ -368,15 +452,17 @@ export const CURATED_CURRICULUM_BANK: CurriculumLessonSeed[] = [
 export function buildDailyCurriculumDraftLesson(
   seed: CurriculumLessonSeed,
   dateKey: string,
-  slotIndex: number
+  slotIndex: number,
+  uniqueSuffix?: string
 ): Lesson {
   const formattedTitleAr = applySmartPartialTashkeel(seed.titleAr.trim());
   const formattedTextAr = applySmartPartialTashkeel(seed.textAr.trim());
   const wordCount = countArabicWords(formattedTextAr);
   const slug = normalizeCurriculumTopicKey(seed.topicKey || seed.titleEn || seed.titleAr) || `slot-${slotIndex}`;
+  const idSuffix = uniqueSuffix ? `-${uniqueSuffix}` : '';
 
   return {
-    id: `daily-${dateKey}-${seed.level}-${slotIndex}-${slug.slice(0, 28)}`,
+    id: `daily-${dateKey}-${seed.level}-${slotIndex}${idSuffix}-${slug.slice(0, 24)}`,
     titleEn: seed.titleEn.trim(),
     titleAr: formattedTitleAr,
     level: seed.level,
