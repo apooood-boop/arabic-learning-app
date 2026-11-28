@@ -13,6 +13,7 @@ import { AuthUser, Lesson, ProficiencyLevel } from '../types/arabic';
 import { getClientGeminiApiKey } from './geminiAuth';
 import { isSupabaseConfigured } from './supabaseClient';
 import { upsertLessonsBatchToCloud } from './supabaseSync';
+import { isValidUuid, toDeterministicUuid } from './uuid';
 
 const DAILY_CURRICULUM_LAST_RUN_KEY = 'qalam_daily_curriculum_last_run_v1';
 const RECENT_CURRICULUM_TOPICS_KEY = 'qalam_recent_curriculum_topics_v1';
@@ -229,10 +230,15 @@ async function requestCurriculumDraftsFromApi(params: {
           registerSeenTopic(rawLesson, seenTopics);
           acceptedCounts[lvl] += 1;
 
+          const fallbackSlugSeed = `daily-${params.dateKey}-${lvl}-${existingCountsForDate[lvl] + acceptedCounts[lvl]}-${Date.now().toString(36).slice(-4)}`;
           const safeId =
-            !rawLesson.id || existingIds.has(rawLesson.id)
-              ? `daily-${params.dateKey}-${lvl}-${existingCountsForDate[lvl] + acceptedCounts[lvl]}-${Date.now().toString(36).slice(-4)}`
-              : rawLesson.id;
+            isValidUuid(rawLesson.id) && !existingIds.has(rawLesson.id)
+              ? rawLesson.id.trim()
+              : toDeterministicUuid(
+                  rawLesson.id && !existingIds.has(rawLesson.id)
+                    ? rawLesson.id
+                    : fallbackSlugSeed
+                );
 
           accepted.push({
             ...rawLesson,
@@ -276,7 +282,21 @@ async function requestCurriculumDraftsFromApi(params: {
   saveRecentGeneratedTopics(generatedDrafts);
 
   if (generatedDrafts.length > 0 && isSupabaseConfigured()) {
-    await upsertLessonsBatchToCloud(params.currentUser, generatedDrafts);
+    const cloudResult = await upsertLessonsBatchToCloud(params.currentUser, generatedDrafts);
+    if (cloudResult.ok && Array.isArray(cloudResult.lessons) && cloudResult.lessons.length > 0) {
+      const syncedByIndex = cloudResult.lessons;
+      generatedDrafts = generatedDrafts.map((draft, idx) => {
+        const synced = syncedByIndex[idx];
+        if (!synced) return draft;
+        return {
+          ...draft,
+          id: isValidUuid(synced.id) ? synced.id : draft.id,
+          authorId: synced.authorId || draft.authorId,
+          isPublic: synced.isPublic,
+          status: synced.status,
+        };
+      });
+    }
   }
 
   return {

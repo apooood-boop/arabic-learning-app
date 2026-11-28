@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   ClipboardCheck,
-  Gauge,
   Loader2,
   Minus,
   NotebookPen,
@@ -43,6 +42,11 @@ import {
 } from '../utils/arabic';
 import { generateLessonQuizClient } from '../utils/geminiClient';
 import { ActiveWordSelection } from './WordContextMenu';
+import {
+  normalizeSpeechRate,
+  SpeechSpeedControl,
+  type SpeechSpeedValue,
+} from './SpeechSpeedControl';
 import { YouTubePlayer, VideoTimeSyncInfo } from './YouTubePlayer';
 
 interface LessonReaderProps {
@@ -334,7 +338,7 @@ export function LessonReader({
   }, [activeVideoSegmentIdx, effectiveSegments, parsedParagraphs, videoSync.currentTime]);
 
   const levelMeta = LEVEL_LABELS[lesson.level];
-  const currentRate = preferences.speechRate <= 0.85 ? 0.75 : 1;
+  const currentRate = normalizeSpeechRate(preferences.speechRate);
 
   // Sync initial reading history on open
   useEffect(() => {
@@ -537,7 +541,12 @@ export function LessonReader({
     speakSentenceAt(0, currentRate, sessionId);
   };
 
-  const handleChangeSpeed = (nextRate: 0.75 | 1) => {
+  const handleChangeSpeed = (nextRate: SpeechSpeedValue) => {
+    try {
+      window.localStorage.setItem('qalam_speech_rate_v1', String(nextRate));
+    } catch {
+      // Ignore storage errors
+    }
     onUpdatePreferences({
       ...preferences,
       speechRate: nextRate,
@@ -852,40 +861,8 @@ export function LessonReader({
                   </button>
                 )}
 
-                {/* Speed Control Toggle (0.75x / 1x) */}
-                <div
-                  role="group"
-                  aria-label="Audio playback speed"
-                  className="inline-flex items-center rounded-xl border border-[#DCE5D3] bg-white p-0.5"
-                >
-                  <span className="inline-flex items-center gap-1 px-2 text-[11px] font-medium text-[#5A6552]">
-                    <Gauge className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleChangeSpeed(0.75)}
-                    aria-pressed={currentRate === 0.75}
-                    className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-colors cursor-pointer ${
-                      currentRate === 0.75
-                        ? 'bg-[#2D3B22] text-white'
-                        : 'text-[#5A6552] hover:text-[#1F2718]'
-                    }`}
-                  >
-                    0.75x
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleChangeSpeed(1)}
-                    aria-pressed={currentRate === 1}
-                    className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-colors cursor-pointer ${
-                      currentRate === 1
-                        ? 'bg-[#2D3B22] text-white'
-                        : 'text-[#5A6552] hover:text-[#1F2718]'
-                    }`}
-                  >
-                    1x
-                  </button>
-                </div>
+                {/* Flexible Playback Speed Selector (100% / 90% / 85% / 80% / 75%) */}
+                <SpeechSpeedControl rate={currentRate} onChange={handleChangeSpeed} />
               </>
             )}
           </div>

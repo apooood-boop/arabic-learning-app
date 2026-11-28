@@ -8,8 +8,9 @@ import {
   X,
 } from 'lucide-react';
 import { getLexiconSpeechText } from '../data/fallbackLexicon';
-import { ProficiencyLevel, WordAnalysis } from '../types/arabic';
+import { ProficiencyLevel, VocabCard, WordAnalysis } from '../types/arabic';
 import { applySmartPartialTashkeel, speakArabic, stopArabicSpeech, unlockArabicAudioContext } from '../utils/arabic';
+import { SrsMasteryRing } from './SrsMasteryRing';
 
 export interface ActiveWordSelection {
   word: string;
@@ -31,6 +32,7 @@ interface WordContextMenuProps {
   savingVocab: boolean;
   error: string | null;
   analysis: WordAnalysis | null;
+  savedCard?: VocabCard | null;
   isAlreadySaved: boolean;
   justSaved: boolean;
   speechRate: number;
@@ -47,6 +49,7 @@ export function WordContextMenu({
   savingVocab,
   error,
   analysis,
+  savedCard = null,
   isAlreadySaved,
   justSaved,
   speechRate,
@@ -393,6 +396,13 @@ export function WordContextMenu({
                     <p className="text-base font-bold text-[#1F2718] leading-snug">
                       {analysis.englishMeaning}
                     </p>
+
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2">
+                      <SrsMasteryRing card={savedCard} size="sm" showLabel showDetail />
+                      <span className="text-[10px] font-semibold text-[#6B7861] shrink-0">
+                        {savedCard ? 'In SRS Deck' : 'SRS Progress'}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Contextual & Polysemous Real-Life Sentences */}

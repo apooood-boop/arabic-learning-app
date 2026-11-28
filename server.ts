@@ -31,6 +31,7 @@ import {
   stripFinalIrabForSpeech,
   stripTashkeel,
 } from './src/utils/arabic.ts';
+import { isValidUuid } from './src/utils/uuid.ts';
 import {
   buildDailyCurriculumDraftLesson,
   buildDailyCurriculumPrompt,
@@ -388,26 +389,45 @@ Rules:
       required: ['questions'],
     };
 
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('TIMEOUT_UPSTREAM')), 4500)
+    const modelsToTry = SERVER_TEXT_MODEL_FALLBACK_ORDER.filter(
+      (m) => !serverUnavailableGeminiModels.has(m)
     );
+    const activeModels =
+      modelsToTry.length > 0 ? modelsToTry : ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
-        contents: prompt,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          systemInstruction:
-            'You are an Arabic reading comprehension assessment designer. Return exactly 3 grounded, distinct multiple-choice questions in compact JSON.',
-          responseMimeType: 'application/json',
-          responseSchema,
-        },
-      }),
-      timeoutPromise,
-    ]);
+    let rawText = '';
+    for (const modelName of activeModels) {
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('TIMEOUT_UPSTREAM')), 12000)
+        );
+        const response = await Promise.race([
+          ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              systemInstruction:
+                'You are an Arabic reading comprehension assessment designer. Return exactly 3 grounded, distinct multiple-choice questions in compact JSON.',
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          }),
+          timeoutPromise,
+        ]);
+        const candidate = (response?.text ?? '').trim();
+        if (candidate) {
+          rawText = candidate;
+          break;
+        }
+      } catch (modelErr) {
+        const msg = modelErr instanceof Error ? modelErr.message : String(modelErr);
+        if (/404|not found/i.test(msg)) {
+          serverUnavailableGeminiModels.add(modelName);
+        }
+      }
+    }
 
-    const rawText = (response?.text ?? '').trim();
     if (!rawText) {
       throw new Error('Empty quiz response from Gemini API.');
     }
@@ -2581,25 +2601,37 @@ app.post('/api/lessons/cloud-delete', async (req, res) => {
     return res.status(400).json({ ok: false, error: 'lessonId is required.' });
   }
 
+  const trimmedId = lessonId.trim();
+  if (!isValidUuid(trimmedId)) {
+    return res.json({
+      ok: true,
+      skippedNonUuid: true,
+      deletedCount: 0,
+      message: 'Lesson ID is not a UUID; no Supabase UUID row deleted.',
+    });
+  }
+
   try {
     const response = await fetch(
-      `${supabaseUrl}/rest/v1/lessons?id=eq.${encodeURIComponent(lessonId)}`,
+      `${supabaseUrl}/rest/v1/lessons?id=eq.${encodeURIComponent(trimmedId)}`,
       {
         method: 'DELETE',
         headers: {
           apikey: serviceKey,
           Authorization: `Bearer ${serviceKey}`,
+          Prefer: 'return=representation',
         },
       }
     );
+    const data = await response.json().catch(() => null);
     if (!response.ok) {
-      const data = await response.json().catch(() => null);
       const msg =
         (data && typeof data === 'object' && 'message' in data && String((data as { message?: string }).message)) ||
         `Supabase service-role delete failed (${response.status}).`;
       return res.status(response.status).json({ ok: false, error: msg });
     }
-    return res.json({ ok: true });
+    const deletedCount = Array.isArray(data) ? data.length : 0;
+    return res.json({ ok: true, deletedCount });
   } catch (err) {
     return res.status(502).json({
       ok: false,

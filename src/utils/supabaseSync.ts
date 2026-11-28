@@ -24,6 +24,7 @@ import {
 import { SupabaseClient } from '@supabase/supabase-js';
 import { isPrimaryOwnerEmail, resolveAccountRole } from './auth';
 import { normalizeVocabTags } from './vocabTags';
+import { isValidUuid, toDeterministicUuid } from './uuid';
 
 export interface StudyNoteCloudResult {
   ok: boolean;
@@ -949,17 +950,30 @@ function parseLessonTitle(rawTitle: string): { titleAr: string; titleEn: string 
 }
 
 function serializeLessonContent(lesson: Lesson): string {
-  if (lesson.contentType === 'video' || lesson.youtubeUrl || (lesson.transcriptSegments && lesson.transcriptSegments.length > 0)) {
+  const isVideo =
+    lesson.contentType === 'video' ||
+    Boolean(lesson.youtubeUrl) ||
+    Boolean(lesson.transcriptSegments && lesson.transcriptSegments.length > 0);
+  const hasCurriculumMeta = Boolean(
+    lesson.isDailyCurriculum || lesson.curriculumDate || lesson.topicKey
+  );
+
+  if (isVideo || hasCurriculumMeta) {
     return JSON.stringify({
       __qalam_v1: true,
-      contentType: 'video',
+      contentType: isVideo ? 'video' : 'text',
       textAr: lesson.textAr || '',
-      youtubeUrl: lesson.youtubeUrl || undefined,
-      videoDurationSeconds: lesson.videoDurationSeconds,
-      transcriptSegments: Array.isArray(lesson.transcriptSegments)
-        ? lesson.transcriptSegments
-        : undefined,
+      youtubeUrl: isVideo ? lesson.youtubeUrl || undefined : undefined,
+      videoDurationSeconds: isVideo ? lesson.videoDurationSeconds : undefined,
+      transcriptSegments:
+        isVideo && Array.isArray(lesson.transcriptSegments)
+          ? lesson.transcriptSegments
+          : undefined,
       description: lesson.description || undefined,
+      isDailyCurriculum: lesson.isDailyCurriculum || undefined,
+      curriculumDate: lesson.curriculumDate || undefined,
+      topicKey: lesson.topicKey || undefined,
+      authorName: lesson.authorName || undefined,
     });
   }
   return lesson.textAr || '';
@@ -984,6 +998,10 @@ function parseLessonContent(
   transcriptSegments?: Lesson['transcriptSegments'];
   description: string;
   readingTimeMinutes: number;
+  isDailyCurriculum?: boolean;
+  curriculumDate?: string;
+  topicKey?: string;
+  authorName?: string;
 } {
   const trimmed = rawContent.trim();
   if (trimmed.startsWith('{"__qalam_v1":')) {
@@ -996,11 +1014,16 @@ function parseLessonContent(
         videoDurationSeconds?: number;
         transcriptSegments?: Lesson['transcriptSegments'];
         description?: string;
+        isDailyCurriculum?: boolean;
+        curriculumDate?: string;
+        topicKey?: string;
+        authorName?: string;
       };
       if (parsed && parsed.__qalam_v1) {
         const textAr = typeof parsed.textAr === 'string' ? parsed.textAr : '';
+        const contentType = parsed.contentType === 'video' ? 'video' : 'text';
         return {
-          contentType: parsed.contentType === 'video' ? 'video' : 'text',
+          contentType,
           textAr,
           youtubeUrl: typeof parsed.youtubeUrl === 'string' ? parsed.youtubeUrl : undefined,
           videoDurationSeconds:
@@ -1013,8 +1036,23 @@ function parseLessonContent(
           description:
             typeof parsed.description === 'string' && parsed.description.trim()
               ? parsed.description.trim()
-              : 'YouTube video lesson with Arabic transcript.',
+              : contentType === 'video'
+                ? 'YouTube video lesson with Arabic transcript.'
+                : `Curated ${level} Arabic reading passage with interactive word lookup.`,
           readingTimeMinutes: estimateReadingMinutes(textAr),
+          isDailyCurriculum: Boolean(parsed.isDailyCurriculum),
+          curriculumDate:
+            typeof parsed.curriculumDate === 'string' && parsed.curriculumDate.trim()
+              ? parsed.curriculumDate.trim()
+              : undefined,
+          topicKey:
+            typeof parsed.topicKey === 'string' && parsed.topicKey.trim()
+              ? parsed.topicKey.trim()
+              : undefined,
+          authorName:
+            typeof parsed.authorName === 'string' && parsed.authorName.trim()
+              ? parsed.authorName.trim()
+              : undefined,
         };
       }
     } catch {
@@ -1047,23 +1085,6 @@ function parseCreatedAtMs(raw: unknown): number {
   return Date.now();
 }
 
-function toDeterministicUuid(seed: string): string {
-  const fnv = (str: string, init: number) => {
-    let h = init >>> 0;
-    for (let i = 0; i < str.length; i++) {
-      h ^= str.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
-    }
-    return h.toString(16).padStart(8, '0');
-  };
-  const h1 = fnv(seed, 2166136261);
-  const h2 = fnv(`a:${seed}`, 2166136261);
-  const h3 = fnv(`b:${seed}`, 2166136261);
-  const h4 = fnv(`c:${seed}`, 2166136261);
-  const hex = `${h1}${h2}${h3}${h4}`;
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
 function mapCloudRowToLesson(row: Record<string, unknown>): Lesson {
   const id = String(row.id || '');
   const level: ProficiencyLevel =
@@ -1077,6 +1098,8 @@ function mapCloudRowToLesson(row: Record<string, unknown>): Lesson {
   const { titleAr, titleEn } = parseLessonTitle(String(row.title || ''));
   const parsedContent = parseLessonContent(String(row.content || ''), level);
   const dailyMatch = id.match(/^daily-(\d{4}-\d{2}-\d{2})-/);
+  const isDailyCurriculum = Boolean(parsedContent.isDailyCurriculum || dailyMatch);
+  const curriculumDate = parsedContent.curriculumDate || (dailyMatch ? dailyMatch[1] : undefined);
 
   return {
     id,
@@ -1091,13 +1114,16 @@ function mapCloudRowToLesson(row: Record<string, unknown>): Lesson {
     readingTimeMinutes: parsedContent.readingTimeMinutes,
     textAr: parsedContent.textAr,
     isCustom: true,
-    authorName: dailyMatch ? 'Qalam Curriculum Agent' : isPublic ? 'Instructor' : 'Learner',
+    authorName:
+      parsedContent.authorName ||
+      (isDailyCurriculum ? 'Qalam Curriculum Agent' : isPublic ? 'Instructor' : 'Learner'),
     authorId,
     authorRole,
     isPublic,
     status,
-    isDailyCurriculum: Boolean(dailyMatch),
-    curriculumDate: dailyMatch ? dailyMatch[1] : undefined,
+    isDailyCurriculum,
+    curriculumDate,
+    topicKey: parsedContent.topicKey,
     createdAt: parseCreatedAtMs(row.created_at),
   };
 }
@@ -1236,11 +1262,12 @@ export async function upsertLessonsBatchToCloud(
           ? overrideAuthorId
           : resolvedUserId || explicitOwner || null;
       const createdAtMs = Math.trunc(lesson.createdAt || Date.now());
-      const rowId = forceUuidIds
-        ? /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lesson.id)
-          ? lesson.id
-          : toDeterministicUuid(lesson.id)
-        : lesson.id;
+      const rowId =
+        forceUuidIds || !isValidUuid(lesson.id)
+          ? isValidUuid(lesson.id)
+            ? lesson.id.trim()
+            : toDeterministicUuid(lesson.id)
+          : lesson.id.trim();
 
       return {
         id: rowId,
@@ -1268,7 +1295,7 @@ export async function upsertLessonsBatchToCloud(
 
   try {
     let useNumericCreatedAt = false;
-    let forceUuidIds = false;
+    let forceUuidIds = lessons.some((lesson) => !isValidUuid(lesson.id));
     let { data, error } = await attemptUpsert(useNumericCreatedAt, forceUuidIds);
 
     // Retry transparently if Supabase table uses BIGINT created_at and/or UUID id
@@ -1403,55 +1430,131 @@ export async function upsertLessonToCloud(
   return res.ok;
 }
 
+export interface LessonCloudDeleteResult {
+  ok: boolean;
+  skippedNonUuid?: boolean;
+  deletedFromCloud?: boolean;
+  error?: string;
+}
+
+async function deleteLessonByValidUuid(
+  client: SupabaseClient,
+  validUuid: string
+): Promise<{ deletedCount: number; error: { code?: string; message?: string; details?: string; hint?: string } | null; viaProxy?: boolean }> {
+  let { data, error } = await client
+    .from(TABLE_LESSONS)
+    .delete()
+    .eq('id', validUuid)
+    .select('id');
+
+  if (error && error.code === '42501') {
+    try {
+      const proxyResp = await fetch('/api/lessons/cloud-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lessonId: validUuid }),
+      });
+      if (proxyResp.ok) {
+        const proxyJson = (await proxyResp.json().catch(() => null)) as {
+          ok?: boolean;
+          deletedCount?: number;
+        } | null;
+        if (proxyJson?.ok) {
+          return {
+            deletedCount: typeof proxyJson.deletedCount === 'number' ? proxyJson.deletedCount : 1,
+            error: null,
+            viaProxy: true,
+          };
+        }
+      }
+    } catch {
+      // Continue to anonymous auth check
+    }
+
+    try {
+      const {
+        data: { session },
+      } = await client.auth.getSession();
+      if (!session) {
+        const { data: anonData, error: anonError } = await client.auth.signInAnonymously();
+        if (!anonError && anonData?.user?.id) {
+          ({ data, error } = await client
+            .from(TABLE_LESSONS)
+            .delete()
+            .eq('id', validUuid)
+            .select('id'));
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  return {
+    deletedCount: Array.isArray(data) ? data.length : 0,
+    error,
+  };
+}
+
 export async function deleteLessonFromCloudWithResult(
   lessonId: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<LessonCloudDeleteResult> {
+  const trimmedId = typeof lessonId === 'string' ? lessonId.trim() : '';
   const client = getSupabaseClient();
-  if (!client || !lessonId) {
+  if (!client || !trimmedId) {
     return { ok: false, error: 'Supabase is not configured.' };
   }
 
   try {
-    let { error } = await client.from(TABLE_LESSONS).delete().eq('id', lessonId);
-    if (error && error.code === '42501') {
-      try {
-        const proxyResp = await fetch('/api/lessons/cloud-delete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lessonId }),
-        });
-        if (proxyResp.ok) {
-          const proxyJson = (await proxyResp.json().catch(() => null)) as { ok?: boolean } | null;
-          if (proxyJson?.ok) {
-            return { ok: true };
-          }
-        }
-      } catch {
-        // Continue to anonymous auth check
+    // Validate UUID before ever querying `.eq('id', ...)` on `lessons` (prevents 22P02 on slug IDs).
+    // `lessons` schema has no `slug` or `external_id` column, so for non-UUID legacy slug IDs we only
+    // check whether a deterministic UUID row was previously synced under `toDeterministicUuid(trimmedId)`.
+    if (!isValidUuid(trimmedId)) {
+      const deterministicUuid = toDeterministicUuid(trimmedId);
+      const { data: existingRow, error: lookupError } = await client
+        .from(TABLE_LESSONS)
+        .select('id')
+        .eq('id', deterministicUuid)
+        .maybeSingle();
+
+      if (!lookupError && !existingRow?.id) {
+        return { ok: true, skippedNonUuid: true, deletedFromCloud: false };
       }
 
-      try {
-        const {
-          data: { session },
-        } = await client.auth.getSession();
-        if (!session) {
-          const { data: anonData, error: anonError } = await client.auth.signInAnonymously();
-          if (!anonError && anonData?.user?.id) {
-            ({ error } = await client.from(TABLE_LESSONS).delete().eq('id', lessonId));
-          }
-        }
-      } catch {
-        // Ignore
+      const { deletedCount, error } = await deleteLessonByValidUuid(client, deterministicUuid);
+      if (error) {
+        console.error('[Qalam Supabase] Failed to delete deterministic UUID lesson row:', {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+          hint: error.hint,
+          lessonId: trimmedId,
+          deterministicUuid,
+        });
+        return {
+          ok: false,
+          error:
+            error.code === '42501'
+              ? 'Supabase RLS policy blocked deleting from "lessons" (42501). Run the lessons RLS SQL policy in Admin → Diagnostics → Supabase SQL Schema.'
+              : error.message || 'Failed to delete lesson from Supabase.',
+        };
       }
+
+      if (deletedCount > 0) {
+        return { ok: true, deletedFromCloud: true };
+      }
+
+      return { ok: true, skippedNonUuid: true, deletedFromCloud: false };
     }
 
+    const { deletedCount, error } = await deleteLessonByValidUuid(client, trimmedId);
     if (error) {
       console.error('[Qalam Supabase] Failed to delete lesson from lessons table:', {
         code: error.code,
         message: error.message,
         details: error.details,
         hint: error.hint,
-        lessonId,
+        lessonId: trimmedId,
       });
       return {
         ok: false,
@@ -1461,7 +1564,8 @@ export async function deleteLessonFromCloudWithResult(
             : error.message || 'Failed to delete lesson from Supabase.',
       };
     }
-    return { ok: true };
+
+    return { ok: true, deletedFromCloud: deletedCount > 0 };
   } catch (err) {
     console.error('[Qalam Supabase] Exception deleting lesson from lessons table:', err);
     return {

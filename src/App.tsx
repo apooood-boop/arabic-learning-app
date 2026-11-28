@@ -1281,14 +1281,25 @@ export default function App() {
     if (activeLessonId === lessonId) {
       setActiveLessonId(null);
     }
+    setPublishNotice((prev) => (prev && prev.lessonId === lessonId ? null : prev));
     if (isSupabaseConfigured()) {
       const res = await deleteLessonFromCloudWithResult(lessonId);
       if (!res.ok) {
         console.error('[Qalam Lessons] Failed to delete lesson from Supabase:', res.error);
-        showLessonToast(false, `Removed locally, but Supabase delete failed: ${res.error || 'Unknown error'}`);
+        showLessonToast(
+          false,
+          `Removed locally, but Supabase delete failed: ${res.error || 'Unknown error'}`
+        );
+      } else if (res.skippedNonUuid) {
+        showLessonToast(
+          true,
+          'Removed locally — this unpersisted draft had no UUID row in Supabase.'
+        );
       } else {
         showLessonToast(true, 'Lesson deleted from Supabase.');
       }
+    } else {
+      showLessonToast(true, 'Lesson removed locally.');
     }
   };
 
@@ -1310,8 +1321,27 @@ export default function App() {
       const res = await upsertLessonToCloudWithResult(currentUser, approvedLesson);
       if (!res.ok) {
         console.error('[Qalam Lessons] Failed to publish draft to Supabase:', res.error);
-        showLessonToast(false, `Approved locally, but Supabase publish failed: ${res.error || 'Unknown error'}`);
+        showLessonToast(
+          false,
+          `Approved locally, but Supabase publish failed: ${res.error || 'Unknown error'}`
+        );
       } else {
+        if (res.lesson?.id && res.lesson.id !== lessonId) {
+          const synced = res.lesson;
+          setCustomLessons((prev) =>
+            prev.map((lesson) =>
+              lesson.id === lessonId
+                ? {
+                    ...lesson,
+                    id: synced.id,
+                    authorId: synced.authorId || lesson.authorId,
+                    isPublic: synced.isPublic,
+                    status: synced.status,
+                  }
+                : lesson
+            )
+          );
+        }
         showLessonToast(true, 'Draft approved and published publicly to Supabase.');
       }
     }
@@ -1330,8 +1360,27 @@ export default function App() {
       const res = await upsertLessonToCloudWithResult(currentUser, normalized);
       if (!res.ok) {
         console.error('[Qalam Lessons] Failed to update draft in Supabase:', res.error);
-        showLessonToast(false, `Updated locally, but Supabase save failed: ${res.error || 'Unknown error'}`);
+        showLessonToast(
+          false,
+          `Updated locally, but Supabase save failed: ${res.error || 'Unknown error'}`
+        );
       } else {
+        if (res.lesson?.id && res.lesson.id !== normalized.id) {
+          const synced = res.lesson;
+          setCustomLessons((prev) =>
+            prev.map((lesson) =>
+              lesson.id === normalized.id
+                ? {
+                    ...lesson,
+                    id: synced.id,
+                    authorId: synced.authorId || lesson.authorId,
+                    isPublic: synced.isPublic,
+                    status: synced.status,
+                  }
+                : lesson
+            )
+          );
+        }
         showLessonToast(true, 'Draft changes saved to Supabase.');
       }
     }
@@ -1340,12 +1389,27 @@ export default function App() {
   const handleDeleteDraft = async (lessonId: string) => {
     if (!isAdminUser(currentUser)) return;
     setCustomLessons((prev) => prev.filter((lesson) => lesson.id !== lessonId));
+    if (activeLessonId === lessonId) {
+      setActiveLessonId(null);
+    }
     if (isSupabaseConfigured()) {
       const res = await deleteLessonFromCloudWithResult(lessonId);
       if (!res.ok) {
         console.error('[Qalam Lessons] Failed to delete draft from Supabase:', res.error);
-        showLessonToast(false, `Deleted locally, but Supabase delete failed: ${res.error || 'Unknown error'}`);
+        showLessonToast(
+          false,
+          `Deleted locally, but Supabase delete failed: ${res.error || 'Unknown error'}`
+        );
+      } else if (res.skippedNonUuid) {
+        showLessonToast(
+          true,
+          'Draft removed locally — it had no saved UUID row in Supabase.'
+        );
+      } else {
+        showLessonToast(true, 'Draft deleted from Supabase.');
       }
+    } else {
+      showLessonToast(true, 'Draft removed locally.');
     }
   };
 
@@ -1973,6 +2037,22 @@ export default function App() {
   );
 
   const activeWordKey = wordSelection ? normalizeArabicWord(wordSelection.word) : null;
+  const activeStandaloneWordKey = wordSelection
+    ? normalizeStandaloneArabicKey(wordSelection.word)
+    : null;
+  const currentWordSavedCard = useMemo(() => {
+    if (!wordSelection) return null;
+    return (
+      vocabCards.find(
+        (c) =>
+          (activeStandaloneWordKey && c.normalizedKey === activeStandaloneWordKey) ||
+          (activeWordKey && c.normalizedKey === activeWordKey) ||
+          (activeWordKey && normalizeArabicWord(c.wordWithTashkeel) === activeWordKey) ||
+          (activeStandaloneWordKey &&
+            normalizeStandaloneArabicKey(c.wordWithTashkeel) === activeStandaloneWordKey)
+      ) ?? null
+    );
+  }, [wordSelection, vocabCards, activeWordKey, activeStandaloneWordKey]);
   const isCurrentWordSaved = activeWordKey ? vocabStatusMap.has(activeWordKey) : false;
   const isViewingLesson = Boolean(currentUser && activeTab === 'lessons' && activeLesson);
 
@@ -2734,6 +2814,7 @@ export default function App() {
         savingVocab={savingVocab}
         error={analysisError}
         analysis={wordAnalysis}
+        savedCard={currentWordSavedCard}
         isAlreadySaved={isCurrentWordSaved}
         justSaved={justSaved}
         speechRate={preferences.speechRate}

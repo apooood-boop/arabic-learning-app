@@ -1,5 +1,6 @@
 import type { Lesson, ProficiencyLevel } from '../types/arabic';
 import { applySmartPartialTashkeel, countArabicWords, stripTashkeel } from '../utils/arabic';
+import { toDeterministicUuid } from '../utils/uuid';
 
 export interface CurriculumLessonSeed {
   level: ProficiencyLevel;
@@ -460,9 +461,10 @@ export function buildDailyCurriculumDraftLesson(
   const wordCount = countArabicWords(formattedTextAr);
   const slug = normalizeCurriculumTopicKey(seed.topicKey || seed.titleEn || seed.titleAr) || `slot-${slotIndex}`;
   const idSuffix = uniqueSuffix ? `-${uniqueSuffix}` : '';
+  const deterministicSlugSeed = `daily-${dateKey}-${seed.level}-${slotIndex}${idSuffix}-${slug.slice(0, 24)}`;
 
   return {
-    id: `daily-${dateKey}-${seed.level}-${slotIndex}${idSuffix}-${slug.slice(0, 24)}`,
+    id: toDeterministicUuid(deterministicSlugSeed),
     titleEn: seed.titleEn.trim(),
     titleAr: formattedTitleAr,
     level: seed.level,

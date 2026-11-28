@@ -1826,7 +1826,7 @@ export function speakArabic(
   // CRITICAL: Unlock Web AudioContext synchronously inside user click/tap gesture before any async work
   unlockArabicAudioContext();
 
-  const baseRate = options.rate ?? 0.92;
+  const baseRate = options.rate ?? 1;
   const mode = options.mode ?? 'sentence';
   const sourceText = (options.vocalizedText || text).trim();
 
@@ -1877,7 +1877,7 @@ export function speakArabic(
   });
 
   const effectiveRate = Math.max(
-    0.7,
+    0.62,
     Math.min(1.25, Number((baseRate * prosody.rateMultiplier).toFixed(2)))
   );
 
@@ -2103,7 +2103,7 @@ export function speakArabic(
 
         const source = ctx.createBufferSource();
         source.buffer = decoded;
-        source.playbackRate.value = Math.max(0.68, Math.min(1.4, effectiveRate));
+        source.playbackRate.value = Math.max(0.62, Math.min(1.4, effectiveRate));
         source.connect(ctx.destination);
         activeBufferSource = source;
 
@@ -2152,7 +2152,7 @@ export function speakArabic(
     activeObjectUrlIsCached = Boolean(cachedBlobUrl);
 
     const audio = new Audio(objectUrl);
-    audio.playbackRate = Math.max(0.68, Math.min(1.4, effectiveRate));
+    audio.playbackRate = Math.max(0.62, Math.min(1.4, effectiveRate));
     activeAudioElement = audio;
 
     audio.ontimeupdate = () => {
@@ -2237,7 +2237,7 @@ export function speakArabic(
           const audio = new Audio(directUrl);
           audio.setAttribute('referrerpolicy', 'no-referrer');
           audio.preload = 'auto';
-          audio.playbackRate = Math.max(0.68, Math.min(1.4, effectiveRate));
+          audio.playbackRate = Math.max(0.62, Math.min(1.4, effectiveRate));
           activeAudioElement = audio;
 
           let settled = false;

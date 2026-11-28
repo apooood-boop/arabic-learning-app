@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bell,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -128,6 +129,41 @@ export function Navbar({
   const goalPct = Math.round(goalRatio * 100);
   const goalRemaining = Math.max(0, safeGoal - wordsToday);
   const isGoalReached = wordsToday >= safeGoal;
+
+  const [reviewNow, setReviewNow] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setReviewNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const dueCardsCount = useMemo(
+    () =>
+      vocabCards.filter((card) =>
+        typeof card.nextReviewAt === 'number'
+          ? card.nextReviewAt <= reviewNow
+          : card.status !== 'learned'
+      ).length,
+    [vocabCards, reviewNow]
+  );
+  const hasDueAlert = dueCardsCount > 5;
+
+  const prevDueCountRef = useRef<number>(dueCardsCount);
+  const [dueAlertAnimating, setDueAlertAnimating] = useState(false);
+
+  useEffect(() => {
+    const prev = prevDueCountRef.current;
+    prevDueCountRef.current = dueCardsCount;
+
+    if (prev <= 5 && dueCardsCount > 5) {
+      setDueAlertAnimating(true);
+      const timer = window.setTimeout(() => setDueAlertAnimating(false), 3000);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (dueCardsCount <= 5) {
+      setDueAlertAnimating(false);
+    }
+  }, [dueCardsCount]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -627,13 +663,17 @@ export function Navbar({
               title="لوحة الإدارة والفحص الذكي · Admin Panel"
               className={`${
                 isViewingLesson ? 'hidden md:inline-flex' : 'inline-flex'
-              } items-center gap-1.5 rounded-full border border-[#FACC15]/60 bg-[#16200F] px-2.5 py-1.5 text-xs font-bold text-[#FEF08A] hover:bg-[#233018] hover:border-[#FACC15] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]`}
+              } items-center gap-1.5 rounded-xl border border-[#FACC15]/55 bg-[#16200F] px-2.5 py-1 text-[11px] font-bold text-[#FEF08A] hover:bg-[#233018] hover:border-[#FACC15] shadow-xs transition-all whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]`}
             >
               <ShieldCheck className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
               <span dir="rtl" lang="ar" className="font-arabic-cairo">
                 الإدارة
               </span>
-              <span className="hidden lg:inline text-[11px] text-[#DCE5D3]">/ Admin</span>
+              {pendingDraftsCount > 0 && (
+                <span className="rounded bg-[#FACC15] px-1 py-0.5 font-mono text-[9px] font-bold leading-none tabular-nums text-[#1F2718]">
+                  {pendingDraftsCount}
+                </span>
+              )}
             </button>
           )}
 
@@ -845,18 +885,38 @@ export function Navbar({
           <button
             type="button"
             onClick={() => onSelectTab('vocabulary')}
-            title="مفرداتي · Vocabulary"
-            className={`relative py-5 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
+            title={
+              hasDueAlert
+                ? `مفرداتي · Practice (${dueCardsCount} flashcards due for review)`
+                : 'مفرداتي · Vocabulary'
+            }
+            className={`relative inline-flex items-center gap-1 py-5 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
               isVocabActive
                 ? 'text-[#FEF08A] font-bold after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-[#FACC15]'
                 : 'text-[#DCE5D3] hover:text-white'
             }`}
           >
             <span className="font-arabic-cairo">مفرداتي</span>
-            <span className="hidden xl:inline ml-1.5 text-xs opacity-80">Vocabulary</span>
+            <span className="hidden xl:inline ml-0.5 text-xs opacity-80">Vocabulary</span>
             {vocabCount > 0 && (
-              <span className="ml-1 font-mono text-[11px] tabular-nums text-[#FACC15] font-semibold">
+              <span className="font-mono text-[11px] tabular-nums text-[#FACC15] font-semibold">
                 ({vocabCount})
+              </span>
+            )}
+            {hasDueAlert && (
+              <span
+                aria-label={`${dueCardsCount} flashcards due for review`}
+                className={`ml-0.5 inline-flex items-center gap-1 rounded-full bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-[#1F2718] shadow-xs ring-1 ring-[#1F2718]/20 ${
+                  dueAlertAnimating ? 'animate-due-badge-attention' : ''
+                }`}
+              >
+                <Bell
+                  className={`h-2.5 w-2.5 fill-[#1F2718]/15 ${
+                    dueAlertAnimating ? 'animate-due-bell-ring' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{dueCardsCount}</span>
               </span>
             )}
           </button>
@@ -970,17 +1030,39 @@ export function Navbar({
           <button
             type="button"
             onClick={() => onSelectTab('vocabulary')}
-            className={`relative py-2.5 px-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
+            title={
+              hasDueAlert
+                ? `مفرداتي · ${dueCardsCount} flashcards due for review`
+                : 'مفرداتي'
+            }
+            className={`relative inline-flex items-center gap-1 py-2.5 px-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
               isVocabActive
                 ? 'text-[#FEF08A] font-bold after:absolute after:bottom-0 after:left-1 after:right-1 after:h-0.5 after:bg-[#FACC15]'
                 : 'text-[#DCE5D3] hover:text-white'
             }`}
           >
             <span className="font-arabic-cairo">مفرداتي</span>
-            {vocabCount > 0 && (
-              <span className="ml-1 font-mono text-[10px] tabular-nums text-[#FACC15] font-semibold">
-                ({vocabCount})
+            {hasDueAlert ? (
+              <span
+                aria-label={`${dueCardsCount} flashcards due for review`}
+                className={`inline-flex items-center gap-0.5 rounded-full bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-[#1F2718] ${
+                  dueAlertAnimating ? 'animate-due-badge-attention' : ''
+                }`}
+              >
+                <Bell
+                  className={`h-2.5 w-2.5 fill-[#1F2718]/15 ${
+                    dueAlertAnimating ? 'animate-due-bell-ring' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{dueCardsCount}</span>
               </span>
+            ) : (
+              vocabCount > 0 && (
+                <span className="font-mono text-[10px] tabular-nums text-[#FACC15] font-semibold">
+                  ({vocabCount})
+                </span>
+              )
             )}
           </button>
 
@@ -1122,10 +1204,27 @@ export function Navbar({
                   <Layers className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
                   <span className="truncate font-arabic-cairo">مفرداتي · Vocab</span>
                 </span>
-                {vocabCount > 0 && (
-                  <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums shrink-0">
-                    {vocabCount}
+                {hasDueAlert ? (
+                  <span
+                    aria-label={`${dueCardsCount} flashcards due for review`}
+                    className={`inline-flex items-center gap-1 rounded-full bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-[#1F2718] tabular-nums shrink-0 ${
+                      dueAlertAnimating ? 'animate-due-badge-attention' : ''
+                    }`}
+                  >
+                    <Bell
+                      className={`h-2.5 w-2.5 fill-[#1F2718]/15 ${
+                        dueAlertAnimating ? 'animate-due-bell-ring' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{dueCardsCount}</span>
                   </span>
+                ) : (
+                  vocabCount > 0 && (
+                    <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums shrink-0">
+                      {vocabCount}
+                    </span>
+                  )
                 )}
               </button>
 
@@ -1300,6 +1399,22 @@ export function Navbar({
             >
               <LayoutGrid className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
               <span className="font-arabic-cairo">القائمة</span>
+              {hasDueAlert && (
+                <span
+                  aria-label={`${dueCardsCount} flashcards due for review`}
+                  className={`inline-flex items-center gap-0.5 rounded-full bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-[#1F2718] ${
+                    dueAlertAnimating ? 'animate-due-badge-attention' : ''
+                  }`}
+                >
+                  <Bell
+                    className={`h-2.5 w-2.5 fill-[#1F2718]/15 ${
+                      dueAlertAnimating ? 'animate-due-bell-ring' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{dueCardsCount}</span>
+                </span>
+              )}
               <ChevronUp
                 className={`h-3.5 w-3.5 transition-transform duration-150 ${
                   bottomMenuOpen ? 'rotate-180' : ''

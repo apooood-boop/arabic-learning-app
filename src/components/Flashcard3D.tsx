@@ -1,7 +1,5 @@
 import { useRef, useState, type MouseEvent, type TouchEvent } from 'react';
 import {
-  Bookmark,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -24,6 +22,7 @@ import {
   unlockArabicAudioContext,
 } from '../utils/arabic';
 import { normalizeVocabTags } from '../utils/vocabTags';
+import { computeSrsMastery, SrsMasteryRing } from './SrsMasteryRing';
 
 interface Flashcard3DProps {
   card: VocabCard;
@@ -42,12 +41,6 @@ interface Flashcard3DProps {
   canGoNext?: boolean;
   cardPositionLabel?: string;
 }
-
-const SRS_META: Record<SrsRating, { label: string; colorClass: string }> = {
-  hard: { label: 'Hard · Review Soon', colorClass: 'text-[#C2410C]' },
-  good: { label: 'Good · 2d interval', colorClass: 'text-[#9A6F14]' },
-  easy: { label: 'Easy · 7d interval', colorClass: 'text-[#2D3B22]' },
-};
 
 export function Flashcard3D({
   card,
@@ -225,7 +218,7 @@ export function Flashcard3D({
   const heightClass = large
     ? 'h-[min(72dvh,500px)] sm:h-[490px]'
     : 'h-[min(66dvh,450px)] sm:h-[440px]';
-  const srsInfo = card.srsRating ? SRS_META[card.srsRating] : null;
+  const masteryInfo = computeSrsMastery(card);
   const cardTags = normalizeVocabTags(card.tags);
   const { wordType, root } = enrichWordMeta(
     card.wordWithTashkeel,
@@ -304,31 +297,14 @@ export function Flashcard3D({
       >
         {/* FRONT SIDE: Clean Target Arabic Word Only (No Arabic Context Examples) */}
         <div
-          className={`backface-hidden absolute inset-0 flex flex-col justify-between rounded-2xl border border-[#D4DFC8] bg-white p-4 sm:p-6 shadow-sm group-hover:shadow-md transition-shadow overflow-hidden ${
-            isFlipped ? 'pointer-events-none' : 'pointer-events-auto'
-          }`}
+          className={`backface-hidden absolute inset-0 flex flex-col justify-between rounded-2xl border bg-white p-4 sm:p-6 shadow-sm group-hover:shadow-md transition-shadow overflow-hidden ${
+            masteryInfo.isMastered
+              ? 'border-[#3B4D2B]/45 ring-1 ring-[#FACC15]/45'
+              : 'border-[#D4DFC8]'
+          } ${isFlipped ? 'pointer-events-none' : 'pointer-events-auto'}`}
         >
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE5D3]/80 pb-3 select-none">
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              {card.status === 'learned' ? (
-                <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#EEF2E9] px-2.5 py-1 text-[#2D3B22]">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-[#2D3B22]" aria-hidden="true" />
-                  <span>Learned</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#FBF3DC] px-2.5 py-1 text-[#9A6F14]">
-                  <Bookmark className="h-3.5 w-3.5 text-[#FACC15] fill-[#FACC15]/25" aria-hidden="true" />
-                  <span>Needs Review</span>
-                </span>
-              )}
-
-              {srsInfo && (
-                <span className={`hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold ${srsInfo.colorClass}`}>
-                  <Clock className="h-3 w-3" aria-hidden="true" />
-                  <span>{srsInfo.label}</span>
-                </span>
-              )}
-            </div>
+            <SrsMasteryRing card={card} size="sm" showLabel showDetail />
 
             <div className="flex items-center gap-1.5">
               {onEdit && (

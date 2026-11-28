@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bell,
   BookOpen,
   Check,
   CheckCircle2,
@@ -66,6 +67,7 @@ import {
 import { EditVocabCardModal } from './EditVocabCardModal';
 import { Flashcard3D } from './Flashcard3D';
 import { PracticeMode, PracticeScope } from './PracticeMode';
+import { computeSrsMastery, SrsMasteryRing } from './SrsMasteryRing';
 import { QuizMode, SpeedMatchGame } from './VocabGames';
 
 type VocabStudyMode = 'cards' | 'srs' | 'quiz' | 'match';
@@ -222,6 +224,38 @@ export function VocabularyView({
     [cards]
   );
   const reviewCount = cards.length - learnedCount;
+  const [reviewNow, setReviewNow] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setReviewNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const dueReviewCount = useMemo(
+    () =>
+      cards.filter((card) =>
+        typeof card.nextReviewAt === 'number'
+          ? card.nextReviewAt <= reviewNow
+          : card.status !== 'learned'
+      ).length,
+    [cards, reviewNow]
+  );
+  const hasDueAlert = dueReviewCount > 5;
+  const prevDueReviewCountRef = useRef<number>(dueReviewCount);
+  const [dueAlertAnimating, setDueAlertAnimating] = useState(false);
+
+  useEffect(() => {
+    const prev = prevDueReviewCountRef.current;
+    prevDueReviewCountRef.current = dueReviewCount;
+
+    if (prev <= 5 && dueReviewCount > 5) {
+      setDueAlertAnimating(true);
+      const timer = window.setTimeout(() => setDueAlertAnimating(false), 3000);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (dueReviewCount <= 5) {
+      setDueAlertAnimating(false);
+    }
+  }, [dueReviewCount]);
   const canRepairOwnCards = Boolean(currentUser && !currentUser.isGuest && onCardsRepaired);
   const userOwnedCards = useMemo(
     () => (canRepairOwnCards ? filterCardsOwnedByUser(cards, currentUser) : []),
@@ -738,10 +772,31 @@ export function VocabularyView({
               <button
                 type="button"
                 onClick={() => setStudyMode(studyMode === 'srs' ? 'cards' : 'srs')}
+                title={
+                  hasDueAlert
+                    ? `${dueReviewCount} flashcards due for SRS review`
+                    : undefined
+                }
                 className="inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] px-4.5 py-2.5 text-sm font-semibold text-white hover:brightness-110 shadow-xs transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
               >
                 <Play className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
                 <span>{studyMode === 'srs' ? 'Browse Deck' : 'SRS Practice'}</span>
+                {hasDueAlert && studyMode !== 'srs' && (
+                  <span
+                    aria-label={`${dueReviewCount} flashcards due for review`}
+                    className={`inline-flex items-center gap-1 rounded-full bg-[#FACC15] px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#1F2718] ${
+                      dueAlertAnimating ? 'animate-due-badge-attention' : ''
+                    }`}
+                  >
+                    <Bell
+                      className={`h-3 w-3 fill-[#1F2718]/15 ${
+                        dueAlertAnimating ? 'animate-due-bell-ring' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{dueReviewCount}</span>
+                  </span>
+                )}
               </button>
             </>
           )}
@@ -810,6 +865,11 @@ export function VocabularyView({
                 role="tab"
                 aria-selected={studyMode === 'srs'}
                 onClick={() => setStudyMode('srs')}
+                title={
+                  hasDueAlert
+                    ? `${dueReviewCount} flashcards due for review`
+                    : 'SRS Practice'
+                }
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   studyMode === 'srs'
                     ? 'bg-white text-[#2D3B22] shadow-xs'
@@ -818,6 +878,22 @@ export function VocabularyView({
               >
                 <SquareStack className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                 <span>SRS Practice</span>
+                {hasDueAlert && (
+                  <span
+                    aria-label={`${dueReviewCount} flashcards due for review`}
+                    className={`inline-flex items-center gap-1 rounded-full bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#1F2718] ring-1 ring-[#D4A338]/40 ${
+                      dueAlertAnimating ? 'animate-due-badge-attention' : ''
+                    }`}
+                  >
+                    <Bell
+                      className={`h-2.5 w-2.5 fill-[#1F2718]/15 ${
+                        dueAlertAnimating ? 'animate-due-bell-ring' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{dueReviewCount}</span>
+                  </span>
+                )}
               </button>
 
               <button
@@ -1360,31 +1436,28 @@ export function VocabularyView({
                       card.root
                     );
 
+                    const masteryInfo = computeSrsMastery(card);
                     return (
                       <article
                         key={card.id}
                         style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
-                        className={`animate-fade-slide-up group relative flex flex-col justify-between rounded-2xl border border-[#DCE5D3] bg-white p-5 shadow-2xs transition-all duration-200 hover:-translate-y-1 hover:border-[#3B4D2B]/55 hover:shadow-md ${
-                          isTagPopoverOpen ? 'z-20' : ''
-                        }`}
+                        className={`animate-fade-slide-up group relative flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-2xs transition-all duration-200 hover:-translate-y-1 hover:border-[#3B4D2B]/55 hover:shadow-md ${
+                          masteryInfo.isMastered
+                            ? 'border-[#3B4D2B]/45 ring-1 ring-[#FACC15]/45'
+                            : 'border-[#DCE5D3]'
+                        } ${isTagPopoverOpen ? 'z-20' : ''}`}
                       >
-                        {/* Top row: status text + quick actions */}
+                        {/* Top row: SRS mastery progress ring + word type + quick actions */}
                         <div className="flex items-center justify-between gap-2 border-b border-[#EEF2E9] pb-3">
-                          <div className="flex items-center gap-2 text-[11px] font-semibold">
-                            <span
-                              className={
-                                card.status === 'learned' ? 'text-[#2D3B22]' : 'text-[#9A6F14]'
-                              }
-                            >
-                              {card.status === 'learned' ? 'Learned' : 'Needs Review'}
-                            </span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <SrsMasteryRing card={card} size="sm" showLabel showDetail />
                             {wordType && (
-                              <>
+                              <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#5A6552] shrink-0">
                                 <span aria-hidden="true" className="text-[#DCE5D3]">
                                   ·
                                 </span>
-                                <span className="font-arabic-cairo text-[#5A6552]">{wordType}</span>
-                              </>
+                                <span className="font-arabic-cairo">{wordType}</span>
+                              </span>
                             )}
                           </div>
 

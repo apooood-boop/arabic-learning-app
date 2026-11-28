@@ -5,6 +5,10 @@ import {
   BookOpenText,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   ClipboardCopy,
   Crown,
   Database,
@@ -22,6 +26,7 @@ import {
   Shield,
   ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
   User as UserIcon,
   Users,
@@ -60,7 +65,14 @@ import {
   applySmartPartialTashkeel,
   clearAllArabicAudioCaches,
   countArabicWords,
+  formatMinimalArabicRoot,
+  inferArabicWordType,
+  normalizeArabicWord,
+  normalizeStandaloneArabicKey,
+  normalizeStandaloneVocabWord,
+  speakArabic,
   stopArabicSpeech,
+  tokenizeArabicParagraph,
 } from '../utils/arabic';
 import {
   getGeminiApiKeyInfo,
@@ -68,8 +80,10 @@ import {
   type GeminiApiKeyInfo,
 } from '../utils/geminiAuth';
 import {
+  analyzeArabicWordClient,
   clearGeminiCooldowns,
   clearGeminiResponseCaches,
+  hasInstantLexiconMatch,
 } from '../utils/geminiClient';
 import {
   adminDeleteUser,
@@ -142,6 +156,12 @@ export function UserManagementModal({
   const [draftLevelFilter, setDraftLevelFilter] = useState<'all' | ProficiencyLevel>('all');
   const [moreTargetLevel, setMoreTargetLevel] = useState<'all' | ProficiencyLevel>('all');
   const [moreCount, setMoreCount] = useState<number>(1);
+  const [generationControlsExpanded, setGenerationControlsExpanded] = useState(false);
+  const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
+  const [inspectedWordRaw, setInspectedWordRaw] = useState<string | null>(null);
+  const [localWordAnalyses, setLocalWordAnalyses] = useState<Record<string, WordAnalysis>>({});
+  const [inspectingWordLoading, setInspectingWordLoading] = useState(false);
+  const [isSpeakingDraft, setIsSpeakingDraft] = useState(false);
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [draftTitleArInput, setDraftTitleArInput] = useState('');
   const [draftTitleEnInput, setDraftTitleEnInput] = useState('');
@@ -342,6 +362,132 @@ export function UserManagementModal({
     if (draftLevelFilter === 'all') return pendingDrafts;
     return pendingDrafts.filter((d) => d.level === draftLevelFilter);
   }, [pendingDrafts, draftLevelFilter]);
+
+  const activeDraft = useMemo(() => {
+    if (filteredDrafts.length === 0) return null;
+    if (selectedDraftId) {
+      const match = filteredDrafts.find((d) => d.id === selectedDraftId);
+      if (match) return match;
+    }
+    return filteredDrafts[0];
+  }, [filteredDrafts, selectedDraftId]);
+
+  const activeDraftIndex = useMemo(() => {
+    if (!activeDraft) return -1;
+    return filteredDrafts.findIndex((d) => d.id === activeDraft.id);
+  }, [filteredDrafts, activeDraft]);
+
+  const extractedDraftWords = useMemo(() => {
+    if (!activeDraft) return [] as Array<{ raw: string; normalized: string; key: string }>;
+    const seen = new Set<string>();
+    const results: Array<{ raw: string; normalized: string; key: string }> = [];
+    const formatted = applySmartPartialTashkeel(activeDraft.textAr);
+    const paragraphs = formatted.split(/\n+/);
+    paragraphs.forEach((p, pIdx) => {
+      const tokens = tokenizeArabicParagraph(p, pIdx);
+      for (const tok of tokens) {
+        if (!tok.isArabicWord || !tok.core) continue;
+        const standalone = normalizeStandaloneVocabWord(tok.core) || tok.core;
+        const bareKey = normalizeStandaloneArabicKey(standalone);
+        if (!bareKey || seen.has(bareKey)) continue;
+        // Skip ultra-short 1-2 char particles when there are richer content words
+        if (bareKey.length <= 2 && results.length >= 4) continue;
+        seen.add(bareKey);
+        results.push({
+          raw: tok.core,
+          normalized: standalone,
+          key: bareKey,
+        });
+        if (results.length >= 16) return;
+      }
+    });
+    return results;
+  }, [activeDraft]);
+
+  const activeInspectedWord = useMemo(() => {
+    if (!activeDraft) return null;
+    if (inspectedWordRaw) {
+      const standalone = normalizeStandaloneVocabWord(inspectedWordRaw) || inspectedWordRaw;
+      return {
+        raw: inspectedWordRaw,
+        normalized: standalone,
+        key: normalizeStandaloneArabicKey(standalone),
+      };
+    }
+    return extractedDraftWords[0] ?? null;
+  }, [activeDraft, inspectedWordRaw, extractedDraftWords]);
+
+  const findCachedWordAnalysis = (rawWord: string): WordAnalysis | null => {
+    const standalone = normalizeStandaloneVocabWord(rawWord) || rawWord;
+    const keysToTry = [
+      rawWord,
+      standalone,
+      normalizeArabicWord(rawWord),
+      normalizeStandaloneArabicKey(rawWord),
+      normalizeStandaloneArabicKey(standalone),
+    ].filter(Boolean);
+
+    for (const k of keysToTry) {
+      if (localWordAnalyses[k]) return localWordAnalyses[k];
+      if (analysisCache[k]) return analysisCache[k];
+    }
+
+    const bareTarget = normalizeStandaloneArabicKey(standalone);
+    for (const entry of Object.values(localWordAnalyses)) {
+      if (normalizeStandaloneArabicKey(entry.word) === bareTarget) return entry;
+    }
+    for (const entry of Object.values(analysisCache)) {
+      if (normalizeStandaloneArabicKey(entry.word) === bareTarget) return entry;
+    }
+    return null;
+  };
+
+  const activeInspectedAnalysis = activeInspectedWord
+    ? findCachedWordAnalysis(activeInspectedWord.raw)
+    : null;
+
+  const handleInspectDraftWord = async (rawCore: string, forceLookup = false) => {
+    setInspectedWordRaw(rawCore);
+    if (!activeDraft) return;
+    const existing = findCachedWordAnalysis(rawCore);
+    if (existing) return;
+    if (!forceLookup && !hasInstantLexiconMatch(rawCore)) return;
+
+    setInspectingWordLoading(true);
+    try {
+      const result = await analyzeArabicWordClient({
+        word: rawCore,
+        contextSentence: activeDraft.textAr,
+        level: activeDraft.level,
+      });
+      const bareKey = normalizeStandaloneArabicKey(
+        normalizeStandaloneVocabWord(rawCore) || rawCore
+      );
+      setLocalWordAnalyses((prev) => ({
+        ...prev,
+        [bareKey]: result,
+        [rawCore]: result,
+      }));
+    } finally {
+      setInspectingWordLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setInspectedWordRaw(null);
+    setDraftDeleteConfirmId(null);
+    stopArabicSpeech();
+    setIsSpeakingDraft(false);
+  }, [activeDraft?.id]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      stopArabicSpeech();
+      setIsSpeakingDraft(false);
+    } else {
+      setGenerationControlsExpanded(false);
+    }
+  }, [isOpen]);
 
   const missingTranslationCount = useMemo(
     () => vocabCards.filter((c) => isCardMissingOrPlaceholderTranslation(c)).length,
@@ -666,13 +812,19 @@ export function UserManagementModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-popover-in w-full max-w-4xl rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
+      <div
+        className={`animate-popover-in w-full rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] shadow-2xl overflow-hidden flex flex-col ${
+          activeAdminTab === 'drafts'
+            ? 'max-w-5xl h-[93dvh] sm:h-[89dvh]'
+            : 'max-w-4xl max-h-[92dvh]'
+        }`}
+      >
         {/* Dark Olive Green Header with Lemon-Gold Accent */}
-        <div className="relative overflow-hidden flex items-center justify-between gap-3 border-b border-[#3E522D] bg-[linear-gradient(135deg,#24301B_0%,#3B4D2B_100%)] px-5 sm:px-6 py-4 text-[#FAFBF8] shrink-0">
+        <div className="relative overflow-hidden flex items-center justify-between gap-3 border-b border-[#3E522D] bg-[linear-gradient(135deg,#24301B_0%,#3B4D2B_100%)] px-4 sm:px-6 py-3 sm:py-4 text-[#FAFBF8] shrink-0">
           <div className="islamic-geo-pattern pointer-events-none absolute inset-0 opacity-30" />
           <div className="relative flex items-center gap-3 min-w-0">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#FACC15]/60 bg-[#16200F] text-[#FACC15] shadow-xs">
-              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+            <span className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl border border-[#FACC15]/60 bg-[#16200F] text-[#FACC15] shadow-xs">
+              <ShieldCheck className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
               <h2
@@ -684,8 +836,8 @@ export function UserManagementModal({
                 </span>
                 <span className="text-xs font-normal text-[#DCE5D3]">· Admin Panel</span>
               </h2>
-              <p className="text-xs text-[#DCE5D3] truncate">
-                Role-based user management, password recovery, smart diagnostics &amp; cache repair.
+              <p className="hidden sm:block text-xs text-[#DCE5D3] truncate">
+                Role-based user management, curriculum drafts, smart diagnostics &amp; cache repair.
               </p>
             </div>
           </div>
@@ -693,31 +845,43 @@ export function UserManagementModal({
             type="button"
             onClick={onClose}
             aria-label="Close admin panel"
-            className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#DCE5D3] hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+            className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#DCE5D3] hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* Admin Sub-Navigation Tabs */}
-        <div className="border-b border-[#DCE5D3] bg-white px-4 sm:px-6 pt-3 pb-0 shrink-0">
-          <div role="tablist" aria-label="Admin sections" className="flex flex-wrap gap-2">
+        <div className="border-b border-[#DCE5D3] bg-[#FAFBF8] px-4 sm:px-6 py-2 shrink-0">
+          <div role="tablist" aria-label="Admin sections" className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               role="tab"
               aria-selected={activeAdminTab === 'users'}
+              title="إدارة المستخدمين والأدوار · Users & Roles"
               onClick={() => setActiveAdminTab('users')}
-              className={`inline-flex items-center gap-2 rounded-t-xl border-b-2 px-3.5 py-2.5 text-xs font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap touch-manipulation ${
                 activeAdminTab === 'users'
-                  ? 'border-[#FACC15] bg-[#FAFBF8] text-[#2D3B22]'
-                  : 'border-transparent text-[#5A6552] hover:text-[#1F2718]'
+                  ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] shadow-xs'
+                  : 'border-[#DCE5D3] bg-white text-[#4C5842] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9]/70 hover:text-[#1F2718]'
               }`}
             >
-              <Users className="h-4 w-4 text-[#D4A338]" aria-hidden="true" />
+              <Users
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  activeAdminTab === 'users' ? 'text-[#FACC15]' : 'text-[#9A6F14]'
+                }`}
+                aria-hidden="true"
+              />
               <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                إدارة المستخدمين والأدوار
+                المستخدمين
               </span>
-              <span className="rounded-full bg-[#EEF2E9] px-2 py-0.5 font-mono text-[10px] text-[#2D3B22]">
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
+                  activeAdminTab === 'users'
+                    ? 'bg-[#16200F] text-[#FEF08A]'
+                    : 'bg-[#EEF2E9] text-[#2D3B22]'
+                }`}
+              >
                 {accounts.length}
               </span>
             </button>
@@ -726,25 +890,33 @@ export function UserManagementModal({
               type="button"
               role="tab"
               aria-selected={activeAdminTab === 'drafts'}
-              onClick={() => setActiveAdminTab('drafts')}
-              className={`inline-flex items-center gap-2 rounded-t-xl border-b-2 px-3.5 py-2.5 text-xs font-bold transition-colors cursor-pointer ${
+              title="المسودات المعلقة · Pending Curriculum Drafts"
+              onClick={() => {
+                setActiveAdminTab('drafts');
+                setGenerationControlsExpanded(false);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap touch-manipulation ${
                 activeAdminTab === 'drafts'
-                  ? 'border-[#FACC15] bg-[#FAFBF8] text-[#2D3B22]'
-                  : 'border-transparent text-[#5A6552] hover:text-[#1F2718]'
+                  ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] shadow-xs'
+                  : 'border-[#DCE5D3] bg-white text-[#4C5842] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9]/70 hover:text-[#1F2718]'
               }`}
             >
-              <BookOpenText className="h-4 w-4 text-[#D4A338]" aria-hidden="true" />
+              <BookOpenText
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  activeAdminTab === 'drafts' ? 'text-[#FACC15]' : 'text-[#9A6F14]'
+                }`}
+                aria-hidden="true"
+              />
               <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                المسودات المعلقة
-              </span>
-              <span className="hidden sm:inline text-[11px] font-semibold opacity-80">
-                Pending Drafts
+                المسودات
               </span>
               <span
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                  pendingDrafts.length > 0
-                    ? 'bg-[#2D3B22] text-[#FACC15]'
-                    : 'bg-[#EEF2E9] text-[#5A6552]'
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
+                  activeAdminTab === 'drafts'
+                    ? 'bg-[#FACC15] text-[#1F2718]'
+                    : pendingDrafts.length > 0
+                      ? 'bg-[#2D3B22] text-[#FACC15]'
+                      : 'bg-[#EEF2E9] text-[#5A6552]'
                 }`}
               >
                 {pendingDrafts.length}
@@ -755,19 +927,25 @@ export function UserManagementModal({
               type="button"
               role="tab"
               aria-selected={activeAdminTab === 'diagnostics'}
+              title="الأداة الذكية للفحص والإصلاح والاختبار · Smart Diagnostics, Repair & Live Tester"
               onClick={() => {
                 setActiveAdminTab('diagnostics');
                 void handleFullReScan();
               }}
-              className={`inline-flex items-center gap-2 rounded-t-xl border-b-2 px-3.5 py-2.5 text-xs font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap touch-manipulation ${
                 activeAdminTab === 'diagnostics'
-                  ? 'border-[#FACC15] bg-[#FAFBF8] text-[#2D3B22]'
-                  : 'border-transparent text-[#5A6552] hover:text-[#1F2718]'
+                  ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] shadow-xs'
+                  : 'border-[#DCE5D3] bg-white text-[#4C5842] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9]/70 hover:text-[#1F2718]'
               }`}
             >
-              <Wrench className="h-4 w-4 text-[#D4A338]" aria-hidden="true" />
+              <Wrench
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  activeAdminTab === 'diagnostics' ? 'text-[#FACC15]' : 'text-[#9A6F14]'
+                }`}
+                aria-hidden="true"
+              />
               <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                الأداة الذكية للفحص والإصلاح والاختبار
+                الفحص والإصلاح
               </span>
             </button>
           </div>
@@ -775,17 +953,37 @@ export function UserManagementModal({
 
         {/* Alerts */}
         {(notice || error) && (
-          <div className="border-b border-[#DCE5D3] bg-[#FAFBF8] px-5 sm:px-6 py-2.5 space-y-2 shrink-0">
+          <div className="border-b border-[#DCE5D3] bg-[#FAFBF8] px-4 sm:px-6 py-2 space-y-1.5 shrink-0">
             {notice && (
-              <div className="flex items-start gap-2 rounded-xl border border-[#3B4D2B]/30 bg-[#EEF2E9] px-3.5 py-2 text-xs font-medium text-[#2D3B22]">
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#3B4D2B]" aria-hidden="true" />
-                <span dir="auto">{notice}</span>
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#3B4D2B]/30 bg-[#EEF2E9] px-3 py-1.5 text-xs font-medium text-[#2D3B22]">
+                <div className="flex items-start gap-2 min-w-0">
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#3B4D2B]" aria-hidden="true" />
+                  <span dir="auto" className="min-w-0">{notice}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNotice(null)}
+                  aria-label="Dismiss notice"
+                  className="shrink-0 rounded p-0.5 text-[#5A6552] hover:bg-[#DCE5D3] hover:text-[#1F2718] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               </div>
             )}
             {error && (
-              <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-[#FEF7E6] px-3.5 py-2 text-xs font-medium text-[#7C4A03]">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                <span dir="auto">{error}</span>
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-[#FEF7E6] px-3 py-1.5 text-xs font-medium text-[#7C4A03]">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+                  <span dir="auto" className="min-w-0">{error}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setError(null)}
+                  aria-label="Dismiss error"
+                  className="shrink-0 rounded p-0.5 text-amber-800 hover:bg-amber-200/60 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               </div>
             )}
           </div>
@@ -1090,149 +1288,35 @@ export function UserManagementModal({
           </>
         )}
 
-        {/* TAB 2: Pending Drafts Review Queue (Daily Curriculum Agent) */}
+        {/* TAB 2: Pending Drafts Review Queue (Preview-First + Generation Collapsed by Default) */}
         {activeAdminTab === 'drafts' && (
-          <>
-            <div className="border-b border-[#DCE5D3] bg-white px-5 sm:px-6 py-3.5 shrink-0 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-bold text-[#1F2718] flex items-center gap-2">
-                    <BookOpenText className="h-4 w-4 text-[#D4A338]" aria-hidden="true" />
-                    <span>Pending Drafts Review · مراجعة مسودات المناهج اليومية</span>
-                  </h3>
-                  <p className="text-[11px] text-[#5A6552] mt-0.5">
-                    Daily Curriculum Agent generates 1 draft per level (3/day) by default, saved privately until you approve &amp; publish.
-                  </p>
-                </div>
-
-                {onGenerateDailyDrafts && (
-                  <button
-                    type="button"
-                    disabled={generatingDailyDrafts}
-                    onClick={() => void onGenerateDailyDrafts()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3.5 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-60 shadow-xs cursor-pointer whitespace-nowrap"
-                  >
-                    {generatingDailyDrafts ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FACC15]" aria-hidden="true" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                    )}
-                    <span>
-                      {generatingDailyDrafts
-                        ? 'جاري توليد المسودات...'
-                        : 'توليد مسودات اليوم · Generate Today’s Drafts'}
-                    </span>
-                  </button>
-                )}
-              </div>
-
-              {onGenerateMoreDrafts && (
-                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#2D3B22]">
-                      توليد نصوص أكثر:
-                    </span>
-                    <div
-                      role="group"
-                      aria-label="Target level for additional curriculum drafts"
-                      className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white p-0.5"
-                    >
-                      {(
-                        [
-                          { key: 'all', label: 'الكل' },
-                          { key: 'beginner', label: 'مبتدئ' },
-                          { key: 'intermediate', label: 'متوسط' },
-                          { key: 'advanced', label: 'متقدم' },
-                        ] as const
-                      ).map((lvl) => (
-                        <button
-                          key={lvl.key}
-                          type="button"
-                          disabled={generatingDailyDrafts}
-                          onClick={() => setMoreTargetLevel(lvl.key)}
-                          className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60 ${
-                            moreTargetLevel === lvl.key
-                              ? 'bg-[#2D3B22] text-[#FACC15]'
-                              : 'text-[#5A6552] hover:text-[#1F2718]'
-                          }`}
-                        >
-                          {lvl.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div
-                      role="group"
-                      aria-label="Number of additional lessons per selected level"
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white p-0.5"
-                    >
-                      {[1, 2, 3, 5].map((cnt) => (
-                        <button
-                          key={cnt}
-                          type="button"
-                          disabled={generatingDailyDrafts}
-                          onClick={() => setMoreCount(cnt)}
-                          className={`rounded-md px-2 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60 ${
-                            moreCount === cnt
-                              ? 'bg-[#FACC15] text-[#1F2718]'
-                              : 'text-[#5A6552] hover:text-[#1F2718]'
-                          }`}
-                        >
-                          {cnt}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={generatingDailyDrafts}
-                    onClick={() =>
-                      void onGenerateMoreDrafts({
-                        targetLevel: moreTargetLevel,
-                        count: moreCount,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-[#EEF2E9] px-3 py-1.5 text-xs font-bold text-[#2D3B22] hover:bg-[#DCE5D3] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    {generatingDailyDrafts ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                    )}
-                    <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                      توليد نصوص أكثر
-                    </span>
-                    <span className="font-mono text-[11px] text-[#5A6552]">
-                      ({moreTargetLevel === 'all' ? `${moreCount * 3}` : `${moreCount}`})
-                    </span>
-                  </button>
-                </div>
-              )}
-
-              {dailyCurriculumNotice && (
-                <div className="rounded-xl border border-[#3B4D2B]/30 bg-[#EEF2E9] px-3.5 py-2 text-xs font-medium text-[#2D3B22]">
-                  {dailyCurriculumNotice}
-                </div>
-              )}
-
-              {/* Level filter segmented bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-1">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            {/* Sleek Top Strip: Compact Level Filters + Collapsed-by-Default Generation Toggle */}
+            <div className="border-b border-[#DCE5D3] bg-white shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-5 py-2">
+                {/* Compact Level Filter Pills */}
+                <div
+                  role="group"
+                  aria-label="Filter drafts by level"
+                  className="inline-flex flex-wrap items-center gap-0.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-0.5"
+                >
                   {(
                     [
-                      { key: 'all', label: `All (${pendingDrafts.length})` },
+                      { key: 'all', label: 'الكل', count: pendingDrafts.length },
                       {
                         key: 'beginner',
-                        label: `مبتدئ · Beginner (${pendingDrafts.filter((d) => d.level === 'beginner').length})`,
+                        label: 'مبتدئ',
+                        count: pendingDrafts.filter((d) => d.level === 'beginner').length,
                       },
                       {
                         key: 'intermediate',
-                        label: `متوسط · Intermediate (${pendingDrafts.filter((d) => d.level === 'intermediate').length})`,
+                        label: 'متوسط',
+                        count: pendingDrafts.filter((d) => d.level === 'intermediate').length,
                       },
                       {
                         key: 'advanced',
-                        label: `متقدم · Advanced (${pendingDrafts.filter((d) => d.level === 'advanced').length})`,
+                        label: 'متقدم',
+                        count: pendingDrafts.filter((d) => d.level === 'advanced').length,
                       },
                     ] as const
                   ).map((item) => (
@@ -1240,262 +1324,741 @@ export function UserManagementModal({
                       key={item.key}
                       type="button"
                       onClick={() => setDraftLevelFilter(item.key)}
-                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                      className={`rounded-lg px-2 sm:px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer tabular-nums ${
                         draftLevelFilter === item.key
                           ? 'bg-[#2D3B22] text-[#FACC15] shadow-2xs'
                           : 'text-[#5A6552] hover:text-[#1F2718]'
                       }`}
                     >
-                      {item.label}
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                        {item.label}
+                      </span>{' '}
+                      <span className="font-mono text-[10px] opacity-85">({item.count})</span>
                     </button>
                   ))}
                 </div>
+
+                {/* Generation Tools Toggle Button (Collapsed by Default) */}
+                <div className="flex items-center gap-2 ms-auto">
+                  {generatingDailyDrafts && (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                  )}
+                  <button
+                    type="button"
+                    aria-expanded={generationControlsExpanded}
+                    title={
+                      generationControlsExpanded
+                        ? 'إخفاء أدوات التوليد اليومي · Hide Generation Controls'
+                        : 'إظهار أدوات التوليد اليومي · Show Generation Controls'
+                    }
+                    onClick={() => setGenerationControlsExpanded((prev) => !prev)}
+                    className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer touch-manipulation ${
+                      generationControlsExpanded
+                        ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] shadow-2xs'
+                        : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9]'
+                    }`}
+                  >
+                    <Sparkles
+                      className={`h-3 w-3 ${
+                        generationControlsExpanded ? 'text-[#FACC15]' : 'text-[#9A6F14]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                      {generationControlsExpanded ? 'إخفاء الأدوات' : 'أدوات التوليد'}
+                    </span>
+                    {generationControlsExpanded ? (
+                      <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
+
+              {/* Collapsible Generation Drawer (Daily + Generate More) */}
+              {generationControlsExpanded && (
+                <div className="border-t border-[#EEF2E9] bg-[#FAFBF8] px-3.5 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
+                  {onGenerateDailyDrafts && (
+                    <button
+                      type="button"
+                      disabled={generatingDailyDrafts}
+                      title="توليد مسودات اليوم (نص واحد لكل مستوى) · Generate Today's 3 Drafts"
+                      onClick={() => void onGenerateDailyDrafts()}
+                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-2.5 py-1 text-[11px] font-bold text-white hover:brightness-110 disabled:opacity-60 shadow-2xs cursor-pointer whitespace-nowrap touch-manipulation"
+                    >
+                      {generatingDailyDrafts ? (
+                        <Loader2 className="h-3 w-3 animate-spin text-[#FACC15]" aria-hidden="true" />
+                      ) : (
+                        <Sparkles className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
+                      )}
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                        {generatingDailyDrafts ? 'جاري التوليد...' : 'توليد اليوم (3)'}
+                      </span>
+                    </button>
+                  )}
+
+                  {onGenerateMoreDrafts && (
+                    <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1">
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] font-bold text-[#2D3B22]">
+                        توليد نصوص أكثر:
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="Target level for additional drafts"
+                        className="inline-flex items-center gap-0.5"
+                      >
+                        {(
+                          [
+                            { key: 'all', label: 'الكل' },
+                            { key: 'beginner', label: 'مبتدئ' },
+                            { key: 'intermediate', label: 'متوسط' },
+                            { key: 'advanced', label: 'متقدم' },
+                          ] as const
+                        ).map((lvl) => (
+                          <button
+                            key={lvl.key}
+                            type="button"
+                            disabled={generatingDailyDrafts}
+                            onClick={() => setMoreTargetLevel(lvl.key)}
+                            className={`rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60 ${
+                              moreTargetLevel === lvl.key
+                                ? 'bg-[#2D3B22] text-[#FACC15]'
+                                : 'text-[#5A6552] hover:text-[#1F2718]'
+                            }`}
+                          >
+                            {lvl.label}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="h-3.5 w-px bg-[#DCE5D3]" aria-hidden="true" />
+                      <div
+                        role="group"
+                        aria-label="Additional drafts count"
+                        className="inline-flex items-center gap-0.5"
+                      >
+                        {[1, 2, 3, 5].map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            disabled={generatingDailyDrafts}
+                            onClick={() => setMoreCount(cnt)}
+                            className={`rounded-md px-1.5 py-1 font-mono text-[11px] font-bold tabular-nums transition-colors cursor-pointer disabled:opacity-60 ${
+                              moreCount === cnt
+                                ? 'bg-[#FACC15] text-[#1F2718]'
+                                : 'text-[#5A6552] hover:text-[#1F2718]'
+                            }`}
+                          >
+                            {cnt}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={generatingDailyDrafts}
+                        onClick={() =>
+                          void onGenerateMoreDrafts({
+                            targetLevel: moreTargetLevel,
+                            count: moreCount,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#EEF2E9] px-2.5 py-1 text-[11px] font-bold text-[#2D3B22] hover:bg-[#DCE5D3] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Sparkles className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
+                        <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                          توليد
+                        </span>
+                        <span className="font-mono text-[10px] text-[#5A6552] tabular-nums">
+                          ({moreTargetLevel === 'all' ? moreCount * 3 : moreCount})
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {dailyCurriculumNotice && (
+                <div className="border-t border-[#EEF2E9] bg-[#EEF2E9]/70 px-4 sm:px-5 py-1.5 text-[11px] font-medium text-[#2D3B22]">
+                  {dailyCurriculumNotice}
+                </div>
+              )}
             </div>
 
-            <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
-              {filteredDrafts.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-[#DCE5D3] bg-white p-8 text-center space-y-2">
+            {/* Preview-First Workspace */}
+            {filteredDrafts.length === 0 || !activeDraft ? (
+              <div className="flex-1 overflow-y-auto p-5 sm:p-8 flex items-center justify-center">
+                <div className="rounded-2xl border border-dashed border-[#DCE5D3] bg-white p-6 sm:p-8 text-center space-y-3 max-w-md w-full">
                   <CheckCircle2 className="mx-auto h-7 w-7 text-[#3B4D2B]" aria-hidden="true" />
                   <p className="text-sm font-bold text-[#1F2718]">
                     لا توجد مسودات معلقة حاليًا · No Pending Drafts
                   </p>
-                  <p className="text-xs text-[#5A6552] max-w-md mx-auto">
-                    All generated daily lessons have been reviewed. Click &ldquo;Generate Today’s Drafts&rdquo; (1 per level / 3 per day) or use &ldquo;توليد نصوص أكثر&rdquo; above to add more on demand.
+                  <p className="text-xs text-[#5A6552]">
+                    Open the generation tools to create new daily drafts or custom texts for any level.
                   </p>
-                </div>
-              ) : (
-                filteredDrafts.map((draft) => {
-                  const isEditing = editingDraftId === draft.id;
-                  const isConfirmingDelete = draftDeleteConfirmId === draft.id;
-                  const lvlMeta = DRAFT_LEVEL_LABELS[draft.level];
-                  const wordCount = countArabicWords(draft.textAr);
-
-                  return (
-                    <article
-                      key={draft.id}
-                      className="rounded-2xl border border-[#DCE5D3] bg-white p-4 sm:p-5 shadow-2xs space-y-3"
+                  {!generationControlsExpanded && (onGenerateDailyDrafts || onGenerateMoreDrafts) && (
+                    <button
+                      type="button"
+                      onClick={() => setGenerationControlsExpanded(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3.5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors cursor-pointer"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                          <span className="inline-flex items-center gap-1 rounded-md bg-[#2D3B22] px-2.5 py-1 font-bold text-[#FACC15]">
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                        إظهار أدوات التوليد
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+                {/* Mobile Draft Switcher Strip (ultra-compact so preview dominates) */}
+                {filteredDrafts.length > 1 && (
+                  <div className="md:hidden shrink-0 border-b border-[#DCE5D3] bg-[#FAFBF8] px-3 py-1.5 flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="Previous draft"
+                      onClick={() => {
+                        const prevIdx =
+                          (activeDraftIndex - 1 + filteredDrafts.length) % filteredDrafts.length;
+                        setSelectedDraftId(filteredDrafts[prevIdx].id);
+                        setEditingDraftId(null);
+                      }}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE5D3] bg-white text-[#2D3B22] hover:bg-[#EEF2E9] cursor-pointer"
+                    >
+                      <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                    </button>
+
+                    <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                      {filteredDrafts.map((d, idx) => {
+                        const selected = d.id === activeDraft.id;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDraftId(d.id);
+                              setEditingDraftId(null);
+                            }}
+                            className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer max-w-[175px] truncate ${
+                              selected
+                                ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                                : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:bg-[#EEF2E9]'
+                            }`}
+                          >
+                            <span className="font-mono opacity-80 me-1 tabular-nums">{idx + 1}.</span>
                             <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                              {lvlMeta.ar}
+                              {d.titleAr}
                             </span>
-                            <span>· {lvlMeta.en}</span>
-                          </span>
-                          <span className="rounded-md border border-[#E8D7A7] bg-[#FBF3DC] px-2 py-0.5 font-semibold text-[#7A560B]">
-                            Draft · مسودة غير منشورة
-                          </span>
-                          {draft.curriculumDate && (
-                            <span className="font-mono text-[#5A6552]">
-                              {draft.curriculumDate}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      aria-label="Next draft"
+                      onClick={() => {
+                        const nextIdx = (activeDraftIndex + 1) % filteredDrafts.length;
+                        setSelectedDraftId(filteredDrafts[nextIdx].id);
+                        setEditingDraftId(null);
+                      }}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE5D3] bg-white text-[#2D3B22] hover:bg-[#EEF2E9] cursor-pointer"
+                    >
+                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Desktop Draft List Rail */}
+                <aside className="hidden md:flex md:w-64 lg:w-72 shrink-0 flex-col border-e border-[#DCE5D3] bg-[#FAFBF8] min-h-0">
+                  <div className="px-3.5 py-2 border-b border-[#EEF2E9] text-[11px] font-bold text-[#5A6552] flex items-center justify-between">
+                    <span>قائمة المسودات · Queue</span>
+                    <span className="font-mono tabular-nums">
+                      {activeDraftIndex + 1}/{filteredDrafts.length}
+                    </span>
+                  </div>
+                  <div className="flex-1 overflow-y-auto overscroll-contain p-2 space-y-1.5">
+                    {filteredDrafts.map((draft, idx) => {
+                      const isSelected = draft.id === activeDraft.id;
+                      const lvlMeta = DRAFT_LEVEL_LABELS[draft.level];
+                      const wc = countArabicWords(draft.textAr);
+                      return (
+                        <button
+                          key={draft.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedDraftId(draft.id);
+                            setEditingDraftId(null);
+                          }}
+                          className={`w-full rounded-xl border p-2.5 text-left transition-colors cursor-pointer space-y-1 ${
+                            isSelected
+                              ? 'border-[#FACC15] bg-[#2D3B22] text-white shadow-xs'
+                              : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:border-[#3B4D2B]/40 hover:bg-[#FAFBF8]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10px]">
+                            <span
+                              className={`font-bold ${
+                                isSelected ? 'text-[#FACC15]' : 'text-[#3B4D2B]'
+                              }`}
+                            >
+                              <span className="font-mono me-1 tabular-nums">#{idx + 1}</span>
+                              {lvlMeta.ar} · {lvlMeta.en}
                             </span>
-                          )}
-                          <span className="font-mono text-[#5A6552]">
-                            {wordCount} words
-                          </span>
-                        </div>
-
-                        <span className="text-[11px] text-[#6B7861]">
-                          {draft.authorName || 'Qalam Curriculum Agent'}
-                        </span>
-                      </div>
-
-                      {isEditing ? (
-                        <div className="space-y-3 rounded-xl border border-[#3B4D2B]/30 bg-[#FAFBF8] p-3.5">
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                            <div>
-                              <label className="block text-[11px] font-bold text-[#2D3B22] mb-1">
-                                العنوان بالعربية
-                              </label>
-                              <input
-                                type="text"
-                                dir="rtl"
-                                lang="ar"
-                                value={draftTitleArInput}
-                                onChange={(e) => setDraftTitleArInput(e.target.value)}
-                                className="w-full rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 font-arabic-scheherazade text-lg text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-bold text-[#2D3B22] mb-1">
-                                English Title
-                              </label>
-                              <input
-                                type="text"
-                                value={draftTitleEnInput}
-                                onChange={(e) => setDraftTitleEnInput(e.target.value)}
-                                className="w-full rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 text-xs text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-bold text-[#2D3B22] mb-1">
-                                Level · المستوى
-                              </label>
-                              <select
-                                value={draftLevelInput}
-                                onChange={(e) =>
-                                  setDraftLevelInput(e.target.value as ProficiencyLevel)
-                                }
-                                className="w-full rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 text-xs font-semibold text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none"
-                              >
-                                <option value="beginner">مبتدئ · Beginner</option>
-                                <option value="intermediate">متوسط · Intermediate</option>
-                                <option value="advanced">متقدم · Advanced</option>
-                              </select>
-                            </div>
+                            <span
+                              className={`font-mono tabular-nums ${
+                                isSelected ? 'text-[#DCE5D3]' : 'text-[#6B7861]'
+                              }`}
+                            >
+                              {wc}w
+                            </span>
                           </div>
+                          <p
+                            dir="rtl"
+                            lang="ar"
+                            className={`font-arabic-scheherazade text-base font-bold text-right leading-snug line-clamp-1 ${
+                              isSelected ? 'text-white' : 'text-[#2D3B22]'
+                            }`}
+                          >
+                            {applySmartPartialTashkeel(draft.titleAr)}
+                          </p>
+                          <p
+                            className={`text-[11px] truncate ${
+                              isSelected ? 'text-[#DCE5D3]' : 'text-[#5A6552]'
+                            }`}
+                          >
+                            {draft.titleEn}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </aside>
 
+                {/* Main Spacious Preview & Word Inspection Pane */}
+                <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-white">
+                  {editingDraftId === activeDraft.id ? (
+                    <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
+                      <div className="space-y-3 rounded-2xl border border-[#3B4D2B]/30 bg-[#FAFBF8] p-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                           <div>
                             <label className="block text-[11px] font-bold text-[#2D3B22] mb-1">
-                              Description
+                              العنوان بالعربية
                             </label>
                             <input
                               type="text"
-                              value={draftDescriptionInput}
-                              onChange={(e) => setDraftDescriptionInput(e.target.value)}
+                              dir="rtl"
+                              lang="ar"
+                              value={draftTitleArInput}
+                              onChange={(e) => setDraftTitleArInput(e.target.value)}
+                              className="w-full rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 font-arabic-scheherazade text-lg text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#2D3B22] mb-1">
+                              English Title
+                            </label>
+                            <input
+                              type="text"
+                              value={draftTitleEnInput}
+                              onChange={(e) => setDraftTitleEnInput(e.target.value)}
                               className="w-full rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 text-xs text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none"
                             />
                           </div>
-
                           <div>
                             <label className="block text-[11px] font-bold text-[#2D3B22] mb-1">
-                              Arabic Content · النص العربي
+                              Level · المستوى
                             </label>
-                            <textarea
-                              rows={6}
-                              dir="rtl"
-                              lang="ar"
-                              value={draftTextArInput}
-                              onChange={(e) => setDraftTextArInput(e.target.value)}
-                              className="w-full rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2.5 font-arabic-scheherazade text-xl leading-[2.1] text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none"
-                            />
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => setEditingDraftId(null)}
-                              className="rounded-xl border border-[#DCE5D3] bg-white px-3 py-1.5 text-xs font-semibold text-[#5A6552] hover:bg-[#EEF2E9] cursor-pointer"
+                            <select
+                              value={draftLevelInput}
+                              onChange={(e) =>
+                                setDraftLevelInput(e.target.value as ProficiencyLevel)
+                              }
+                              className="w-full rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 text-xs font-semibold text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none"
                             >
-                              إلغاء · Cancel
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSaveEditedDraft(draft, false)}
-                              className="rounded-xl border border-[#3B4D2B]/40 bg-[#EEF2E9] px-3.5 py-1.5 text-xs font-bold text-[#2D3B22] hover:bg-[#DCE5D3]/80 cursor-pointer"
-                            >
-                              حفظ كمسودة · Save Draft
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSaveEditedDraft(draft, true)}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3.5 py-1.5 text-xs font-bold text-white hover:brightness-110 cursor-pointer"
-                            >
-                              <Send className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                              <span>حفظ ونشر · Save &amp; Publish</span>
-                            </button>
+                              <option value="beginner">مبتدئ · Beginner</option>
+                              <option value="intermediate">متوسط · Intermediate</option>
+                              <option value="advanced">متقدم · Advanced</option>
+                            </select>
                           </div>
                         </div>
-                      ) : (
-                        <>
-                          <div className="space-y-1">
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#2D3B22] mb-1">
+                            Description
+                          </label>
+                          <input
+                            type="text"
+                            value={draftDescriptionInput}
+                            onChange={(e) => setDraftDescriptionInput(e.target.value)}
+                            className="w-full rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 text-xs text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#2D3B22] mb-1">
+                            Arabic Content · النص العربي
+                          </label>
+                          <textarea
+                            rows={8}
+                            dir="rtl"
+                            lang="ar"
+                            value={draftTextArInput}
+                            onChange={(e) => setDraftTextArInput(e.target.value)}
+                            className="w-full rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2.5 font-arabic-scheherazade text-xl leading-[2.1] text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditingDraftId(null)}
+                            className="rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 text-xs font-semibold text-[#5A6552] hover:bg-[#EEF2E9] cursor-pointer"
+                          >
+                            إلغاء · Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEditedDraft(activeDraft, false)}
+                            className="rounded-xl border border-[#3B4D2B]/40 bg-[#EEF2E9] px-3.5 py-2 text-xs font-bold text-[#2D3B22] hover:bg-[#DCE5D3]/80 cursor-pointer"
+                          >
+                            حفظ كمسودة · Save Draft
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEditedDraft(activeDraft, true)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3.5 py-2 text-xs font-bold text-white hover:brightness-110 cursor-pointer"
+                          >
+                            <Send className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                            <span>حفظ ونشر · Save &amp; Publish</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Spacious Scrollable Preview Body */}
+                      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
+                        {/* Crisp Preview Header */}
+                        <div className="space-y-2 border-b border-[#EEF2E9] pb-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#5A6552]">
+                              <span className="inline-flex items-center gap-1 rounded-md bg-[#2D3B22] px-2 py-0.5 font-bold text-[#FACC15]">
+                                <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                                  {DRAFT_LEVEL_LABELS[activeDraft.level].ar}
+                                </span>
+                                <span>· {DRAFT_LEVEL_LABELS[activeDraft.level].en}</span>
+                              </span>
+                              <span className="font-mono tabular-nums">
+                                · {countArabicWords(activeDraft.textAr)} كلمة
+                              </span>
+                              {activeDraft.curriculumDate && (
+                                <span className="font-mono tabular-nums">
+                                  · {activeDraft.curriculumDate}
+                                </span>
+                              )}
+                              <span className="hidden sm:inline">
+                                · {activeDraft.authorName || 'Qalam Curriculum Agent'}
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isSpeakingDraft) {
+                                  stopArabicSpeech();
+                                  setIsSpeakingDraft(false);
+                                } else {
+                                  setIsSpeakingDraft(true);
+                                  void speakArabic(activeDraft.textAr, {
+                                    mode: 'sentence',
+                                    rate: 0.95,
+                                    onEnd: () => setIsSpeakingDraft(false),
+                                    onError: () => setIsSpeakingDraft(false),
+                                  });
+                                }
+                              }}
+                              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                                isSpeakingDraft
+                                  ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                                  : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:bg-[#EEF2E9]'
+                              }`}
+                            >
+                              {isSpeakingDraft ? (
+                                <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                              ) : (
+                                <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                              )}
+                              <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                                {isSpeakingDraft ? 'إيقاف' : 'استماع'}
+                              </span>
+                            </button>
+                          </div>
+
+                          <div>
                             <h4
                               dir="rtl"
                               lang="ar"
-                              className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22] text-right leading-[1.7]"
+                              className="font-arabic-scheherazade text-2xl sm:text-[27px] font-bold text-[#2D3B22] text-right leading-[1.6]"
                             >
-                              {applySmartPartialTashkeel(draft.titleAr)}
+                              {applySmartPartialTashkeel(activeDraft.titleAr)}
                             </h4>
-                            <p className="text-sm font-bold text-[#1F2718]">{draft.titleEn}</p>
-                            {draft.description && (
-                              <p className="text-xs text-[#5A6552]">{draft.description}</p>
+                            <p className="text-sm font-bold text-[#1F2718] mt-0.5">
+                              {activeDraft.titleEn}
+                            </p>
+                            {activeDraft.description && (
+                              <p className="text-xs text-[#5A6552] mt-0.5">
+                                {activeDraft.description}
+                              </p>
                             )}
                           </div>
+                        </div>
 
-                          <div
-                            dir="rtl"
-                            lang="ar"
-                            className="rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-3 font-arabic-scheherazade text-lg sm:text-xl leading-[2.1] text-[#1F2718] whitespace-pre-line max-h-56 overflow-y-auto"
-                          >
-                            {applySmartPartialTashkeel(draft.textAr)}
+                        {/* Spacious Readable Arabic Text Area (Interactive Words) */}
+                        <div
+                          dir="rtl"
+                          lang="ar"
+                          className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 sm:px-5 py-4 font-arabic-scheherazade text-xl sm:text-2xl leading-[2.25] text-[#1F2718] space-y-3"
+                        >
+                          {applySmartPartialTashkeel(activeDraft.textAr)
+                            .split(/\n+/)
+                            .filter((p) => p.trim().length > 0)
+                            .map((paragraph, pIdx) => (
+                              <p key={pIdx} className="text-right">
+                                {tokenizeArabicParagraph(paragraph, pIdx).map((tok) => {
+                                  if (tok.isWhitespace) {
+                                    return <span key={tok.id}>{tok.raw}</span>;
+                                  }
+                                  if (!tok.isArabicWord) {
+                                    return <span key={tok.id}>{tok.raw}</span>;
+                                  }
+                                  const tokKey = normalizeStandaloneArabicKey(
+                                    normalizeStandaloneVocabWord(tok.core) || tok.core
+                                  );
+                                  const isWordSelected = activeInspectedWord?.key === tokKey;
+                                  return (
+                                    <span key={tok.id}>
+                                      {tok.leading}
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleInspectDraftWord(tok.core, true)}
+                                        className={`inline rounded-md px-0.5 transition-colors cursor-pointer ${
+                                          isWordSelected
+                                            ? 'bg-[#FACC15]/45 text-[#1F2718] ring-1 ring-[#D4A338]'
+                                            : 'hover:bg-[#EEF2E9]'
+                                        }`}
+                                      >
+                                        {tok.core}
+                                      </button>
+                                      {tok.trailing}
+                                    </span>
+                                  );
+                                })}
+                              </p>
+                            ))}
+                        </div>
+
+                        {/* Word & Vocabulary Inspection Panel */}
+                        <div className="rounded-2xl border border-[#DCE5D3] bg-white p-3.5 sm:p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2D3B22]">
+                              <Languages className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                              <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                                فحص المفردات والكلمات
+                              </span>
+                              <span className="text-[#5A6552] font-medium">· Word Inspection</span>
+                            </span>
+                            <span className="text-[11px] text-[#6B7861]">
+                              Tap any Arabic word above or below to inspect
+                            </span>
                           </div>
 
-                          {isConfirmingDelete && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs">
-                              <span className="font-semibold text-rose-900">
-                                Delete this draft permanently?
-                              </span>
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setDraftDeleteConfirmId(null)}
-                                  className="rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 font-semibold text-[#5A6552] cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onDeleteDraft?.(draft.id);
-                                    setDraftDeleteConfirmId(null);
-                                    setNotice(`تم حذف المسودة «${draft.titleAr}» · Draft deleted.`);
-                                  }}
-                                  className="rounded-lg bg-rose-700 px-2.5 py-1 font-semibold text-white hover:bg-rose-800 cursor-pointer"
-                                >
-                                  Confirm Delete
-                                </button>
-                              </div>
+                          {extractedDraftWords.length > 0 && (
+                            <div dir="rtl" className="flex flex-wrap gap-1.5">
+                              {extractedDraftWords.map((w) => {
+                                const selected = activeInspectedWord?.key === w.key;
+                                return (
+                                  <button
+                                    key={w.key}
+                                    type="button"
+                                    onClick={() => void handleInspectDraftWord(w.raw, true)}
+                                    className={`rounded-lg border px-2.5 py-1 font-arabic-scheherazade text-base leading-snug transition-colors cursor-pointer ${
+                                      selected
+                                        ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] font-bold'
+                                        : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#1F2718] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9]'
+                                    }`}
+                                  >
+                                    {applySmartPartialTashkeel(w.normalized)}
+                                  </button>
+                                );
+                              })}
                             </div>
                           )}
 
-                          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#EEF2E9] pt-3">
+                          {activeInspectedWord && (
+                            <div className="rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    dir="rtl"
+                                    lang="ar"
+                                    className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22]"
+                                  >
+                                    {applySmartPartialTashkeel(
+                                      activeInspectedAnalysis?.wordWithTashkeel ||
+                                        activeInspectedWord.normalized
+                                    )}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label="Listen to selected word"
+                                    onClick={() =>
+                                      void speakArabic(activeInspectedWord.normalized, {
+                                        mode: 'word',
+                                        rate: 0.9,
+                                      })
+                                    }
+                                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE5D3] bg-white text-[#2D3B22] hover:bg-[#EEF2E9] cursor-pointer"
+                                  >
+                                    <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                                  </button>
+                                  {activeInspectedAnalysis && (
+                                    <span className="text-[11px] font-semibold text-[#5A6552]">
+                                      · {inferArabicWordType(activeInspectedAnalysis.wordType || activeInspectedAnalysis.partOfSpeech)}
+                                      {activeInspectedAnalysis.root
+                                        ? ` · الجذر: ${formatMinimalArabicRoot(activeInspectedAnalysis.root)}`
+                                        : ''}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {activeInspectedAnalysis ? (
+                                  <p className="text-xs font-semibold text-[#1F2718]">
+                                    {activeInspectedAnalysis.englishMeaning}
+                                    {activeInspectedAnalysis.transliteration && (
+                                      <span className="font-normal text-[#5A6552] ms-2">
+                                        ({activeInspectedAnalysis.transliteration})
+                                      </span>
+                                    )}
+                                  </p>
+                                ) : (
+                                  <p className="text-[11px] text-[#5A6552]">
+                                    Standalone key:{' '}
+                                    <span dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#2D3B22]">
+                                      {activeInspectedWord.normalized}
+                                    </span>
+                                  </p>
+                                )}
+                              </div>
+
+                              {!activeInspectedAnalysis && (
+                                <button
+                                  type="button"
+                                  disabled={inspectingWordLoading}
+                                  onClick={() =>
+                                    void handleInspectDraftWord(activeInspectedWord.raw, true)
+                                  }
+                                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-white px-3 py-1.5 text-[11px] font-bold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer"
+                                >
+                                  {inspectingWordLoading ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                                  ) : (
+                                    <Search className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                                  )}
+                                  <span>فحص المعنى · Lookup Meaning</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Always-Reachable Action Footer */}
+                      <div className="shrink-0 border-t border-[#DCE5D3] bg-[#FAFBF8] px-4 sm:px-5 py-2.5 space-y-2">
+                        {draftDeleteConfirmId === activeDraft.id && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs">
+                            <span className="font-semibold text-rose-900">
+                              Delete this draft permanently?
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setDraftDeleteConfirmId(null)}
+                                className="rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 font-semibold text-[#5A6552] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteDraft?.(activeDraft.id);
+                                  setDraftDeleteConfirmId(null);
+                                  setNotice(
+                                    `تم حذف المسودة «${activeDraft.titleAr}» · Draft deleted.`
+                                  );
+                                }}
+                                className="rounded-lg bg-rose-700 px-2.5 py-1 font-semibold text-white hover:bg-rose-800 cursor-pointer"
+                              >
+                                Confirm Delete
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="hidden sm:inline text-[11px] font-mono text-[#6B7861] tabular-nums">
+                            Draft {activeDraftIndex + 1} of {filteredDrafts.length}
+                          </span>
+
+                          <div className="flex flex-wrap items-center justify-end gap-1.5 ms-auto">
                             <button
                               type="button"
+                              title="حذف المسودة · Delete Draft"
                               onClick={() => {
                                 setEditingDraftId(null);
                                 setDraftDeleteConfirmId((prev) =>
-                                  prev === draft.id ? null : draft.id
+                                  prev === activeDraft.id ? null : activeDraft.id
                                 );
                               }}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer touch-manipulation"
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>حذف · Delete</span>
+                              <span>حذف</span>
                             </button>
 
                             <button
                               type="button"
-                              onClick={() => startEditDraft(draft)}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-1.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] cursor-pointer"
+                              title="تعديل المسودة · Edit Draft"
+                              onClick={() => startEditDraft(activeDraft)}
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] cursor-pointer touch-manipulation"
                             >
                               <Pencil className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                              <span>تعديل · Edit</span>
+                              <span>تعديل</span>
                             </button>
 
                             <button
                               type="button"
+                              title="اعتماد ونشر الدرس للطلاب · Approve & Publish"
                               onClick={() => {
-                                onApproveDraft?.(draft.id);
+                                onApproveDraft?.(activeDraft.id);
                                 setNotice(
-                                  `تم اعتماد ونشر الدرس «${draft.titleAr}» للطلاب · Published "${draft.titleEn}".`
+                                  `تم اعتماد ونشر الدرس «${activeDraft.titleAr}» للطلاب · Published "${activeDraft.titleEn}".`
                                 );
                               }}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-1.5 text-xs font-bold text-white hover:brightness-110 shadow-xs cursor-pointer"
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3 py-1 text-[11px] sm:text-xs font-bold text-[#FEF08A] hover:brightness-110 shadow-xs cursor-pointer touch-manipulation"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                              <span>اعتماد ونشر · Approve &amp; Publish</span>
+                              <span>اعتماد ونشر</span>
                             </button>
                           </div>
-                        </>
-                      )}
-                    </article>
-                  );
-                })
-              )}
-            </div>
-          </>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {/* TAB 3: Smart Diagnostics, Data Repair & Live Tool Tester */}
@@ -1531,41 +2094,43 @@ export function UserManagementModal({
                   )}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   disabled={isScanning}
+                  title="إعادة الفحص الشامل · Re-Scan All Checks"
                   onClick={() => {
                     void handleFullReScan();
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3 py-1.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-70 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1 text-[11px] font-bold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] disabled:opacity-70 cursor-pointer whitespace-nowrap"
                 >
                   {isScanning ? (
                     <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4A338]" aria-hidden="true" />
-                      <span>جاري الفحص... · Scanning...</span>
+                      <Loader2 className="h-3 w-3 animate-spin text-[#D4A338]" aria-hidden="true" />
+                      <span>جاري الفحص...</span>
                     </>
                   ) : (
                     <>
-                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>فحص الآن · Re-Scan</span>
+                      <RefreshCw className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
+                      <span>فحص الآن</span>
                     </>
                   )}
                 </button>
                 <button
                   type="button"
+                  title="نسخ تقرير الفحص · Copy Diagnostics Report"
                   onClick={handleCopyReport}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-[#16200F] px-3 py-1.5 text-xs font-semibold text-[#FACC15] hover:bg-[#233018] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-[#16200F] px-2.5 py-1 text-[11px] font-bold text-[#FACC15] hover:bg-[#233018] cursor-pointer whitespace-nowrap"
                 >
                   {copiedReport ? (
                     <>
-                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>تم النسخ! · Copied Report</span>
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                      <span>تم النسخ!</span>
                     </>
                   ) : (
                     <>
-                      <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>نسخ التقرير · Copy Report</span>
+                      <ClipboardCopy className="h-3 w-3" aria-hidden="true" />
+                      <span>نسخ التقرير</span>
                     </>
                   )}
                 </button>
@@ -1776,32 +2341,34 @@ export function UserManagementModal({
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
+                    title="ترجمة البطاقات المعلقة · Fix Missing Translations"
                     onClick={handleRepairMissingTranslations}
                     disabled={repairingTranslations}
-                    className="inline-flex items-center gap-2 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-3.5 py-2 text-xs font-bold text-[#1F2718] hover:bg-[#F5E7BC] disabled:opacity-60 shadow-2xs cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-2.5 py-1.5 text-[11px] font-bold text-[#1F2718] hover:bg-[#F5E7BC] disabled:opacity-60 shadow-2xs cursor-pointer whitespace-nowrap"
                   >
                     {repairingTranslations ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                      <Loader2 className="h-3 w-3 animate-spin text-[#9A6F14]" aria-hidden="true" />
                     ) : (
-                      <Languages className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                      <Languages className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
                     )}
                     <span>
-                      ترجمة البطاقات المعلقة · Fix Missing Translations
+                      ترجمة المعلقة
                       {missingTranslationCount > 0 ? ` (${missingTranslationCount})` : ''}
                     </span>
                   </button>
 
                   <button
                     type="button"
+                    title="تشغيل الإصلاح التلقائي للبيانات والكاش · Run Auto-Repair"
                     onClick={handleRunAutoRepair}
                     disabled={repairingTranslations}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-60 shadow-xs cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3 py-1.5 text-[11px] font-bold text-[#FEF08A] hover:brightness-110 disabled:opacity-60 shadow-xs cursor-pointer whitespace-nowrap"
                   >
-                    <Wrench className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                    <span>تشغيل الإصلاح التلقائي · Run Auto-Repair</span>
+                    <Wrench className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
+                    <span>إصلاح تلقائي</span>
                   </button>
                 </div>
               </div>
@@ -1968,80 +2535,86 @@ export function UserManagementModal({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     disabled={runningTest !== null}
+                    title="Ping Supabase · فحص اتصال سوبابيز"
                     onClick={handleRunSupabasePing}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
                     {runningTest === 'supabase_ping' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                     ) : (
-                      <Database className="h-3.5 w-3.5 text-[#3B4D2B]" aria-hidden="true" />
+                      <Database className="h-3 w-3 text-[#3B4D2B]" aria-hidden="true" />
                     )}
-                    <span>Ping Supabase · فحص سوبابيز</span>
+                    <span>فحص سوبابيز</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={runningTest !== null}
+                    title="Ping Gemini API · فحص اتصال Gemini"
                     onClick={handleRunGeminiPing}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
                     {runningTest === 'gemini_ping' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                     ) : (
-                      <Activity className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                      <Activity className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
                     )}
-                    <span>Ping Gemini API · فحص الاتصال</span>
+                    <span>فحص Gemini</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={runningTest !== null}
+                    title="Test Translation · اختبار الترجمة الحية"
                     onClick={handleRunTranslationTest}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
                     {runningTest === 'translation' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                     ) : (
-                      <Languages className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                      <Languages className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
                     )}
-                    <span>Test Translation · اختبار الترجمة</span>
+                    <span>اختبار الترجمة</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={runningTest !== null}
+                    title="Test Audio Path · اختبار مسار الصوت"
                     onClick={handleRunAudioTest}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
                     {runningTest === 'audio' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                     ) : (
-                      <Volume2 className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                      <Volume2 className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
                     )}
-                    <span>Test Audio Path · اختبار الصوت</span>
+                    <span>اختبار الصوت</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={runningTest !== null}
+                    title="Test Edit & Cache · اختبار التعديل والكاش"
                     onClick={handleRunEditCacheTest}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
-                    <RefreshCw className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                    <span>Test Edit &amp; Cache · اختبار التعديل والكاش</span>
+                    <RefreshCw className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
+                    <span>اختبار الكاش</span>
                   </button>
 
                   <button
                     type="button"
+                    title="عرض ونسخ سكيما سوبابيز · Supabase SQL Schema"
                     onClick={() => setShowSqlViewer(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-[#16200F] px-3 py-2 text-xs font-semibold text-[#FACC15] hover:bg-[#233018] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#3B4D2B]/40 bg-[#16200F] px-2.5 py-1.5 text-[11px] font-bold text-[#FACC15] hover:bg-[#233018] cursor-pointer whitespace-nowrap"
                   >
-                    <FileCode className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>سكيما سوبابيز SQL Schema</span>
+                    <FileCode className="h-3 w-3" aria-hidden="true" />
+                    <span>سكيما SQL</span>
                   </button>
                 </div>
 

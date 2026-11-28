@@ -1006,7 +1006,42 @@ export async function generateLessonQuizClient(params: {
   };
 
   const apiKey = getClientGeminiApiKey();
-  if (!apiKey || Date.now() < getCooldownUntil() || !params.textAr.trim()) {
+  if (Date.now() < getCooldownUntil() || !params.textAr.trim()) {
+    return fallbackPayload;
+  }
+
+  if (!apiKey) {
+    try {
+      const { controller, cleanup } = createTimeoutController(GEMINI_FETCH_TIMEOUT_MS);
+      try {
+        const resp = await fetch('/api/lesson-quiz', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            lessonId: params.lessonId,
+            titleEn: cleanTitle,
+            textAr: params.textAr,
+            level: params.level || 'intermediate',
+            attemptNumber,
+            previousQuestions,
+          }),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as LessonQuizResponse;
+          if (Array.isArray(data?.questions) && data.questions.length > 0) {
+            if (!isRetake && data.source === 'gemini') {
+              setCachedGeminiResult(cacheKey, data);
+            }
+            return data;
+          }
+        }
+      } finally {
+        cleanup();
+      }
+    } catch {
+      // Fall through to local fallback quiz
+    }
     return fallbackPayload;
   }
 
@@ -1075,8 +1110,12 @@ Rules:
     return fallbackPayload;
   }
 
+  const prevSet = new Set(
+    previousQuestions.map((q) => stripTashkeel(q).toLowerCase().replace(/\s+/g, ' ').trim())
+  );
+
   const nonce = Date.now().toString(36).slice(-4);
-  const sanitized: LessonQuizQuestion[] = parsed.questions.slice(0, 3).map((q, idx) => {
+  const sanitizedAll: LessonQuizQuestion[] = parsed.questions.slice(0, 3).map((q, idx) => {
     const options =
       Array.isArray(q.options) && q.options.length >= 2
         ? q.options.slice(0, 4)
@@ -1095,9 +1134,32 @@ Rules:
     };
   });
 
+  const distinctAi = isRetake
+    ? sanitizedAll.filter((q) => {
+        const enNorm = stripTashkeel(q.questionEn).toLowerCase().replace(/\s+/g, ' ').trim();
+        const arNorm = stripTashkeel(q.questionAr).toLowerCase().replace(/\s+/g, ' ').trim();
+        return !prevSet.has(enNorm) && !prevSet.has(arNorm);
+      })
+    : sanitizedAll;
+
+  const finalQuestions =
+    distinctAi.length >= 3
+      ? distinctAi.slice(0, 3)
+      : [
+          ...distinctAi,
+          ...fallbackPayload.questions.filter(
+            (fb) =>
+              !distinctAi.some(
+                (aiQ) =>
+                  stripTashkeel(aiQ.questionEn).toLowerCase() ===
+                  stripTashkeel(fb.questionEn).toLowerCase()
+              )
+          ),
+        ].slice(0, 3);
+
   const quizResult: LessonQuizResponse = {
-    questions: sanitized,
-    source: 'gemini',
+    questions: finalQuestions,
+    source: distinctAi.length > 0 ? 'gemini' : 'fallback',
   };
   if (!isRetake) {
     setCachedGeminiResult(cacheKey, quizResult);

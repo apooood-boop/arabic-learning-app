@@ -22,6 +22,7 @@ import {
   extractYouTubeVideoId,
   parsePastedTranscriptSegments,
 } from '../utils/arabic';
+import { createRandomUuid } from '../utils/uuid';
 import {
   extractArabicTextFromImageClient,
   fetchYouTubeOEmbedClient,
@@ -253,10 +254,7 @@ export function AddLessonModal({
     const authorRole = currentUser?.role ?? 'student';
     const isPrivilegedAuthor = authorRole === 'admin' || authorRole === 'moderator';
 
-    const newLessonId =
-      typeof window !== 'undefined' && typeof window.crypto?.randomUUID === 'function'
-        ? window.crypto.randomUUID()
-        : `custom-${Date.now()}`;
+    const newLessonId = createRandomUuid(`custom-${Date.now()}-${params.cleanTitle}`);
 
     const newLesson: Lesson = {
       id: newLessonId,

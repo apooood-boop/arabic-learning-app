@@ -55,7 +55,7 @@ const CORE_FEATURES = [
     descriptionAr:
       'استمع إلى النّصوصِ بصوتٍ عربيٍّ واضحٍ مع تظليلٍ متزامنٍ للكلمات، وتابِع مقاطعَ الفيديو بالتّزامن مع النّصّ المكتوب.',
     descriptionEn:
-      'Follow spoken Arabic word-by-word at 0.75x or 1x speed, or scrub through YouTube video lessons synced directly with readable transcripts.',
+      'Follow spoken Arabic word-by-word at flexible speeds (80%, 85%, 90%, or 100%), or scrub through YouTube video lessons synced directly with readable transcripts.',
     Icon: Headphones,
     iconTint: 'bg-[#FBF3DC] text-[#9A6F14] border-[#E8B948]/50',
   },

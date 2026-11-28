@@ -181,8 +181,10 @@ export function FloatingNotesButton({
       dragSessionRef.current = null;
       setIsDragging(false);
 
-      if (didDragRef.current && latestPosRef.current) {
-        persistPosition(latestPosRef.current);
+      if (didDragRef.current) {
+        if (latestPosRef.current) {
+          persistPosition(latestPosRef.current);
+        }
         window.setTimeout(() => {
           didDragRef.current = false;
         }, 60);
@@ -242,14 +244,14 @@ export function FloatingNotesButton({
               bottom: isViewingLesson ? '72px' : '16px',
             }
       }
-      className={`fixed z-30 inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold backdrop-blur-md touch-none select-none transition-[opacity,transform,box-shadow,background-color,border-color] duration-150 ${
+      className={`fixed z-30 inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold backdrop-blur-md touch-none select-none transition-[opacity,transform,box-shadow,background-color,border-color] duration-150 ${
         isDragging
-          ? 'cursor-grabbing scale-105 border-[#FACC15] bg-[#2D3B22] text-[#FAFBF8] opacity-100 shadow-xl shadow-[#182111]/30 ring-2 ring-[#FACC15]/45'
-          : 'cursor-grab border-[#FACC15]/45 bg-[#24301B]/88 text-[#FAFBF8] opacity-75 shadow-md shadow-[#182111]/20 hover:opacity-100 hover:border-[#FACC15]/80 hover:bg-[#2D3B22] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]/60 active:scale-95'
+          ? 'cursor-grabbing scale-105 border-[#FACC15] bg-[#2D3B22] text-[#FAFBF8] opacity-100 shadow-lg shadow-[#182111]/30 ring-2 ring-[#FACC15]/45'
+          : 'cursor-grab border-[#FACC15]/45 bg-[#24301B]/82 text-[#FAFBF8] opacity-70 shadow-sm shadow-[#182111]/18 hover:opacity-100 hover:border-[#FACC15]/85 hover:bg-[#2D3B22] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]/60 active:scale-95'
       }`}
     >
-      <NotebookPen className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
-      <span dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold leading-none text-[#FAFBF8]">
+      <NotebookPen className="h-3 w-3 shrink-0 text-[#FACC15]" aria-hidden="true" />
+      <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] font-bold leading-none text-[#FAFBF8]">
         ملاحظاتي
       </span>
       {notesCount > 0 && (

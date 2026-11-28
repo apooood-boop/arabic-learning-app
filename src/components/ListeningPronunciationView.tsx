@@ -586,17 +586,15 @@ export function ListeningPronunciationView({
         </div>
       )}
 
-      {/* Exercise Selector Tray (clean responsive CSS grid across all viewports) */}
+      {/* Exercise Selector Tray (responsive flex-wrap across mobile, tablet, and desktop without orphan stretching) */}
       <nav
         aria-label="Listening and pronunciation exercises"
         className="w-full rounded-2xl border border-[#DCE5D3] bg-[#F3F6EE] p-2 sm:p-2.5"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5">
-          {MODE_TABS.map((tab, idx) => {
+        <div className="flex flex-wrap items-stretch justify-center gap-2 sm:gap-2.5">
+          {MODE_TABS.map((tab) => {
             const isActive = activeMode === tab.id;
             const IconComponent = tab.icon;
-            const spanLastOnSm =
-              idx === MODE_TABS.length - 1 ? 'sm:col-span-2 lg:col-span-1' : '';
             return (
               <button
                 key={tab.id}
@@ -607,7 +605,7 @@ export function ListeningPronunciationView({
                   setPlayingId(null);
                   setActiveMode(tab.id);
                 }}
-                className={`group min-w-0 w-full h-full min-h-[64px] rounded-xl border px-3.5 py-2.5 text-left transition-all cursor-pointer touch-manipulation flex flex-col justify-between gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${spanLastOnSm} ${
+                className={`group min-w-0 flex-[1_1_148px] sm:flex-[1_1_180px] lg:flex-[1_1_175px] max-w-full min-[360px]:max-w-[calc(50%-0.25rem)] sm:max-w-[250px] lg:max-w-[235px] xl:max-w-none min-h-[64px] rounded-xl border px-3 sm:px-3.5 py-2.5 text-left transition-all cursor-pointer touch-manipulation flex flex-col justify-between gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
                   isActive
                     ? 'border-[#FACC15] bg-gradient-to-br from-[#2D3B22] to-[#3B4D2B] text-white shadow-sm ring-1 ring-[#FACC15]/35'
                     : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:border-[#D4A338] hover:bg-[#FAFBF8] shadow-2xs'
@@ -626,7 +624,7 @@ export function ListeningPronunciationView({
                   <span
                     dir="rtl"
                     lang="ar"
-                    className={`font-arabic-cairo min-w-0 flex-1 text-sm font-bold leading-snug text-right ${
+                    className={`font-arabic-cairo min-w-0 flex-1 text-sm font-bold leading-snug text-right break-words ${
                       isActive ? 'text-[#FACC15]' : 'text-[#2D3B22]'
                     }`}
                   >
@@ -635,7 +633,7 @@ export function ListeningPronunciationView({
                 </div>
 
                 <span
-                  className={`block w-full text-[11px] font-medium leading-snug ${
+                  className={`block w-full text-[11px] font-medium leading-snug break-words ${
                     isActive ? 'text-[#FEF08A]' : 'text-[#5A6552]'
                   }`}
                 >
