@@ -15,11 +15,11 @@ import {
   invalidateCachedArabicAudio,
   normalizeStandaloneArabicKey,
   speakArabic,
-  stopArabicSpeech,
   stripFinalIrabForSpeech,
   stripTashkeel,
   unlockArabicAudioContext,
 } from '../utils/arabic';
+import { stopAllAppAudio } from '../utils/audioManager';
 import {
   normalizeVocabTags,
   parseTagInput,
@@ -80,14 +80,14 @@ export function EditVocabCardModal({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        stopArabicSpeech();
+        stopAllAppAudio();
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      stopArabicSpeech();
+      stopAllAppAudio();
     };
   }, [onClose]);
 
@@ -147,14 +147,15 @@ export function EditVocabCardModal({
     unlockArabicAudioContext();
     const clean = text.trim();
     if (!clean) return;
-    if (previewPhase === 'loading') return;
 
     if (previewTarget === target) {
-      stopArabicSpeech();
+      stopAllAppAudio();
       setPreviewTarget(null);
       setPreviewPhase('idle');
       return;
     }
+
+    stopAllAppAudio();
 
     // Invalidate previous cache if the user modified the text in this editor so they hear the updated tashkeel immediately
     invalidateCachedArabicAudio(clean, target === 'word' ? 'word' : 'example');
@@ -252,7 +253,7 @@ export function EditVocabCardModal({
       finalTranslit !== card.transliteration ||
       JSON.stringify(cleanedExamples) !== JSON.stringify(card.examples);
 
-    stopArabicSpeech();
+    stopAllAppAudio();
 
     const updatedCard: VocabCard = {
       ...card,
@@ -280,7 +281,7 @@ export function EditVocabCardModal({
       aria-modal="true"
       aria-labelledby="edit-card-modal-title"
       onClick={() => {
-        stopArabicSpeech();
+        stopAllAppAudio();
         onClose();
       }}
     >
@@ -312,17 +313,17 @@ export function EditVocabCardModal({
           <button
             type="button"
             onClick={() => {
-              stopArabicSpeech();
+              stopAllAppAudio();
               onClose();
             }}
             aria-label="Close editor"
-            className="rounded-lg p-1.5 text-[#DCE5D3] hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#DCE5D3] hover:bg-white/10 hover:text-white transition-colors cursor-pointer touch-manipulation"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5 max-h-[80vh] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="p-5 space-y-5 max-h-[80dvh] overflow-y-auto overscroll-contain">
           {errorMsg && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
               {errorMsg}
@@ -338,7 +339,8 @@ export function EditVocabCardModal({
               <button
                 type="button"
                 onClick={clearMarksInActiveField}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2 py-0.5 text-[11px] font-medium text-[#5A6552] hover:text-[#1F2718] cursor-pointer"
+                aria-label="Remove tashkeel from active Arabic field"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4A5543] hover:text-[#1F2718] hover:bg-[#FAFBF8] cursor-pointer touch-manipulation"
                 title="Remove tashkeel from the active Arabic field"
               >
                 <Eraser className="h-3 w-3" aria-hidden="true" />
@@ -352,8 +354,9 @@ export function EditVocabCardModal({
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => insertTashkeelMark(btn.mark)}
+                  aria-label={`Insert ${btn.labelEn}`}
                   title={`Insert ${btn.labelEn}`}
-                  className="font-arabic-scheherazade inline-flex min-w-[36px] items-center justify-center rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-lg font-bold text-[#1F2718] hover:border-[#2D3B22] hover:bg-[#FBF3DC] transition-colors cursor-pointer"
+                  className="font-arabic-scheherazade inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-lg font-bold text-[#1F2718] hover:border-[#2D3B22] hover:bg-[#FBF3DC] transition-colors cursor-pointer touch-manipulation"
                 >
                   {btn.labelAr}
                 </button>
@@ -361,9 +364,9 @@ export function EditVocabCardModal({
             </div>
           </div>
 
-          {/* Standalone Arabic Word */}
+          {/* 1. Standalone Arabic Word */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="edit-word-ar"
                 className="text-xs font-semibold text-[#2D3B22] flex items-center gap-1.5"
@@ -375,8 +378,9 @@ export function EditVocabCardModal({
                 <button
                   type="button"
                   onClick={() => handlePreviewAudio(wordAr, 'word')}
-                  disabled={previewPhase === 'loading'}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  disabled={!wordAr.trim()}
+                  aria-label={previewTarget === 'word' ? 'Stop word audio preview' : 'Test Arabic word audio'}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 touch-manipulation ${
                     previewTarget === 'word'
                       ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
                       : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
@@ -387,7 +391,13 @@ export function EditVocabCardModal({
                   ) : (
                     <Volume2 className="h-3 w-3" aria-hidden="true" />
                   )}
-                  <span>Test Audio · استمع</span>
+                  <span>
+                    {previewTarget === 'word'
+                      ? previewPhase === 'loading'
+                        ? 'جاري التحميل... · Cancel'
+                        : 'إيقاف · Stop'
+                      : 'Test Audio · استمع'}
+                  </span>
                 </button>
                 {onChangeSpeechRate && (
                   <SpeechSpeedControl
@@ -587,8 +597,13 @@ export function EditVocabCardModal({
                           <button
                             type="button"
                             onClick={() => handlePreviewAudio(ex.arabic, idx)}
-                            disabled={previewPhase === 'loading' || !ex.arabic.trim()}
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            disabled={!ex.arabic.trim()}
+                            aria-label={
+                              isPlayingEx
+                                ? `Stop example ${idx + 1} audio preview`
+                                : `Test example ${idx + 1} audio`
+                            }
+                            className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 touch-manipulation ${
                               isPlayingEx
                                 ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
                                 : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#9A6F14] hover:bg-[#FBF3DC]'
@@ -599,7 +614,13 @@ export function EditVocabCardModal({
                             ) : (
                               <Volume2 className="h-3 w-3" aria-hidden="true" />
                             )}
-                            <span>Test · استمع</span>
+                            <span>
+                              {isPlayingEx
+                                ? previewPhase === 'loading'
+                                  ? 'تحميل...'
+                                  : 'إيقاف'
+                                : 'Test · استمع'}
+                            </span>
                           </button>
                           {onChangeSpeechRate && (
                             <SpeechSpeedControl
@@ -614,7 +635,8 @@ export function EditVocabCardModal({
                               setExamples((prev) => prev.filter((_, i) => i !== idx))
                             }
                             aria-label={`Remove example ${idx + 1}`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7861] hover:bg-[#FEF2E8] hover:text-[#C2410C] cursor-pointer"
+                            title={`Remove example ${idx + 1}`}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#4A5543] hover:bg-[#FEF2E8] hover:text-[#C2410C] cursor-pointer touch-manipulation"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -671,16 +693,16 @@ export function EditVocabCardModal({
             <button
               type="button"
               onClick={() => {
-                stopArabicSpeech();
+                stopAllAppAudio();
                 onClose();
               }}
-              className="rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer"
+              className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer touch-manipulation"
             >
               إلغاء · Cancel
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-5 py-2 text-xs font-bold text-white shadow-sm hover:brightness-110 transition-all cursor-pointer"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-5 py-2 text-xs font-bold text-white shadow-sm hover:brightness-110 transition-all cursor-pointer touch-manipulation"
             >
               <Check className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
               <span>حفظ التعديلات · Save Changes</span>

@@ -20,7 +20,6 @@ import {
   Loader2,
   NotebookPen,
   Pencil,
-  Play,
   Plus,
   RefreshCw,
   RotateCw,
@@ -45,10 +44,15 @@ import {
 import {
   applySmartPartialTashkeel,
   speakArabic,
-  stopArabicSpeech,
   stripTashkeel,
   unlockArabicAudioContext,
 } from '../utils/arabic';
+import { speakEnglishSpeech, stopAllAppAudio } from '../utils/audioManager';
+import {
+  hasActiveModalDialog,
+  hasSystemModifierKey,
+  isEditableKeyboardTarget,
+} from '../utils/keyboard';
 import { exportVocabularyAsCsv, exportVocabularyAsJson } from '../utils/exportVocab';
 import {
   cardHasTag,
@@ -156,7 +160,6 @@ export function VocabularyView({
   const tagFilterMenuRef = useRef<HTMLDivElement>(null);
   const tagPopoverRef = useRef<HTMLDivElement>(null);
   const prevReqSeqRef = useRef(scopeRequestSeq);
-  const translationWatchdogRef = useRef<number | null>(null);
   const translationNoticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -396,9 +399,19 @@ export function VocabularyView({
     setFocusFlipped(false);
   }, [filteredCards.length, focusIndex]);
 
+  // Stop any playing audio when switching study mode, card view mode, or opening the card editor
+  useEffect(() => {
+    stopAllAppAudio();
+    setGridAudioState(null);
+    setSpeakingTranslationId(null);
+  }, [studyMode, viewMode]);
+
   const jumpToFocusCard = useCallback(
     (nextIdx: number) => {
       if (filteredCards.length === 0) return;
+      stopAllAppAudio();
+      setGridAudioState(null);
+      setSpeakingTranslationId(null);
       const clamped =
         ((nextIdx % filteredCards.length) + filteredCards.length) % filteredCards.length;
       setSlideDir(clamped >= focusIndex ? 'next' : 'prev');
@@ -409,13 +422,16 @@ export function VocabularyView({
     [filteredCards.length, focusIndex]
   );
 
-  // Keyboard navigation in Focus Card view
+  // Keyboard navigation in Focus Card view (guarded against inputs, modifiers, and open popovers/modals)
   useEffect(() => {
     if (studyMode !== 'cards' || viewMode !== 'focus' || filteredCards.length === 0) return;
     const handleKey = (e: KeyboardEvent) => {
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        hasSystemModifierKey(e) ||
+        isEditableKeyboardTarget(e.target) ||
+        editingCard !== null ||
+        tagPopoverCardId !== null ||
+        hasActiveModalDialog()
       ) {
         return;
       }
@@ -429,7 +445,15 @@ export function VocabularyView({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [studyMode, viewMode, filteredCards.length, focusIndex, jumpToFocusCard]);
+  }, [
+    studyMode,
+    viewMode,
+    filteredCards.length,
+    focusIndex,
+    jumpToFocusCard,
+    editingCard,
+    tagPopoverCardId,
+  ]);
 
   const showTranslationNotice = useCallback((message: string) => {
     setTranslationSpeechNotice(message);
@@ -443,35 +467,16 @@ export function VocabularyView({
   }, []);
 
   const stopTranslationSpeech = useCallback(() => {
-    if (translationWatchdogRef.current !== null) {
-      window.clearTimeout(translationWatchdogRef.current);
-      translationWatchdogRef.current = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore cancel errors
-      }
-    }
+    stopAllAppAudio();
     setSpeakingTranslationId(null);
   }, []);
 
   useEffect(() => {
     return () => {
-      if (translationWatchdogRef.current !== null) {
-        window.clearTimeout(translationWatchdogRef.current);
-      }
       if (translationNoticeTimerRef.current !== null) {
         window.clearTimeout(translationNoticeTimerRef.current);
       }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {
-          // Ignore
-        }
-      }
+      stopAllAppAudio();
     };
   }, []);
 
@@ -480,110 +485,36 @@ export function VocabularyView({
       const cleanMeaning = card.englishMeaning?.trim();
       if (!cleanMeaning) return;
 
-      if (
-        typeof window === 'undefined' ||
-        !('speechSynthesis' in window) ||
-        typeof SpeechSynthesisUtterance === 'undefined'
-      ) {
-        showTranslationNotice(
-          'Audio playback for translations is not supported in this browser.'
-        );
-        return;
-      }
-
       if (speakingTranslationId === card.id) {
         stopTranslationSpeech();
         return;
       }
 
-      stopArabicSpeech();
       setGridAudioState(null);
-      stopTranslationSpeech();
+      setSpeakingTranslationId(card.id);
 
-      try {
-        const utterance = new SpeechSynthesisUtterance(cleanMeaning);
-        utterance.lang = 'en-US';
-        utterance.rate = Math.max(0.75, Math.min(1.15, speechRate));
-        utterance.volume = 1;
-
-        const voices = window.speechSynthesis.getVoices() || [];
-        const preferredEn =
-          voices.find((v) => v.lang.toLowerCase() === 'en-us' && !v.localService) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('en-us')) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('en'));
-        if (preferredEn) {
-          utterance.voice = preferredEn;
-        }
-
-        let started = false;
-        setSpeakingTranslationId(card.id);
-
-        utterance.onstart = () => {
-          started = true;
-          if (translationWatchdogRef.current !== null) {
-            window.clearTimeout(translationWatchdogRef.current);
-            translationWatchdogRef.current = null;
-          }
-        };
-
-        utterance.onend = () => {
-          if (translationWatchdogRef.current !== null) {
-            window.clearTimeout(translationWatchdogRef.current);
-            translationWatchdogRef.current = null;
-          }
+      speakEnglishSpeech(cleanMeaning, {
+        rate: speechRate,
+        onStart: () => {
+          setSpeakingTranslationId(card.id);
+        },
+        onEnd: () => {
           setSpeakingTranslationId((curr) => (curr === card.id ? null : curr));
-        };
-
-        utterance.onerror = (ev) => {
-          if (translationWatchdogRef.current !== null) {
-            window.clearTimeout(translationWatchdogRef.current);
-            translationWatchdogRef.current = null;
-          }
+        },
+        onError: (msg) => {
           setSpeakingTranslationId((curr) => (curr === card.id ? null : curr));
-          if (ev.error !== 'interrupted' && ev.error !== 'canceled') {
-            showTranslationNotice(
-              'Translation audio could not play (browser speech muted or unavailable).'
-            );
-          }
-        };
-
-        if (window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
-        }
-        window.speechSynthesis.speak(utterance);
-
-        translationWatchdogRef.current = window.setTimeout(() => {
-          translationWatchdogRef.current = null;
-          if (!started) {
-            setSpeakingTranslationId((curr) => (curr === card.id ? null : curr));
-            try {
-              window.speechSynthesis.cancel();
-            } catch {
-              // Ignore
-            }
-            showTranslationNotice(
-              'Browser speech synthesis appears muted or blocked in this session.'
-            );
-          }
-        }, 1250);
-      } catch {
-        setSpeakingTranslationId(null);
-        showTranslationNotice(
-          'Translation audio playback is unavailable in this browser.'
-        );
-      }
+          showTranslationNotice(msg);
+        },
+      });
     },
     [showTranslationNotice, speakingTranslationId, speechRate, stopTranslationSpeech]
   );
 
   const handlePlayGridWord = (card: VocabCard) => {
     unlockArabicAudioContext();
-    stopTranslationSpeech();
-    if (gridAudioState?.phase === 'loading') {
-      return;
-    }
+    setSpeakingTranslationId(null);
     if (gridAudioState?.cardId === card.id) {
-      stopArabicSpeech();
+      stopAllAppAudio();
       setGridAudioState(null);
       return;
     }
@@ -615,13 +546,10 @@ export function VocabularyView({
 
   const handlePlayGridExample = (card: VocabCard, arabicSentence: string) => {
     unlockArabicAudioContext();
-    stopTranslationSpeech();
-    if (gridAudioState?.phase === 'loading') {
-      return;
-    }
+    setSpeakingTranslationId(null);
     const audioKey = `${card.id}::ex`;
     if (gridAudioState?.cardId === audioKey) {
-      stopArabicSpeech();
+      stopAllAppAudio();
       setGridAudioState(null);
       return;
     }
@@ -723,7 +651,7 @@ export function VocabularyView({
                   <div
                     role="menu"
                     aria-label="Export vocabulary format"
-                    className="animate-popover-in absolute right-0 top-12 z-30 w-64 rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl"
+                    className="animate-popover-in absolute left-0 sm:left-auto sm:right-0 top-12 z-30 w-64 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl overscroll-contain"
                   >
                     <p className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#5A6552]">
                       Offline Study Export ({cards.length} words)
@@ -772,7 +700,7 @@ export function VocabularyView({
                   onClick={handleRepairMissingTranslations}
                   disabled={repairingTranslations}
                   title="إصلاح الترجمة والأمثلة والجذر ونوع الكلمة لكروتك فقط ومزامنتها مع السحابة"
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#3B4D2B] bg-[#2D3B22] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#3B4D2B] disabled:opacity-65 shadow-xs transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#3B4D2B] bg-[#2D3B22] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#3B4D2B] disabled:opacity-65 shadow-xs transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
                 >
                   {repairingTranslations ? (
                     <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" aria-hidden="true" />
@@ -789,36 +717,6 @@ export function VocabularyView({
                   )}
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => setStudyMode(studyMode === 'srs' ? 'cards' : 'srs')}
-                title={
-                  hasDueAlert
-                    ? `${dueReviewCount} flashcards due for SRS review`
-                    : undefined
-                }
-                className="inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] px-4.5 py-2.5 text-sm font-semibold text-white hover:brightness-110 shadow-xs transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
-              >
-                <Play className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
-                <span>{studyMode === 'srs' ? 'Browse Deck' : 'SRS Practice'}</span>
-                {hasDueAlert && studyMode !== 'srs' && (
-                  <span
-                    aria-label={`${dueReviewCount} flashcards due for review`}
-                    className={`inline-flex items-center gap-1 rounded-full bg-[#FACC15] px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#1F2718] ${
-                      dueAlertAnimating ? 'animate-due-badge-attention' : ''
-                    }`}
-                  >
-                    <Bell
-                      className={`h-3 w-3 fill-[#1F2718]/15 ${
-                        dueAlertAnimating ? 'animate-due-bell-ring' : ''
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>{dueReviewCount}</span>
-                  </span>
-                )}
-              </button>
             </>
           )}
         </div>
@@ -1071,7 +969,7 @@ export function VocabularyView({
                       <div
                         role="listbox"
                         aria-label="Filter by Tags"
-                        className="animate-popover-in absolute left-0 sm:right-0 sm:left-auto top-11 z-30 w-64 rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl space-y-1 max-h-80 overflow-y-auto"
+                        className="animate-popover-in absolute left-0 sm:right-0 sm:left-auto top-11 z-30 w-64 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl space-y-1 max-h-80 overflow-y-auto overscroll-contain"
                       >
                         <div className="flex items-center justify-between px-2.5 py-1">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6552]">
@@ -1508,13 +1406,17 @@ export function VocabularyView({
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => handlePlayGridWord(card)}
-                              aria-label={`Pronounce ${card.wordWithTashkeel}`}
-                              title="Pronounce word"
-                              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
+                              aria-label={
+                                gridAudioState?.cardId === card.id
+                                  ? `Stop pronunciation for ${card.wordWithTashkeel}`
+                                  : `Pronounce ${card.wordWithTashkeel}`
+                              }
+                              title={gridAudioState?.cardId === card.id ? 'Stop audio' : 'Pronounce word'}
+                              className={`inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
                                 gridAudioState?.cardId === card.id
                                   ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A] ring-2 ring-[#DCE5D3]'
                                   : 'border-[#DCE5D3] bg-[#FBF3DC]/70 text-[#9A6F14] hover:bg-[#FBF3DC]'
@@ -1548,10 +1450,10 @@ export function VocabularyView({
                                     : 'Mark as Difficult / Hard'
                                 }
                                 aria-label="Toggle difficult"
-                                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer touch-manipulation ${
+                                className={`inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer touch-manipulation ${
                                   card.srsRating === 'hard'
                                     ? 'border-orange-300 bg-[#FEF2E8] text-[#C2410C]'
-                                    : 'border-[#DCE5D3] bg-white text-[#6B7861] hover:border-orange-200 hover:text-[#C2410C]'
+                                    : 'border-[#DCE5D3] bg-white text-[#4A5543] hover:border-orange-200 hover:text-[#C2410C]'
                                 }`}
                               >
                                 <Flame className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1614,9 +1516,13 @@ export function VocabularyView({
                                     <button
                                       type="button"
                                       onClick={() => handleSpeakTranslation(card)}
-                                      aria-label={`Listen to English translation for ${card.wordWithTashkeel}`}
-                                      title="Listen to English translation"
-                                      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
+                                      aria-label={
+                                        isSpeakingEn
+                                          ? `Stop English translation for ${card.wordWithTashkeel}`
+                                          : `Listen to English translation for ${card.wordWithTashkeel}`
+                                      }
+                                      title={isSpeakingEn ? 'Stop translation audio' : 'Listen to English translation'}
+                                      className={`inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
                                         isSpeakingEn
                                           ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A] ring-2 ring-[#DCE5D3]'
                                           : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:bg-[#EEF2E9]'
@@ -1637,7 +1543,7 @@ export function VocabularyView({
                                         [card.id]: true,
                                       }))
                                     }
-                                    className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[#D4A338]/70 bg-[#FBF3DC]/50 px-3 py-1.5 text-xs font-semibold text-[#7A5B10] hover:bg-[#FBF3DC] transition-colors cursor-pointer"
+                                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-dashed border-[#D4A338]/70 bg-[#FBF3DC]/50 px-3 py-1.5 text-xs font-semibold text-[#7A5B10] hover:bg-[#FBF3DC] transition-colors cursor-pointer touch-manipulation"
                                   >
                                     <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                                     <span>Reveal Meaning</span>
@@ -1652,7 +1558,7 @@ export function VocabularyView({
                                       [card.id]: !isTranslationVisible,
                                     }))
                                   }
-                                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#6B7861] hover:text-[#2D3B22] cursor-pointer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4A5543] hover:text-[#2D3B22] cursor-pointer"
                                 >
                                   {isTranslationVisible ? (
                                     <>
@@ -1674,8 +1580,12 @@ export function VocabularyView({
                                 <button
                                   type="button"
                                   onClick={() => handlePlayGridExample(card, card.examples[0].arabic)}
-                                  aria-label="Pronounce example sentence"
-                                  className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer ${
+                                  aria-label={
+                                    gridAudioState?.cardId === `${card.id}::ex`
+                                      ? 'Stop example sentence audio'
+                                      : 'Pronounce example sentence'
+                                  }
+                                  className={`inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
                                     gridAudioState?.cardId === `${card.id}::ex`
                                       ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
                                       : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
@@ -1785,7 +1695,7 @@ export function VocabularyView({
                             {isTagPopoverOpen && (
                               <div
                                 ref={tagPopoverRef}
-                                className="animate-popover-in absolute bottom-8 left-0 z-30 w-64 rounded-2xl border border-[#DCE5D3] bg-white p-3 shadow-xl space-y-2.5"
+                                className="animate-popover-in absolute bottom-8 left-0 z-30 w-64 max-w-[calc(100vw-2.5rem)] max-h-72 overflow-y-auto overscroll-contain rounded-2xl border border-[#DCE5D3] bg-white p-3 shadow-xl space-y-2.5"
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[11px] font-bold text-[#2D3B22] flex items-center gap-1">
@@ -1894,10 +1804,11 @@ export function VocabularyView({
                             {card.examples.length > 0 && (
                               <button
                                 type="button"
+                                aria-expanded={isExpanded}
                                 onClick={() =>
                                   setExpandedGridCardId(isExpanded ? null : card.id)
                                 }
-                                className="inline-flex items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#5A6552] hover:text-[#1F2718] cursor-pointer"
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#4A5543] hover:text-[#1F2718] cursor-pointer touch-manipulation"
                               >
                                 <RotateCw className="h-3 w-3 text-[#D4A338]" aria-hidden="true" />
                                 <span>{isExpanded ? 'Hide' : 'Context'}</span>
@@ -1909,10 +1820,15 @@ export function VocabularyView({
                             {onEditCard && (
                               <button
                                 type="button"
-                                onClick={() => setEditingCard(card)}
+                                onClick={() => {
+                                  stopAllAppAudio();
+                                  setGridAudioState(null);
+                                  setSpeakingTranslationId(null);
+                                  setEditingCard(card);
+                                }}
                                 title="Edit Arabic word & diacritics"
                                 aria-label={`تعديل / Edit ${card.wordWithTashkeel}`}
-                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#2D3B22] transition-colors cursor-pointer"
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#2D3B22] transition-colors cursor-pointer touch-manipulation"
                               >
                                 <Pencil className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
                                 <span className="font-arabic-cairo">تعديل</span>
@@ -1927,7 +1843,7 @@ export function VocabularyView({
                                 jumpToFocusCard(idx);
                               }}
                               title="Open in Interactive Focus Card view"
-                              className="rounded-lg px-2 py-1.5 text-[11px] font-semibold text-[#9A6F14] hover:bg-[#FBF3DC] cursor-pointer"
+                              className="inline-flex min-h-[34px] items-center rounded-lg px-2 py-1.5 text-[11px] font-semibold text-[#9A6F14] hover:bg-[#FBF3DC] cursor-pointer touch-manipulation"
                             >
                               Focus
                             </button>
@@ -1935,7 +1851,7 @@ export function VocabularyView({
                               type="button"
                               onClick={() => onDeleteCard(card.id)}
                               aria-label={`Remove ${card.wordWithTashkeel}`}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7861] hover:bg-[#FEF2E8] hover:text-[#C2410C] cursor-pointer"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#4A5543] hover:bg-[#FEF2E8] hover:text-[#C2410C] cursor-pointer touch-manipulation"
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>

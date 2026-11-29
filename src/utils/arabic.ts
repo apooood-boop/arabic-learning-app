@@ -5,6 +5,12 @@ import {
   notifyGeminiQuotaNotice,
   parseGeminiQuotaInfo,
 } from './geminiAuth.ts';
+import {
+  beginAudioSession,
+  endAudioSession,
+  registerArabicTtsStopper,
+  stopAllAppAudio,
+} from './audioManager.ts';
 
 const TASHKEEL_REGEX = /[\u064B-\u065F\u0670\u06D6-\u06ED]/g;
 const ARABIC_CHAR_REGEX = /[\u0600-\u06FF]/;
@@ -1886,6 +1892,10 @@ export function speakArabic(
     Math.min(1.25, Number((baseRate * appliedMultiplier).toFixed(2)))
   );
 
+  // Claim unified app audio channel first so any active English TTS, user recording,
+  // or previous Arabic playback stops cleanly before starting this session.
+  const unifiedAudioToken = beginAudioSession('arabic-tts', stopArabicSpeechInternal);
+
   currentSpeechSession += 1;
   const sessionId = currentSpeechSession;
   activeLoadingCacheKey = null;
@@ -1923,6 +1933,7 @@ export function speakArabic(
     clearSpeechTimers();
     releaseActiveAudio();
     activeUtterance = null;
+    endAudioSession(unifiedAudioToken);
     const cb = activeEndCallback;
     activeEndCallback = null;
     cb?.();
@@ -2667,7 +2678,7 @@ export function speakArabic(
   return true;
 }
 
-export function stopArabicSpeech(): void {
+function stopArabicSpeechInternal(): void {
   currentSpeechSession += 1;
   activeLoadingCacheKey = null;
   clearSpeechTimers();
@@ -2685,5 +2696,11 @@ export function stopArabicSpeech(): void {
       // Ignore cancel errors
     }
   }
+}
+
+registerArabicTtsStopper(stopArabicSpeechInternal);
+
+export function stopArabicSpeech(): void {
+  stopAllAppAudio();
 }
 

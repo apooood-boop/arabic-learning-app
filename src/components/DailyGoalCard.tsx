@@ -104,7 +104,7 @@ export function DailyGoalCard({
                 هدفي اليومي
               </span>
             </div>
-            <p className="text-xs text-[#5A6552]">
+            <p className="text-xs text-[#5A6552] tabular-nums">
               Target: <span className="font-mono font-semibold text-[#1F2718]">{safeGoal}</span>{' '}
               {safeGoal === 1 ? 'word' : 'words'} / day
             </p>
@@ -115,7 +115,7 @@ export function DailyGoalCard({
           type="button"
           onClick={() => setIsEditing((prev) => !prev)}
           aria-expanded={isEditing}
-          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+          className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 touch-manipulation ${
             isEditing
               ? 'border-[#D4A338] bg-[#FBF3DC] text-[#24301B]'
               : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:bg-[#EEF2E9]'
@@ -193,14 +193,14 @@ export function DailyGoalCard({
               <p
                 dir="rtl"
                 lang="ar"
-                className="font-arabic-cairo text-sm text-[#3B4D2B] leading-snug text-right sm:text-left font-bold"
+                className="font-arabic-cairo text-sm text-[#3B4D2B] leading-snug text-right font-bold"
               >
                 أحسنتَ! أنجزتَ هدفكَ اليوميَّ.
               </p>
             </div>
           ) : (
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-[#1F2718]">
+              <p className="text-sm font-semibold text-[#1F2718] tabular-nums">
                 <span className="font-mono font-bold text-[#9A6F14]">{remaining}</span>{' '}
                 {remaining === 1 ? 'word' : 'words'} left today
               </p>
@@ -222,8 +222,9 @@ export function DailyGoalCard({
               <button
                 type="button"
                 onClick={() => onChangeDailyGoal(Math.max(1, safeGoal - 1))}
+                disabled={safeGoal <= 1}
                 aria-label="Decrease daily word target"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#2D3B22] hover:bg-white cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#2D3B22] hover:bg-white disabled:opacity-45 cursor-pointer touch-manipulation"
               >
                 <Minus className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -233,8 +234,9 @@ export function DailyGoalCard({
               <button
                 type="button"
                 onClick={() => onChangeDailyGoal(Math.min(50, safeGoal + 1))}
+                disabled={safeGoal >= 50}
                 aria-label="Increase daily word target"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#2D3B22] hover:bg-white cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#2D3B22] hover:bg-white disabled:opacity-45 cursor-pointer touch-manipulation"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -248,8 +250,9 @@ export function DailyGoalCard({
                 <button
                   key={preset}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => onChangeDailyGoal(preset)}
-                  className={`rounded-xl border py-1.5 font-mono text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[38px] rounded-xl border py-1.5 font-mono text-xs font-semibold tabular-nums transition-colors cursor-pointer touch-manipulation ${
                     selected
                       ? 'border-[#2D3B22] bg-[#2D3B22] text-white shadow-xs'
                       : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#D4A338] hover:bg-[#FBF3DC]/60'

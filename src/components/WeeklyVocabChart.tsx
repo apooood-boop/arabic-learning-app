@@ -188,25 +188,31 @@ export function WeeklyVocabChart({
           </div>
         </div>
 
-        <div className="inline-flex items-center gap-0.5 rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] p-0.5 shrink-0">
+        <div
+          role="group"
+          aria-label="Chart metric mode"
+          className="inline-flex items-center gap-0.5 rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] p-0.5 shrink-0"
+        >
           <button
             type="button"
+            aria-pressed={chartMode === 'daily'}
             onClick={() => setChartMode('daily')}
-            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
               chartMode === 'daily'
                 ? 'bg-[#2D3B22] text-white shadow-xs'
-                : 'text-[#5A6552] hover:text-[#1F2718]'
+                : 'text-[#4A5543] hover:text-[#1F2718]'
             }`}
           >
             Activity
           </button>
           <button
             type="button"
+            aria-pressed={chartMode === 'cumulative'}
             onClick={() => setChartMode('cumulative')}
-            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
               chartMode === 'cumulative'
                 ? 'bg-[#2D3B22] text-white shadow-xs'
-                : 'text-[#5A6552] hover:text-[#1F2718]'
+                : 'text-[#4A5543] hover:text-[#1F2718]'
             }`}
           >
             Growth
@@ -226,7 +232,14 @@ export function WeeklyVocabChart({
               {weeklyWordsLearned}/{WEEKLY_WORDS_GOAL}
             </span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2E9]">
+          <div
+            role="progressbar"
+            aria-label={`Words learned this week: ${weeklyWordsLearned} of ${WEEKLY_WORDS_GOAL}`}
+            aria-valuenow={weeklyWordsLearned}
+            aria-valuemin={0}
+            aria-valuemax={WEEKLY_WORDS_GOAL}
+            className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2E9]"
+          >
             <div
               className="h-full rounded-full bg-gradient-to-r from-[#3E522D] to-[#24301B] transition-all duration-500 ease-out"
               style={{ width: `${wordsProgressPct}%` }}
@@ -244,7 +257,14 @@ export function WeeklyVocabChart({
               {weeklyTotalActions}/{WEEKLY_ACTIONS_GOAL}
             </span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2E9]">
+          <div
+            role="progressbar"
+            aria-label={`Study actions this week: ${weeklyTotalActions} of ${WEEKLY_ACTIONS_GOAL}`}
+            aria-valuenow={weeklyTotalActions}
+            aria-valuemin={0}
+            aria-valuemax={WEEKLY_ACTIONS_GOAL}
+            className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2E9]"
+          >
             <div
               className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#E8B948] transition-all duration-500 ease-out"
               style={{ width: `${actionsProgressPct}%` }}

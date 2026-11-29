@@ -15,6 +15,12 @@ import {
 import { getLexiconSpeechText } from '../data/fallbackLexicon';
 import { NoteContextTag, PracticeStatus, SrsRating, VocabCard } from '../types/arabic';
 import { speakArabic, stopArabicSpeech, stripTashkeel, unlockArabicAudioContext } from '../utils/arabic';
+import { stopAllAppAudio } from '../utils/audioManager';
+import {
+  hasActiveModalDialog,
+  hasSystemModifierKey,
+  isEditableKeyboardTarget,
+} from '../utils/keyboard';
 import { Flashcard3D } from './Flashcard3D';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 import { GameModeType, QuizMode, SpeedMatchGame } from './VocabGames';
@@ -146,6 +152,8 @@ export function PracticeMode({
 
   const resetSession = useCallback(
     (nextScope?: PracticeScope) => {
+      stopAllAppAudio();
+      setWordAudioState('idle');
       const targetScope = nextScope ?? scope;
       if (nextScope) setScope(nextScope);
       requeuedInSessionRef.current = new Set();
@@ -159,6 +167,17 @@ export function PracticeMode({
   );
 
   useEffect(() => {
+    stopAllAppAudio();
+    setWordAudioState('idle');
+  }, [gameMode]);
+
+  useEffect(() => {
+    return () => {
+      stopAllAppAudio();
+    };
+  }, []);
+
+  useEffect(() => {
     if (prevSeqRef.current !== scopeRequestSeq) {
       prevSeqRef.current = scopeRequestSeq;
       setGameMode('classic');
@@ -169,6 +188,8 @@ export function PracticeMode({
   const handleSrsRate = useCallback(
     (rating: SrsRating) => {
       if (!currentCard) return;
+      stopAllAppAudio();
+      setWordAudioState('idle');
       onRateSrs(currentCard.id, rating);
 
       setSessionResults((prev) => ({
@@ -201,8 +222,9 @@ export function PracticeMode({
     if (gameMode !== 'classic' || !currentCard || isComplete) return;
     const handleKey = (e: KeyboardEvent) => {
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        hasSystemModifierKey(e) ||
+        isEditableKeyboardTarget(e.target) ||
+        hasActiveModalDialog()
       ) {
         return;
       }
@@ -210,10 +232,8 @@ export function PracticeMode({
         e.preventDefault();
         setIsFlipped((prev) => !prev);
       } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
         unlockArabicAudioContext();
-        if (wordAudioState === 'loading') {
-          return;
-        }
         if (wordAudioState !== 'idle') {
           stopArabicSpeech();
           setWordAudioState('idle');

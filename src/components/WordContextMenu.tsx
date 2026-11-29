@@ -10,6 +10,7 @@ import {
 import { getLexiconSpeechText } from '../data/fallbackLexicon';
 import { ProficiencyLevel, VocabCard, WordAnalysis } from '../types/arabic';
 import { applySmartPartialTashkeel, speakArabic, stopArabicSpeech, unlockArabicAudioContext } from '../utils/arabic';
+import { stopAllAppAudio } from '../utils/audioManager';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 import { SrsMasteryRing } from './SrsMasteryRing';
 
@@ -67,35 +68,17 @@ export function WordContextMenu({
   const [audioError, setAudioError] = useState<string | null>(null);
 
   useEffect(() => {
+    stopAllAppAudio();
     setSpeakingTarget(null);
     setAudioPhase('idle');
     setAudioError(null);
   }, [selection?.word, selection?.contextSentence, mode]);
 
   useEffect(() => {
-    if (!selection) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    const handleClickOutside = (e: MouseEvent | globalThis.PointerEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        const target = e.target as HTMLElement | null;
-        if (target?.dataset?.arabicWord === 'true') return;
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('mousedown', handleClickOutside);
-    window.addEventListener('pointerdown', handleClickOutside);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('mousedown', handleClickOutside);
-      window.removeEventListener('pointerdown', handleClickOutside);
+      stopAllAppAudio();
     };
-  }, [selection, onClose]);
+  }, []);
 
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() =>
     typeof window !== 'undefined'
@@ -110,51 +93,81 @@ export function WordContextMenu({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  const isMobileSheet = viewport.width < 640;
+
+  useEffect(() => {
+    if (!selection) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        stopAllAppAudio();
+        onClose();
+      }
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (isMobileSheet) return;
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        const target = e.target as HTMLElement | null;
+        if (target?.dataset?.arabicWord === 'true') return;
+        stopAllAppAudio();
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [selection, isMobileSheet, onClose]);
+
   if (!selection) return null;
 
   const viewportW = viewport.width;
   const viewportH = viewport.height;
-  const isMobileSheet = viewportW < 640;
-  const popoverWidth = Math.min(viewportW - 24, mode === 'translation' ? 410 : 316);
+  const edgePadding = 16;
+  const popoverWidth = Math.min(viewportW - edgePadding * 2, mode === 'translation' ? 410 : 316);
 
   let left = selection.anchorRect.left + selection.anchorRect.width / 2 - popoverWidth / 2;
-  left = Math.max(12, Math.min(left, viewportW - popoverWidth - 12));
+  left = Math.max(edgePadding, Math.min(left, viewportW - popoverWidth - edgePadding));
 
   const preferredHeight = mode === 'translation' ? 420 : 204;
-  const spaceBelow = Math.max(0, viewportH - selection.anchorRect.bottom - 12);
-  const spaceAbove = Math.max(0, selection.anchorRect.top - 12);
+  const spaceBelow = Math.max(0, viewportH - selection.anchorRect.bottom - edgePadding);
+  const spaceAbove = Math.max(0, selection.anchorRect.top - edgePadding);
   const placeAbove = spaceBelow < Math.min(preferredHeight, 320) && spaceAbove > spaceBelow;
 
   const desktopPositionStyle = placeAbove
     ? {
         position: 'fixed' as const,
-        bottom: `${Math.max(12, viewportH - selection.anchorRect.top + 10)}px`,
+        bottom: `${Math.max(edgePadding, viewportH - selection.anchorRect.top + 10)}px`,
         left: `${left}px`,
         width: `${popoverWidth}px`,
         maxHeight: `${Math.max(220, Math.min(Math.round(viewportH * 0.82), spaceAbove - 10))}px`,
       }
     : (() => {
         const computedTop = Math.max(
-          12,
-          Math.min(selection.anchorRect.bottom + 10, viewportH - 232)
+          edgePadding,
+          Math.min(selection.anchorRect.bottom + 10, viewportH - 236)
         );
         return {
           position: 'fixed' as const,
           top: `${computedTop}px`,
           left: `${left}px`,
           width: `${popoverWidth}px`,
-          maxHeight: `${Math.max(220, Math.min(Math.round(viewportH * 0.82), viewportH - computedTop - 12))}px`,
+          maxHeight: `${Math.max(220, Math.min(Math.round(viewportH * 0.82), viewportH - computedTop - edgePadding))}px`,
         };
       })();
+
+  const handleCloseMenu = () => {
+    stopAllAppAudio();
+    onClose();
+  };
 
   const handlePlayAudio = (text: string, target: 'word' | number) => {
     unlockArabicAudioContext();
     setAudioError(null);
 
-    if (audioPhase === 'loading') {
-      return;
-    }
-    if (speakingTarget === target) {
+    if (speakingTarget === target && audioPhase !== 'idle') {
       stopArabicSpeech();
       setSpeakingTarget(null);
       setAudioPhase('idle');
@@ -234,18 +247,19 @@ export function WordContextMenu({
       {isMobileSheet && (
         <div
           aria-hidden="true"
-          onClick={onClose}
+          onClick={handleCloseMenu}
           className="fixed inset-0 z-40 bg-[#182111]/45 backdrop-blur-[1px] cursor-pointer touch-manipulation"
         />
       )}
       <div
         ref={popoverRef}
         role="dialog"
+        aria-modal={isMobileSheet ? true : undefined}
         aria-label="Arabic word actions"
         style={isMobileSheet ? undefined : desktopPositionStyle}
         className={
           isMobileSheet
-            ? 'animate-popover-in fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-[#DCE5D3] bg-[#FAFBF8]/98 backdrop-blur-md shadow-2xl shadow-[#182111]/25 max-h-[68vh] supports-[height:68dvh]:max-h-[68dvh] flex flex-col overflow-hidden'
+            ? 'animate-popover-in fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-[#DCE5D3] bg-[#FAFBF8]/98 backdrop-blur-md shadow-2xl shadow-[#182111]/25 max-h-[72vh] supports-[height:72dvh]:max-h-[72dvh] flex flex-col overflow-hidden'
             : 'animate-popover-in z-50 rounded-2xl border border-[#DCE5D3] bg-white/98 backdrop-blur-md shadow-2xl shadow-[#182111]/18 flex flex-col overflow-hidden'
         }
       >
@@ -268,8 +282,16 @@ export function WordContextMenu({
             <button
               type="button"
               onClick={() => handlePlayAudio(analysis?.wordWithTashkeel || selection.word, 'word')}
-              title={speakingTarget === 'word' && audioPhase === 'loading' ? 'Loading audio...' : 'Listen to pronunciation'}
-              aria-label="Listen to pronunciation"
+              title={
+                speakingTarget === 'word' && audioPhase === 'loading'
+                  ? 'Cancel loading audio'
+                  : speakingTarget === 'word' && audioPhase === 'playing'
+                    ? 'Stop pronunciation'
+                    : 'Listen to pronunciation'
+              }
+              aria-label={
+                speakingTarget === 'word' ? 'Stop pronunciation' : 'Listen to pronunciation'
+              }
               className={`inline-flex h-10 w-10 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg transition-all cursor-pointer touch-manipulation ${
                 speakingTarget === 'word'
                   ? 'bg-[#2D3B22] text-[#E8B948] ring-4 ring-[#DCE5D3]'
@@ -296,9 +318,9 @@ export function WordContextMenu({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseMenu}
             aria-label="Close word menu"
-            className="inline-flex h-10 w-10 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] transition-colors cursor-pointer touch-manipulation"
+            className="inline-flex h-10 w-10 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718] transition-colors cursor-pointer touch-manipulation"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -363,7 +385,7 @@ export function WordContextMenu({
         {/* Translation & Examples mode with scrollable body and always-visible sticky footer */}
         {mode === 'translation' && (
           <>
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3.5">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-3.5">
               {loading ? (
                 <div className="space-y-3 py-1" aria-busy="true" aria-label="Loading translation">
                   <div className="flex items-center gap-2">
@@ -379,9 +401,9 @@ export function WordContextMenu({
                   <button
                     type="button"
                     onClick={onTranslate}
-                    className="text-xs font-semibold text-[#2D3B22] hover:underline cursor-pointer"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-3 py-1.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#DCE5D3]/70 cursor-pointer touch-manipulation"
                   >
-                    Try again
+                    Try again · إعادة المحاولة
                   </button>
                 </div>
               ) : analysis ? (
@@ -409,7 +431,7 @@ export function WordContextMenu({
 
                     <div className="flex items-center justify-between gap-2 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2">
                       <SrsMasteryRing card={savedCard} size="sm" showLabel showDetail />
-                      <span className="text-[10px] font-semibold text-[#6B7861] shrink-0">
+                      <span className="text-[10px] font-semibold text-[#5A6552] shrink-0">
                         {savedCard ? 'In SRS Deck' : 'SRS Progress'}
                       </span>
                     </div>
@@ -440,8 +462,12 @@ export function WordContextMenu({
                                 <button
                                   type="button"
                                   onClick={() => handlePlayAudio(ex.arabic, idx)}
-                                  aria-label={`Listen to example ${idx + 1}`}
-                                  className={`inline-flex h-8 w-8 sm:h-6 sm:w-6 items-center justify-center rounded-md transition-all cursor-pointer touch-manipulation ${
+                                  aria-label={
+                                    isPlaying
+                                      ? `Stop example ${idx + 1}`
+                                      : `Listen to example ${idx + 1}`
+                                  }
+                                  className={`inline-flex h-10 w-10 sm:h-7 sm:w-7 items-center justify-center rounded-md transition-all cursor-pointer touch-manipulation ${
                                     isPlaying
                                       ? 'bg-[#2D3B22] text-[#E8B948] ring-2 ring-[#DCE5D3]'
                                       : 'text-[#9A6F14] hover:bg-[#FBF3DC]'

@@ -57,6 +57,7 @@ import {
   stripFinalIrabForSpeech,
   stripTashkeel,
 } from '../utils/arabic';
+import { beginAudioSession, endAudioSession } from '../utils/audioManager';
 import {
   DictationEvalResult,
   evaluateDictationInput,
@@ -333,7 +334,9 @@ export function ListeningPronunciationView({
 
     stopAllAudioPlayback();
 
+    let sessionToken = 0;
     try {
+      sessionToken = beginAudioSession('user-recording', stopUserRecordingPlayback);
       const url = URL.createObjectURL(recording.blob);
       userAudioUrlRef.current = url;
       const audio = new Audio(url);
@@ -341,9 +344,11 @@ export function ListeningPronunciationView({
       setPlayingUserKey(recording.key);
 
       audio.onended = () => {
+        endAudioSession(sessionToken);
         stopUserRecordingPlayback();
       };
       audio.onerror = () => {
+        endAudioSession(sessionToken);
         stopUserRecordingPlayback();
         setAudioNotice('تعذّر تشغيل التسجيل المحفوظ في هذا المتصفح. يمكنك إعادة التسجيل.');
       };
@@ -351,11 +356,13 @@ export function ListeningPronunciationView({
       const p = audio.play();
       if (p && typeof p.catch === 'function') {
         p.catch(() => {
+          endAudioSession(sessionToken);
           stopUserRecordingPlayback();
           setAudioNotice('تعذّر بدء تشغيل التسجيل الصوتي. جرّب النقر مرة أخرى.');
         });
       }
     } catch {
+      endAudioSession(sessionToken);
       stopUserRecordingPlayback();
       setAudioNotice('تعذّر تشغيل التسجيل الصوتي.');
     }
@@ -389,7 +396,14 @@ export function ListeningPronunciationView({
       compareTimerRef.current = window.setTimeout(() => {
         if (compareSessionRef.current !== sessionId) return;
         setCompareState({ key: recording.key, stage: 'user' });
+        let sessionToken = 0;
         try {
+          sessionToken = beginAudioSession('user-recording', () => {
+            if (compareSessionRef.current === sessionId) {
+              setCompareState(null);
+            }
+            stopUserRecordingPlayback();
+          });
           const url = URL.createObjectURL(recording.blob);
           userAudioUrlRef.current = url;
           const audio = new Audio(url);
@@ -397,12 +411,14 @@ export function ListeningPronunciationView({
           setPlayingUserKey(recording.key);
 
           audio.onended = () => {
+            endAudioSession(sessionToken);
             if (compareSessionRef.current === sessionId) {
               setCompareState(null);
             }
             stopUserRecordingPlayback();
           };
           audio.onerror = () => {
+            endAudioSession(sessionToken);
             if (compareSessionRef.current === sessionId) {
               setCompareState(null);
             }
@@ -411,6 +427,7 @@ export function ListeningPronunciationView({
           const p = audio.play();
           if (p && typeof p.catch === 'function') {
             p.catch(() => {
+              endAudioSession(sessionToken);
               if (compareSessionRef.current === sessionId) {
                 setCompareState(null);
               }
@@ -418,6 +435,7 @@ export function ListeningPronunciationView({
             });
           }
         } catch {
+          endAudioSession(sessionToken);
           if (compareSessionRef.current === sessionId) {
             setCompareState(null);
           }

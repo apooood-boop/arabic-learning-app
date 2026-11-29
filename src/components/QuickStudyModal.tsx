@@ -14,6 +14,8 @@ import {
 import { getLexiconSpeechText } from '../data/fallbackLexicon';
 import { SrsRating, VocabCard } from '../types/arabic';
 import { speakArabic, stopArabicSpeech, unlockArabicAudioContext } from '../utils/arabic';
+import { stopAllAppAudio } from '../utils/audioManager';
+import { hasSystemModifierKey, isEditableKeyboardTarget } from '../utils/keyboard';
 import { Flashcard3D } from './Flashcard3D';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
@@ -102,9 +104,12 @@ export function QuickStudyModal({
     if (isOpen) {
       startFreshRound();
     } else {
-      stopArabicSpeech();
+      stopAllAppAudio();
       setAudioState('idle');
     }
+    return () => {
+      stopAllAppAudio();
+    };
     // Intentionally initialize a fresh random pick only when opening the modal
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -145,7 +150,6 @@ export function QuickStudyModal({
   const handleListenCurrent = useCallback(() => {
     if (!currentCard) return;
     unlockArabicAudioContext();
-    if (audioState === 'loading') return;
     if (audioState !== 'idle') {
       stopArabicSpeech();
       setAudioState('idle');
@@ -177,20 +181,19 @@ export function QuickStudyModal({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        stopAllAppAudio();
         onClose();
         return;
       }
       if (!currentCard || isComplete) return;
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
+      if (hasSystemModifierKey(e) || isEditableKeyboardTarget(e.target)) {
         return;
       }
       if (e.code === 'Space') {
         e.preventDefault();
         setIsFlipped((prev) => !prev);
       } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
         handleListenCurrent();
       } else if (isFlipped && e.key === '1') {
         handleRateCard('hard');

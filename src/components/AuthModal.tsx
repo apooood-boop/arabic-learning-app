@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   Lock,
   LogIn,
   Mail,
@@ -100,6 +101,17 @@ export function AuthModal({
       setShowConfirmNewPassword(false);
     }
   }, [isOpen, initialMode, initialEmail, initialNotice, initialError]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading && !resendingEmail) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, loading, resendingEmail, onClose]);
 
   if (!isOpen) return null;
 
@@ -413,10 +425,10 @@ export function AuthModal({
       aria-modal="true"
       aria-labelledby="auth-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !loading && !resendingEmail) onClose();
       }}
     >
-      <div className="animate-popover-in w-full max-w-md rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] shadow-2xl overflow-hidden max-h-[94dvh] overflow-y-auto">
+      <div className="animate-popover-in w-full max-w-md rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] shadow-2xl overflow-hidden max-h-[94dvh] overflow-y-auto overscroll-contain">
         <div className="relative overflow-hidden flex items-center justify-between border-b border-[#3E522D] bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] px-6 py-4 text-[#FAFBF8]">
           <div className="islamic-geo-pattern pointer-events-none absolute inset-0 opacity-30" />
           <div className="relative">
@@ -430,8 +442,9 @@ export function AuthModal({
           <button
             type="button"
             onClick={onClose}
+            disabled={loading || resendingEmail}
             aria-label="Close authentication modal"
-            className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#DCE5D3] hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+            className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#DCE5D3] hover:bg-white/10 hover:text-white disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -449,15 +462,16 @@ export function AuthModal({
                 type="button"
                 role="tab"
                 aria-selected={mode === 'login'}
+                disabled={loading}
                 onClick={() => {
                   setMode('login');
                   setError(null);
                   setNeedsConfirmationPromptEmail(null);
                 }}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all disabled:opacity-60 cursor-pointer touch-manipulation ${
                   mode === 'login'
                     ? 'bg-white text-[#2D3B22] shadow-xs'
-                    : 'text-[#5A6552] hover:text-[#1F2718]'
+                    : 'text-[#4A5543] hover:text-[#1F2718]'
                 }`}
               >
                 <LogIn className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
@@ -467,16 +481,17 @@ export function AuthModal({
                 type="button"
                 role="tab"
                 aria-selected={mode === 'register'}
+                disabled={loading}
                 onClick={() => {
                   setMode('register');
                   setError(null);
                   setSuccessMessage(null);
                   setNeedsConfirmationPromptEmail(null);
                 }}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all disabled:opacity-60 cursor-pointer touch-manipulation ${
                   mode === 'register'
                     ? 'bg-white text-[#2D3B22] shadow-xs'
-                    : 'text-[#5A6552] hover:text-[#1F2718]'
+                    : 'text-[#4A5543] hover:text-[#1F2718]'
                 }`}
               >
                 <UserPlus className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
@@ -664,7 +679,7 @@ export function AuthModal({
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#6B7861] hover:bg-[#EEF2E9] hover:text-[#2D3B22] cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-md text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#2D3B22] cursor-pointer touch-manipulation"
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -678,8 +693,9 @@ export function AuthModal({
                   <div className="mt-1.5 flex justify-end">
                     <button
                       type="button"
+                      disabled={loading}
                       onClick={openForgotPasswordFlow}
-                      className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-xs font-semibold text-[#3B4D2B] hover:text-[#2D3B22] hover:underline decoration-[#FACC15] decoration-2 underline-offset-4 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-semibold text-[#3B4D2B] hover:text-[#2D3B22] hover:underline decoration-[#FACC15] decoration-2 underline-offset-4 disabled:opacity-60 transition-colors cursor-pointer"
                     >
                       <KeyRound className="h-3 w-3 text-[#D4A338]" aria-hidden="true" />
                       <span dir="rtl" lang="ar" className="font-arabic-cairo">
@@ -695,13 +711,18 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full rounded-xl bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-60 shadow-sm transition-all active:scale-[0.99] cursor-pointer"
+                className="w-full inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-60 shadow-sm transition-all active:scale-[0.99] cursor-pointer touch-manipulation"
               >
-                {loading
-                  ? 'جاري المعالجة · Please wait...'
-                  : mode === 'login'
-                    ? 'Sign In · تسجيل الدخول'
-                    : 'Create Account · إنشاء الحساب'}
+                {loading && (
+                  <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" aria-hidden="true" />
+                )}
+                <span>
+                  {loading
+                    ? 'جاري المعالجة · Please wait...'
+                    : mode === 'login'
+                      ? 'Sign In · تسجيل الدخول'
+                      : 'Create Account · إنشاء الحساب'}
+                </span>
               </button>
             </form>
           )}
@@ -749,9 +770,13 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={loading || otpCode.trim().length < 6}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-55 shadow-sm transition-all cursor-pointer"
+                className="w-full inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-55 shadow-sm transition-all cursor-pointer touch-manipulation"
               >
-                <ShieldCheck className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" aria-hidden="true" />
+                ) : (
+                  <ShieldCheck className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                )}
                 <span>
                   {loading
                     ? 'جاري التحقق · Verifying...'
@@ -762,8 +787,8 @@ export function AuthModal({
               <button
                 type="button"
                 onClick={handleResendVerification}
-                disabled={resendingEmail}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 transition-colors cursor-pointer"
+                disabled={resendingEmail || loading}
+                className="w-full inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 transition-colors cursor-pointer touch-manipulation"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 text-[#D4A338] ${resendingEmail ? 'animate-spin' : ''}`}
@@ -820,9 +845,13 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-60 shadow-sm transition-all active:scale-[0.99] cursor-pointer"
+                className="w-full inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-60 shadow-sm transition-all active:scale-[0.99] cursor-pointer touch-manipulation"
               >
-                <KeyRound className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                )}
                 <span>
                   {loading
                     ? 'جاري الإرسال · Sending...'
@@ -954,9 +983,13 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-60 shadow-sm transition-all active:scale-[0.99] cursor-pointer"
+                className="w-full inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-60 shadow-sm transition-all active:scale-[0.99] cursor-pointer touch-manipulation"
               >
-                <KeyRound className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                )}
                 <span>
                   {loading
                     ? 'جاري الحفظ · Updating Password...'
@@ -1068,9 +1101,13 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-60 shadow-sm transition-all active:scale-[0.99] cursor-pointer"
+                className="w-full inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-60 shadow-sm transition-all active:scale-[0.99] cursor-pointer touch-manipulation"
               >
-                <KeyRound className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                )}
                 <span>
                   {loading
                     ? 'جاري الحفظ · Saving Password...'
@@ -1084,7 +1121,7 @@ export function AuthModal({
             <>
               <div className="relative flex items-center py-0.5">
                 <div className="grow border-t border-[#DCE5D3]" />
-                <span className="mx-3 shrink text-[11px] font-medium text-[#6B7861]">
+                <span className="mx-3 shrink text-[11px] font-medium text-[#5A6552]">
                   or try instantly · أو جرّب فورًا
                 </span>
                 <div className="grow border-t border-[#DCE5D3]" />
@@ -1092,8 +1129,9 @@ export function AuthModal({
 
               <button
                 type="button"
+                disabled={loading}
                 onClick={handleGuestDemo}
-                className="w-full rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-4 py-2.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#DCE5D3]/70 transition-colors cursor-pointer active:scale-[0.99]"
+                className="w-full min-h-[44px] rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-4 py-2.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#DCE5D3]/70 disabled:opacity-55 transition-colors cursor-pointer active:scale-[0.99] touch-manipulation"
               >
                 Continue in Guest Demo Mode (No Password Needed)
               </button>

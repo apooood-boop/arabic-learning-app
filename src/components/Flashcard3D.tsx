@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent, type TouchEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type TouchEvent } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -21,6 +21,7 @@ import {
   stopArabicSpeech,
   unlockArabicAudioContext,
 } from '../utils/arabic';
+import { stopAllAppAudio } from '../utils/audioManager';
 import { normalizeVocabTags } from '../utils/vocabTags';
 import { computeSrsMastery, SrsMasteryRing } from './SrsMasteryRing';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
@@ -70,6 +71,17 @@ export function Flashcard3D({
 
   const isFlipped = controlledFlipped !== undefined ? controlledFlipped : internalFlipped;
   const hasCardNav = Boolean(onPrevCard || onNextCard);
+
+  useEffect(() => {
+    setSpeakingKey(null);
+    setSpeakingPhase('idle');
+  }, [card.id]);
+
+  useEffect(() => {
+    return () => {
+      stopAllAppAudio();
+    };
+  }, []);
 
   const handleToggleFlip = () => {
     const next = !isFlipped;
@@ -123,10 +135,7 @@ export function Flashcard3D({
   const handleSpeak = (e: MouseEvent, text: string, key: 'word' | number) => {
     e.stopPropagation();
     unlockArabicAudioContext();
-    if (speakingPhase === 'loading') {
-      return;
-    }
-    if (speakingKey === key) {
+    if (speakingKey === key && speakingPhase !== 'idle') {
       stopArabicSpeech();
       setSpeakingKey(null);
       setSpeakingPhase('idle');

@@ -28,10 +28,15 @@ import {
   normalizeStandaloneArabicKey,
   playQuizFeedbackSound,
   speakArabic,
-  stopArabicSpeech,
   stripTashkeel,
   unlockArabicAudioContext,
 } from '../utils/arabic';
+import { stopAllAppAudio } from '../utils/audioManager';
+import {
+  hasActiveModalDialog,
+  hasSystemModifierKey,
+  isEditableKeyboardTarget,
+} from '../utils/keyboard';
 import { cardHasTag, collectDeckTags, normalizeVocabTags } from '../utils/vocabTags';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
@@ -527,7 +532,7 @@ export function QuizMode({
       nextSize: QuizRoundSize = roundSize,
       nextTag: string = quizTagFilter
     ) => {
-      stopArabicSpeech();
+      stopAllAppAudio();
       clearConfetti();
       setWordAudioState('idle');
       const latestCards = cardsRef.current;
@@ -590,7 +595,7 @@ export function QuizMode({
 
   useEffect(() => {
     return () => {
-      stopArabicSpeech();
+      stopAllAppAudio();
       if (confettiTimerRef.current !== null) {
         window.clearTimeout(confettiTimerRef.current);
       }
@@ -647,6 +652,8 @@ export function QuizMode({
       ) {
         return;
       }
+      stopAllAppAudio();
+      setWordAudioState('idle');
       setSelectedOptionId(option.id);
       if (soundEffectsEnabled) {
         playQuizFeedbackSound(option.isCorrect ? 'success' : 'error');
@@ -670,6 +677,8 @@ export function QuizMode({
       }
       const valueToCheck = (overrideText ?? fillAnswerInput).trim();
       if (!valueToCheck) return;
+      stopAllAppAudio();
+      setWordAudioState('idle');
       if (overrideText !== undefined) {
         setFillAnswerInput(overrideText);
       }
@@ -694,12 +703,14 @@ export function QuizMode({
     ) {
       return;
     }
+    stopAllAppAudio();
+    setWordAudioState('idle');
     setFillResult('wrong');
     recordOutcome(currentQuestion.card, false);
   }, [currentQuestion, fillResult, recordOutcome]);
 
   const handleNext = useCallback(() => {
-    stopArabicSpeech();
+    stopAllAppAudio();
     setWordAudioState('idle');
     if (currentIndex + 1 >= questions.length) {
       setIsComplete(true);
@@ -718,9 +729,9 @@ export function QuizMode({
 
   const handleToggleSpeech = useCallback(() => {
     unlockArabicAudioContext();
-    if (!currentQuestion || wordAudioState === 'loading') return;
+    if (!currentQuestion) return;
     if (wordAudioState !== 'idle') {
-      stopArabicSpeech();
+      stopAllAppAudio();
       setWordAudioState('idle');
     } else {
       const c = currentQuestion.card;
@@ -755,13 +766,12 @@ export function QuizMode({
   useEffect(() => {
     if (!currentQuestion || isComplete) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const inInput =
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement;
+      if (hasSystemModifierKey(e) || hasActiveModalDialog()) return;
+      const inInput = isEditableKeyboardTarget(e.target);
 
       if (currentQuestion.kind === 'fill_blank') {
         if (isQuestionAnswered && (e.key === 'Enter' || (!inInput && e.key === 'ArrowRight'))) {
+          if (e.key === 'Enter' && e.target instanceof HTMLButtonElement) return;
           e.preventDefault();
           handleNext();
         }
@@ -793,6 +803,7 @@ export function QuizMode({
           handleSelectOption(currentQuestion.options[idx]);
         }
       } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
+        if (e.key === 'Enter' && e.target instanceof HTMLButtonElement) return;
         e.preventDefault();
         handleNext();
       }
@@ -1091,22 +1102,22 @@ export function QuizMode({
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={handleToggleSoundEffects}
               aria-pressed={soundEffectsEnabled}
               title={soundEffectsEnabled ? 'Mute answer feedback sounds' : 'Unmute answer feedback sounds'}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 touch-manipulation ${
                 soundEffectsEnabled
                   ? 'border-[#DCE5D3] bg-[#EEF2E9] text-[#2D3B22] hover:bg-[#E2EAD9]'
-                  : 'border-[#DCE5D3] bg-white text-[#5A6552] hover:text-[#1F2718]'
+                  : 'border-[#DCE5D3] bg-white text-[#4A5543] hover:text-[#1F2718]'
               }`}
             >
               {soundEffectsEnabled ? (
                 <Volume2 className="h-3.5 w-3.5 text-[#2D3B22]" aria-hidden="true" />
               ) : (
-                <VolumeX className="h-3.5 w-3.5 text-[#5A6552]" aria-hidden="true" />
+                <VolumeX className="h-3.5 w-3.5 text-[#4A5543]" aria-hidden="true" />
               )}
               <span>{soundEffectsEnabled ? 'SFX On' : 'SFX Off'}</span>
             </button>
@@ -1114,7 +1125,7 @@ export function QuizMode({
             <button
               type="button"
               onClick={() => startRound()}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5A6552] hover:text-[#1F2718] cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer whitespace-nowrap shrink-0 touch-manipulation"
             >
               <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
               <span>New Random Round</span>
@@ -1302,7 +1313,7 @@ export function QuizMode({
                     type="button"
                     disabled={isQuestionAnswered}
                     onClick={() => handleSelectOption(opt)}
-                    className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3.5 text-left transition-all duration-150 ${
+                    className={`flex min-h-[52px] items-center justify-between gap-3 rounded-xl border px-4 py-3.5 text-left transition-all duration-150 touch-manipulation ${
                       !isQuestionAnswered ? 'cursor-pointer' : 'cursor-default'
                     } ${buttonStyle}`}
                   >
@@ -1465,7 +1476,7 @@ export function QuizMode({
                     <button
                       type="submit"
                       disabled={!fillAnswerInput.trim()}
-                      className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-[#2D3B22] px-5 py-3 text-sm font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-45 transition-colors cursor-pointer"
+                      className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-[#2D3B22] px-5 py-3 text-sm font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-45 transition-colors cursor-pointer touch-manipulation"
                     >
                       <Check className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
                       <span>Check</span>
@@ -1473,7 +1484,7 @@ export function QuizMode({
                     <button
                       type="button"
                       onClick={handleRevealFillAnswer}
-                      className="rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-3 text-xs font-semibold text-[#5A6552] hover:bg-[#FEF2E8] hover:text-[#9A3412] transition-colors cursor-pointer"
+                      className="min-h-[44px] rounded-xl border border-[#DCE5D3] bg-white px-4 py-3 text-xs font-semibold text-[#4A5543] hover:bg-[#FEF2E8] hover:text-[#9A3412] transition-colors cursor-pointer touch-manipulation"
                     >
                       Skip
                     </button>
@@ -1670,6 +1681,8 @@ export function SpeedMatchGame({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cards, distractorPool, roundSeed]);
 
+  const mismatchTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!startedAt || isFinished) return;
     const timer = window.setInterval(() => {
@@ -1678,7 +1691,21 @@ export function SpeedMatchGame({
     return () => window.clearInterval(timer);
   }, [startedAt, isFinished]);
 
+  useEffect(() => {
+    return () => {
+      stopAllAppAudio();
+      if (mismatchTimerRef.current !== null) {
+        window.clearTimeout(mismatchTimerRef.current);
+      }
+    };
+  }, []);
+
   const startNewRound = () => {
+    stopAllAppAudio();
+    if (mismatchTimerRef.current !== null) {
+      window.clearTimeout(mismatchTimerRef.current);
+      mismatchTimerRef.current = null;
+    }
     setRoundSeed((s) => s + 1);
     setSelectedArId(null);
     setSelectedEnId(null);
@@ -1698,6 +1725,7 @@ export function SpeedMatchGame({
       setSelectedEnId(null);
 
       if (nextMatched.length >= pairs.length) {
+        stopAllAppAudio();
         const finalMs = startedAt ? Date.now() - startedAt : elapsedMs;
         setElapsedMs(finalMs);
         setIsFinished(true);
@@ -1707,7 +1735,11 @@ export function SpeedMatchGame({
     } else {
       setMistakes((m) => m + 1);
       setMismatchPair({ arId, enId });
-      window.setTimeout(() => {
+      if (mismatchTimerRef.current !== null) {
+        window.clearTimeout(mismatchTimerRef.current);
+      }
+      mismatchTimerRef.current = window.setTimeout(() => {
+        mismatchTimerRef.current = null;
         setMismatchPair(null);
         setSelectedArId(null);
         setSelectedEnId(null);
@@ -1787,7 +1819,7 @@ export function SpeedMatchGame({
         <button
           type="button"
           onClick={startNewRound}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5A6552] hover:text-[#1F2718] cursor-pointer"
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer touch-manipulation"
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
           <span>New Set</span>

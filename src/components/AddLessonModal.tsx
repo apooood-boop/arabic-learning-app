@@ -46,7 +46,6 @@ export function AddLessonModal({
   currentUser,
   onClose,
   onAddLesson,
-  onOpenAuth,
 }: AddLessonModalProps) {
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
@@ -79,6 +78,17 @@ export function AddLessonModal({
       }
     }
   }, [isOpen, defaultLevel]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isProcessing && !isExtractingPhoto) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [isOpen, isProcessing, isExtractingPhoto, onClose]);
 
   if (!isOpen || !currentUser || currentUser.isGuest) return null;
 
@@ -271,8 +281,8 @@ export function AddLessonModal({
       readingTimeMinutes: Math.max(1, Math.ceil((finalWordCount || 30) / 35)),
       textAr: params.formattedTextAr,
       isCustom: true,
-      authorName: currentUser?.name ?? 'Guest Author',
-      authorId: currentUser?.id,
+      authorName: currentUser.name,
+      authorId: currentUser.id,
       authorRole,
       isPublic: isPrivilegedAuthor,
       status: 'published',
@@ -426,8 +436,13 @@ export function AddLessonModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-lesson-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isProcessing && !isExtractingPhoto) {
+          onClose();
+        }
+      }}
     >
-      <div className="w-full max-w-2xl rounded-2xl border border-[#DCE5D3] bg-white shadow-2xl max-h-[92vh] overflow-y-auto animate-fade-slide-up">
+      <div className="w-full max-w-2xl rounded-2xl border border-[#DCE5D3] bg-white shadow-2xl max-h-[92dvh] overflow-y-auto overscroll-contain animate-fade-slide-up">
         <div className="flex items-center justify-between border-b border-[#DCE5D3] bg-[#FAFBF8] px-6 py-4">
           <div>
             <div className="flex items-baseline gap-2.5">
@@ -445,49 +460,33 @@ export function AddLessonModal({
           <button
             type="button"
             onClick={onClose}
-            disabled={isProcessing}
+            disabled={isProcessing || isExtractingPhoto}
             aria-label="Close modal"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] disabled:opacity-50 transition-colors cursor-pointer"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718] disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
         <form onSubmit={(e) => handleSubmit(e, false)} className="p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/70 px-3.5 py-2.5 text-xs text-[#5A6552]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/70 px-3.5 py-2.5 text-xs text-[#4A5543]">
             <div className="flex flex-wrap items-center gap-2">
               <span>
                 Publishing as{' '}
-                <span className="font-semibold text-[#1F2718]">
-                  {currentUser ? currentUser.name : 'Guest Author'}
-                </span>
+                <span className="font-semibold text-[#1F2718]">{currentUser.name}</span>
               </span>
-              {currentUser && !currentUser.isGuest && (
-                <span
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
-                    currentUser.role === 'admin' || currentUser.role === 'moderator'
-                      ? 'bg-[#2D3B22] text-[#FACC15]'
-                      : 'bg-white border border-[#DCE5D3] text-[#3B4D2B]'
-                  }`}
-                >
-                  {currentUser.role === 'admin' || currentUser.role === 'moderator'
-                    ? 'Public · درس عام للجميع'
-                    : 'Private · خاص بحسابك فقط'}
-                </span>
-              )}
-            </div>
-            {!currentUser && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenAuth();
-                }}
-                className="font-semibold text-[#9A6F14] hover:underline cursor-pointer"
+              <span
+                className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                  currentUser.role === 'admin' || currentUser.role === 'moderator'
+                    ? 'bg-[#2D3B22] text-[#FACC15]'
+                    : 'bg-white border border-[#DCE5D3] text-[#3B4D2B]'
+                }`}
               >
-                Sign in to save under your profile
-              </button>
-            )}
+                {currentUser.role === 'admin' || currentUser.role === 'moderator'
+                  ? 'Public · درس عام للجميع'
+                  : 'Private · خاص بحسابك فقط'}
+              </span>
+            </div>
           </div>
 
           {error && (
@@ -609,7 +608,7 @@ export function AddLessonModal({
                   type="button"
                   onClick={handleFetchCaptions}
                   disabled={captionStatus === 'loading' || !youtubeUrl.trim()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-3.5 py-2.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#DCE5D3]/70 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-3.5 py-2.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#DCE5D3]/70 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                 >
                   {captionStatus === 'loading' ? (
                     <>
@@ -745,19 +744,19 @@ export function AddLessonModal({
             />
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#DCE5D3]">
+          <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-[#DCE5D3]">
             <button
               type="button"
               onClick={onClose}
               disabled={isProcessing || isExtractingPhoto}
-              className="rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-sm font-medium text-[#3F4A37] hover:bg-[#EEF2E9] disabled:opacity-50 transition-colors cursor-pointer"
+              className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-sm font-semibold text-[#3F4A37] hover:bg-[#EEF2E9] disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isProcessing || isExtractingPhoto || captionStatus === 'loading'}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-sm font-semibold text-white hover:bg-[#3E522D] disabled:opacity-70 transition-colors cursor-pointer"
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-sm font-semibold text-white hover:bg-[#3E522D] disabled:opacity-70 transition-colors cursor-pointer touch-manipulation"
             >
               {isProcessing ? (
                 <>
