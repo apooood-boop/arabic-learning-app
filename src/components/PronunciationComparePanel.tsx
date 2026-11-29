@@ -1,10 +1,13 @@
 import { ArrowLeftRight, Mic, Play, Square, Trash2, Volume2 } from 'lucide-react';
 import { formatTimestamp } from '../utils/arabic';
 import { type SavedPronunciationRecording } from '../utils/recordingStore';
+import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
 interface PronunciationComparePanelProps {
   recording: SavedPronunciationRecording;
   activeRateLabel: string;
+  speechRate?: number;
+  onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   isPlayingModel: boolean;
   isPlayingUserRecording: boolean;
   compareStage: 'idle' | 'model' | 'user';
@@ -28,6 +31,8 @@ function formatSavedTime(ts: number): string {
 export function PronunciationComparePanel({
   recording,
   activeRateLabel,
+  speechRate,
+  onChangeSpeechRate,
   isPlayingModel,
   isPlayingUserRecording,
   compareStage,
@@ -134,23 +139,32 @@ export function PronunciationComparePanel({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={onPlayModel}
-          aria-pressed={isPlayingModel}
-          className={`inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
-            isPlayingModel || compareStage === 'model'
-              ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718] shadow-xs'
-              : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-          }`}
-        >
-          {isPlayingModel && !isComparing ? (
-            <Square className="h-3.5 w-3.5 fill-current shrink-0" aria-hidden="true" />
-          ) : (
-            <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <div className="inline-flex flex-1 sm:flex-none items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onPlayModel}
+            aria-pressed={isPlayingModel}
+            className={`inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
+              isPlayingModel || compareStage === 'model'
+                ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718] shadow-xs'
+                : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
+            }`}
+          >
+            {isPlayingModel && !isComparing ? (
+              <Square className="h-3.5 w-3.5 fill-current shrink-0" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="font-arabic-cairo">نموذج النطق</span>
+          </button>
+          {typeof speechRate === 'number' && onChangeSpeechRate && (
+            <SpeechSpeedControl
+              rate={speechRate}
+              onChange={onChangeSpeechRate}
+              variant="compact"
+            />
           )}
-          <span className="font-arabic-cairo">نموذج النطق ({activeRateLabel})</span>
-        </button>
+        </div>
 
         <button
           type="button"

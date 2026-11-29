@@ -16,6 +16,7 @@ import { getLexiconSpeechText } from '../data/fallbackLexicon';
 import { NoteContextTag, PracticeStatus, SrsRating, VocabCard } from '../types/arabic';
 import { speakArabic, stopArabicSpeech, stripTashkeel, unlockArabicAudioContext } from '../utils/arabic';
 import { Flashcard3D } from './Flashcard3D';
+import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 import { GameModeType, QuizMode, SpeedMatchGame } from './VocabGames';
 
 export type PracticeScope = 'all' | 'hard' | 'needs_review';
@@ -23,6 +24,7 @@ export type PracticeScope = 'all' | 'hard' | 'needs_review';
 interface PracticeModeProps {
   cards: VocabCard[];
   speechRate: number;
+  onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   initialScope?: PracticeScope;
   scopeRequestSeq?: number;
   onUpdateStatus: (id: string, status: PracticeStatus) => void;
@@ -83,6 +85,7 @@ function buildPrioritizedQueueIds(
 export function PracticeMode({
   cards,
   speechRate,
+  onChangeSpeechRate,
   initialScope = 'all',
   scopeRequestSeq = 0,
   onUpdateStatus,
@@ -489,6 +492,7 @@ export function PracticeMode({
         <QuizMode
           cards={cards}
           speechRate={speechRate}
+          onChangeSpeechRate={onChangeSpeechRate}
           scope={scope}
           onUpdateStatus={onUpdateStatus}
           onRateSrs={onRateSrs}
@@ -501,6 +505,7 @@ export function PracticeMode({
         <SpeedMatchGame
           cards={cards}
           speechRate={speechRate}
+          onChangeSpeechRate={onChangeSpeechRate}
           onRecordMatchComplete={onRecordReview}
         />
       )}
@@ -632,6 +637,7 @@ export function PracticeMode({
               <Flashcard3D
                 card={currentCard}
                 speechRate={speechRate}
+                onChangeSpeechRate={onChangeSpeechRate}
                 large
                 controlledFlipped={isFlipped}
                 onFlipChange={setIsFlipped}
@@ -725,6 +731,13 @@ export function PracticeMode({
                           </>
                         )}
                       </button>
+                      {onChangeSpeechRate && (
+                        <SpeechSpeedControl
+                          rate={speechRate}
+                          onChange={onChangeSpeechRate}
+                          variant="compact"
+                        />
+                      )}
                     </div>
 
                     <button

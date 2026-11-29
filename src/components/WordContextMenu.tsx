@@ -285,6 +285,13 @@ export function WordContextMenu({
                 />
               )}
             </button>
+            {onChangeSpeechRate && (
+              <SpeechSpeedControl
+                rate={speechRate}
+                onChange={onChangeSpeechRate}
+                variant="compact"
+              />
+            )}
           </div>
 
           <button
@@ -356,15 +363,6 @@ export function WordContextMenu({
         {/* Translation & Examples mode with scrollable body and always-visible sticky footer */}
         {mode === 'translation' && (
           <>
-            {onChangeSpeechRate && (
-              <div className="flex items-center justify-center border-b border-[#EEF2E9] bg-[#FAFBF8] px-3 py-1.5 shrink-0">
-                <SpeechSpeedControl
-                  rate={speechRate}
-                  onChange={onChangeSpeechRate}
-                  variant="compact"
-                />
-              </div>
-            )}
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3.5">
               {loading ? (
                 <div className="space-y-3 py-1" aria-busy="true" aria-label="Loading translation">
@@ -431,25 +429,34 @@ export function WordContextMenu({
                               <span className="text-[10px] font-bold uppercase tracking-wider text-[#9A6F14]">
                                 {ex.contextLabel || (idx === 0 ? 'Everyday Context' : 'Alternate Meaning')}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => handlePlayAudio(ex.arabic, idx)}
-                                aria-label={`Listen to example ${idx + 1}`}
-                                className={`inline-flex h-8 w-8 sm:h-6 sm:w-6 items-center justify-center rounded-md transition-all cursor-pointer touch-manipulation ${
-                                  isPlaying
-                                    ? 'bg-[#2D3B22] text-[#E8B948] ring-2 ring-[#DCE5D3]'
-                                    : 'text-[#9A6F14] hover:bg-[#FBF3DC]'
-                                }`}
-                              >
-                                {isPlaying && audioPhase === 'loading' ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <Volume2
-                                    className={`h-3.5 w-3.5 ${isPlaying ? 'animate-pulse' : ''}`}
-                                    aria-hidden="true"
+                              <div className="flex items-center gap-1 shrink-0">
+                                {onChangeSpeechRate && (
+                                  <SpeechSpeedControl
+                                    rate={speechRate}
+                                    onChange={onChangeSpeechRate}
+                                    variant="compact"
                                   />
                                 )}
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePlayAudio(ex.arabic, idx)}
+                                  aria-label={`Listen to example ${idx + 1}`}
+                                  className={`inline-flex h-8 w-8 sm:h-6 sm:w-6 items-center justify-center rounded-md transition-all cursor-pointer touch-manipulation ${
+                                    isPlaying
+                                      ? 'bg-[#2D3B22] text-[#E8B948] ring-2 ring-[#DCE5D3]'
+                                      : 'text-[#9A6F14] hover:bg-[#FBF3DC]'
+                                  }`}
+                                >
+                                  {isPlaying && audioPhase === 'loading' ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Volume2
+                                      className={`h-3.5 w-3.5 ${isPlaying ? 'animate-pulse' : ''}`}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </button>
+                              </div>
                             </div>
                             <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-lg text-[#1F2718] leading-[2.0]">
                               {applySmartPartialTashkeel(ex.arabic)}

@@ -1011,6 +1011,7 @@ export interface SpeakArabicOptions {
   meaningHint?: string;
   wordType?: string;
   partOfSpeech?: string;
+  naturalPace?: boolean;
   onLoading?: () => void;
   onStart?: () => void;
   onBoundary?: (charIndex: number) => void;
@@ -1050,7 +1051,7 @@ const inFlightTtsRequests = new Map<
   Promise<{ buffer: ArrayBuffer; contentType: string } | null>
 >();
 const MAX_CLIENT_TTS_CACHE = 200;
-const PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v1';
+const PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v2';
 const MAX_PERSISTENT_TTS_ENTRIES = 40;
 const MAX_PERSISTENT_CLIP_B64_CHARS = 420_000;
 const CLIENT_GEMINI_COOLDOWN_KEY = 'qalam_gemini_tts_cooldown_until';
@@ -1697,16 +1698,23 @@ function scoreArabicVoice(voice: SpeechSynthesisVoice): number {
 
   let score = 0;
   if (lang === 'ar-sa') score += 35;
+  else if (lang === 'ar-xa' || lang === 'ar-001') score += 32;
   else if (lang === 'ar-eg') score += 28;
-  else if (lang === 'ar-xa') score += 26;
-  else if (lang === 'ar-001' || lang === 'ar-ae') score += 24;
-  else score += 14;
+  else if (lang === 'ar-ae' || lang === 'ar-jo' || lang === 'ar-lb') score += 26;
+  else score += 16;
 
   const name = voice.name.toLowerCase();
-  if (/natural|neural|online/.test(name)) score += 50;
-  if (/google|microsoft|siri|apple/.test(name)) score += 20;
-  if (/tarik|maged|laila|salma|zariyah|hamed|mariam|naayf/.test(name)) score += 18;
-  if (!voice.localService) score += 8;
+  if (/natural|neural|wavenet|chirp|studio|enhanced|premium|online/.test(name)) score += 75;
+  if (/google|microsoft|apple|siri/.test(name)) score += 25;
+  if (
+    /zariyah|hamed|salma|shakir|tarik|maged|majed|laila|mariam|naayf|rana|noura|fahed|bassel|amira|zeina|hala/.test(
+      name
+    )
+  ) {
+    score += 24;
+  }
+  if (/espeak|festival|flite|pico|compact|eloquence|robot/.test(name)) score -= 60;
+  if (!voice.localService) score += 12;
   return score;
 }
 
@@ -1828,10 +1836,8 @@ export function speakArabic(
 
   const baseRate = options.rate ?? 1;
   const mode = options.mode ?? 'sentence';
+  const isNaturalBrisk = Boolean(options.naturalPace || baseRate >= 1);
   const sourceText = (options.vocalizedText || text).trim();
-
-  // Automatically invalidate in-memory and session cache entries on re-test so preview uses updated pronunciation logic
-  invalidateCachedArabicAudio(sourceText, mode);
 
   let ttsText = '';
   let karaokeText = '';
@@ -1843,7 +1849,7 @@ export function speakArabic(
     karaokeText = ttsText;
   } else if (mode === 'example') {
     ttsText = applySmartPartialTashkeel(sourceText);
-    karaokeText = ttsText;
+    karaokeText = stripTashkeel(sourceText).replace(/\s+/g, ' ').trim();
   } else {
     ttsText = applySmartPartialTashkeel(sourceText);
     karaokeText = stripTashkeel(sourceText).replace(/\s+/g, ' ').trim();
@@ -1854,31 +1860,30 @@ export function speakArabic(
     return false;
   }
 
-  const normalizedCacheKey = buildNormalizedTtsCacheKey(mode, ttsText.slice(0, 900));
-
-  console.info('[Qalam Audio] Spoken text & source details:', {
+  const normalizedCacheKey = `${isNaturalBrisk ? 'nat::' : ''}${buildNormalizedTtsCacheKey(
     mode,
-    sourceText,
-    ttsText,
-    cacheKey: normalizedCacheKey,
-  });
+    ttsText.slice(0, 900)
+  )}`;
 
-  // Prevent duplicate parallel requests if audio for this exact normalized word/phrase is already loading
-  if (activeLoadingCacheKey === normalizedCacheKey && inFlightTtsRequests.has(normalizedCacheKey)) {
-    console.info('[Qalam Audio] Audio request already in flight for this text; ignoring duplicate click.');
-    return true;
-  }
+  const prosody = isNaturalBrisk
+    ? {
+        rateMultiplier: 1,
+        pitch: 1.0,
+        style:
+          'Natural, fluid, brisk everyday native Modern Standard Arabic at normal conversational tempo, smooth phrasing without artificial slow pauses',
+      }
+    : resolveExpressiveProsody({
+        meaningHint: options.meaningHint,
+        wordType: options.wordType,
+        partOfSpeech: options.partOfSpeech,
+        mode,
+      });
 
-  const prosody = resolveExpressiveProsody({
-    meaningHint: options.meaningHint,
-    wordType: options.wordType,
-    partOfSpeech: options.partOfSpeech,
-    mode,
-  });
-
+  // Never compound slowdown onto already-selected learner speeds or brisk native speeds
+  const appliedMultiplier = baseRate >= 1 ? 1 : Math.max(0.96, prosody.rateMultiplier);
   const effectiveRate = Math.max(
-    0.62,
-    Math.min(1.25, Number((baseRate * prosody.rateMultiplier).toFixed(2)))
+    0.65,
+    Math.min(1.25, Number((baseRate * appliedMultiplier).toFixed(2)))
   );
 
   currentSpeechSession += 1;
@@ -1965,14 +1970,17 @@ export function speakArabic(
     }
 
     try {
-      const browserSpeechText = mode === 'sentence' ? karaokeText : ttsText;
+      const wordCount = ttsText.trim().split(/\s+/).filter(Boolean).length;
+      // Strip diacritics on multi-word browser SpeechSynthesis phrases so OS engines flow smoothly without choppy pauses
+      const browserSpeechText =
+        mode === 'sentence' || mode === 'example' || wordCount >= 3 ? karaokeText || stripTashkeel(ttsText) : ttsText;
       const utterance = new SpeechSynthesisUtterance(browserSpeechText);
       utterance.lang = voiceInfo.voice?.lang || 'ar-SA';
       if (voiceInfo.voice) {
         utterance.voice = voiceInfo.voice;
       }
       utterance.rate = effectiveRate;
-      utterance.pitch = prosody.pitch;
+      utterance.pitch = isNaturalBrisk ? 1.0 : prosody.pitch;
       utterance.volume = 1;
 
       activeUtterance = utterance;
@@ -2334,7 +2342,9 @@ export function speakArabic(
             text:
               mode === 'word'
                 ? `Pronounce ONLY this Arabic word clearly in natural pausal form without adding trailing case-ending vowels (سكون الوقف): ${textToSpeak}`
-                : `Read this Arabic text clearly in natural Modern Standard Arabic: ${textToSpeak}`,
+                : isNaturalBrisk
+                  ? `Read this Arabic text fluently at a natural, brisk everyday native speaking pace without slow learner pauses: ${textToSpeak}`
+                  : `Read this Arabic text clearly in natural Modern Standard Arabic: ${textToSpeak}`,
           }
         : {
             text: textToSpeak,

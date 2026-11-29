@@ -87,8 +87,8 @@ import { useAudioRecorder } from '../utils/useAudioRecorder';
 import { PronunciationComparePanel } from './PronunciationComparePanel';
 import { SoundCueGraphic } from './SoundCueGraphic';
 import {
+  ADVANCED_DEFAULT_SPEECH_RATE,
   formatSpeedPercent,
-  getSecondarySlowRate,
   normalizeSpeechRate,
   SpeechSpeedControl,
   type SpeechSpeedValue,
@@ -197,6 +197,10 @@ export function ListeningPronunciationView({
   } | null>(null);
   const [showSavedLibrary, setShowSavedLibrary] = useState(false);
 
+  const [advancedSpeechRate, setAdvancedSpeechRate] = useState<SpeechSpeedValue>(
+    ADVANCED_DEFAULT_SPEECH_RATE
+  );
+  const savedRecordingsRef = useRef<Record<string, SavedPronunciationRecording>>({});
   const userAudioRef = useRef<HTMLAudioElement | null>(null);
   const userAudioUrlRef = useRef<string | null>(null);
   const compareSessionRef = useRef<number>(0);
@@ -209,14 +213,26 @@ export function ListeningPronunciationView({
     english?: string;
   } | null>(null);
 
-  const activeRate = normalizeSpeechRate(speechRate);
+  const activeRate =
+    practiceLevel === 'advanced' ? advancedSpeechRate : normalizeSpeechRate(speechRate);
   const activeRateLabel = formatSpeedPercent(activeRate);
-  const secondarySlowRate = getSecondarySlowRate(activeRate);
-  const secondarySlowLabel = formatSpeedPercent(secondarySlowRate);
+
+  const handleStudioSpeedChange = (nextRate: SpeechSpeedValue) => {
+    const normalized = normalizeSpeechRate(nextRate);
+    if (practiceLevel === 'advanced') {
+      setAdvancedSpeechRate(normalized);
+      return;
+    }
+    onChangeSpeechRate?.(normalized);
+  };
 
   useEffect(() => {
     setPracticeLevel(selectedLevel);
   }, [selectedLevel]);
+
+  useEffect(() => {
+    savedRecordingsRef.current = savedRecordings;
+  }, [savedRecordings]);
 
   useEffect(() => {
     let mounted = true;
@@ -226,6 +242,7 @@ export function ListeningPronunciationView({
       for (const row of rows) {
         map[row.key] = row;
       }
+      savedRecordingsRef.current = map;
       setSavedRecordings(map);
     });
     return () => {
@@ -292,11 +309,13 @@ export function ListeningPronunciationView({
     const cleanSpeech =
       mode === 'word' ? stripFinalIrabForSpeech(textAr) : textAr;
 
+    const resolvedRate = options?.rate ?? activeRate;
     setPlayingId(id);
     speakArabic(cleanSpeech, {
-      rate: options?.rate ?? activeRate,
+      rate: resolvedRate,
       mode,
       vocalizedText: options?.vocalizedText ?? textAr,
+      naturalPace: practiceLevel === 'advanced' && resolvedRate >= 1,
       onEnd: () => setPlayingId((cur) => (cur === id ? null : cur)),
       onError: (msg) => {
         setPlayingId((cur) => (cur === id ? null : cur));
@@ -411,6 +430,7 @@ export function ListeningPronunciationView({
       rate: activeRate,
       mode: modelMode,
       vocalizedText: modelTextAr,
+      naturalPace: practiceLevel === 'advanced' && activeRate >= 1,
       onEnd: () => {
         if (compareSessionRef.current !== sessionId) return;
         setPlayingId((cur) => (cur === modelClipId ? null : cur));
@@ -452,6 +472,7 @@ export function ListeningPronunciationView({
       blob: audioResult.blob,
       createdAt: Date.now(),
     };
+    savedRecordingsRef.current = { ...savedRecordingsRef.current, [rec.key]: rec };
     setSavedRecordings((prev) => ({ ...prev, [rec.key]: rec }));
     await savePronunciationRecording(rec);
   };
@@ -1071,7 +1092,7 @@ export function ListeningPronunciationView({
         level: practiceLevel,
       });
       setFreeEvaluation(result);
-      const existingFree = savedRecordings[freeRecordingKey];
+      const existingFree = savedRecordingsRef.current[freeRecordingKey];
       if (existingFree) {
         const updatedFree: SavedPronunciationRecording = {
           ...existingFree,
@@ -1081,6 +1102,10 @@ export function ListeningPronunciationView({
             existingFree.textAr,
           scorePercent: result.clarityScore,
           transcriptAr: result.transcriptAr,
+        };
+        savedRecordingsRef.current = {
+          ...savedRecordingsRef.current,
+          [updatedFree.key]: updatedFree,
         };
         setSavedRecordings((prev) => ({ ...prev, [updatedFree.key]: updatedFree }));
         void savePronunciationRecording(updatedFree);
@@ -1204,14 +1229,6 @@ export function ListeningPronunciationView({
                 </button>
               ))}
             </div>
-
-            {onChangeSpeechRate && (
-              <SpeechSpeedControl
-                rate={activeRate}
-                onChange={onChangeSpeechRate}
-                variant="dark"
-              />
-            )}
 
             {savedRecordingsList.length > 0 && (
               <button
@@ -1448,24 +1465,31 @@ export function ListeningPronunciationView({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        playClip(modelClipId, rec.textAr, {
-                          rate: activeRate,
-                          mode: audioMode,
-                          vocalizedText: rec.textAr,
-                        })
-                      }
-                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        isPlayingModel
-                          ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                          : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-                      }`}
-                    >
-                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span className="font-arabic-cairo">النموذج ({activeRateLabel})</span>
-                    </button>
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playClip(modelClipId, rec.textAr, {
+                            rate: activeRate,
+                            mode: audioMode,
+                            vocalizedText: rec.textAr,
+                          })
+                        }
+                        className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          isPlayingModel
+                            ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
+                            : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
+                        }`}
+                      >
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="font-arabic-cairo">النموذج</span>
+                      </button>
+                      <SpeechSpeedControl
+                        rate={activeRate}
+                        onChange={handleStudioSpeedChange}
+                        variant="compact"
+                      />
+                    </div>
 
                     <button
                       type="button"
@@ -1633,43 +1657,31 @@ export function ListeningPronunciationView({
 
             {/* Audio & Recording Controls */}
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() =>
-                  playClip(`rep-normal-${activeRepeatItem.id}`, activeRepeatItem.speechTextAr || activeRepeatItem.textAr, {
-                    rate: activeRate,
-                    mode: activeRepeatItem.kind === 'word' ? 'word' : 'sentence',
-                    vocalizedText: activeRepeatItem.textAr,
-                  })
-                }
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
-                  playingId === `rep-normal-${activeRepeatItem.id}`
-                    ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                    : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-                }`}
-              >
-                <Volume2 className="h-4 w-4" aria-hidden="true" />
-                <span className="font-arabic-cairo">استماع ({activeRateLabel})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  playClip(`rep-slow-${activeRepeatItem.id}`, activeRepeatItem.speechTextAr || activeRepeatItem.textAr, {
-                    rate: secondarySlowRate,
-                    mode: activeRepeatItem.kind === 'word' ? 'word' : 'sentence',
-                    vocalizedText: activeRepeatItem.textAr,
-                  })
-                }
-                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
-                  playingId === `rep-slow-${activeRepeatItem.id}`
-                    ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                    : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-                }`}
-              >
-                <Ear className="h-4 w-4" aria-hidden="true" />
-                <span className="font-arabic-cairo">أبطأ ({secondarySlowLabel})</span>
-              </button>
+              <div className="inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    playClip(`rep-normal-${activeRepeatItem.id}`, activeRepeatItem.speechTextAr || activeRepeatItem.textAr, {
+                      rate: activeRate,
+                      mode: activeRepeatItem.kind === 'word' ? 'word' : 'sentence',
+                      vocalizedText: activeRepeatItem.textAr,
+                    })
+                  }
+                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
+                    playingId === `rep-normal-${activeRepeatItem.id}`
+                      ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
+                      : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
+                  }`}
+                >
+                  <Volume2 className="h-4 w-4" aria-hidden="true" />
+                  <span className="font-arabic-cairo">استماع</span>
+                </button>
+                <SpeechSpeedControl
+                  rate={activeRate}
+                  onChange={handleStudioSpeedChange}
+                  variant="compact"
+                />
+              </div>
 
               {repeatSpeech.isListening || audioRecorder.isRecordingAudio ? (
                 <button
@@ -1864,6 +1876,8 @@ export function ListeningPronunciationView({
               <PronunciationComparePanel
                 recording={activeRepeatSavedRecording}
                 activeRateLabel={activeRateLabel}
+                speechRate={activeRate}
+                onChangeSpeechRate={handleStudioSpeedChange}
                 isPlayingModel={
                   playingId === `rep-normal-${activeRepeatItem.id}` &&
                   compareState?.key !== activeRepeatRecordingKey
@@ -2032,7 +2046,7 @@ export function ListeningPronunciationView({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-center gap-3">
+              <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={() =>
@@ -2053,31 +2067,13 @@ export function ListeningPronunciationView({
                   }`}
                 >
                   <Volume2 className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-arabic-cairo">تشغيل الصوت ({activeRateLabel})</span>
+                  <span className="font-arabic-cairo">تشغيل الصوت</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    playClip(
-                      `dic-slow-${activeDictation.id}`,
-                      activeDictation.speechTextAr || activeDictation.textAr,
-                      {
-                        rate: secondarySlowRate,
-                        mode: dictationKind === 'word' ? 'word' : 'sentence',
-                        vocalizedText: activeDictation.textAr,
-                      }
-                    )
-                  }
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
-                    playingId === `dic-slow-${activeDictation.id}`
-                      ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                      : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
-                  }`}
-                >
-                  <Ear className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-arabic-cairo">أبطأ ({secondarySlowLabel})</span>
-                </button>
+                <SpeechSpeedControl
+                  rate={activeRate}
+                  onChange={handleStudioSpeedChange}
+                  variant="compact"
+                />
               </div>
             </div>
 
@@ -2435,33 +2431,20 @@ export function ListeningPronunciationView({
                                   vocalizedText: entry.wordAr,
                                 })
                               }
-                              className={`flex-1 inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                              className={`flex-1 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                                 playingId === clipIdNormal
                                   ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
                                   : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
                               }`}
                             >
                               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{activeRateLabel}</span>
+                              <span className="font-arabic-cairo">استماع</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                playClip(clipIdSlow, entry.speechTextAr || entry.wordAr, {
-                                  rate: secondarySlowRate,
-                                  mode: 'word',
-                                  vocalizedText: entry.wordAr,
-                                })
-                              }
-                              className={`inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
-                                playingId === clipIdSlow
-                                  ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                                  : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#5A6552] hover:border-[#2D3B22] hover:text-[#2D3B22]'
-                              }`}
-                              title={`Slower comparison (${secondarySlowLabel})`}
-                            >
-                              <span>{secondarySlowLabel}</span>
-                            </button>
+                            <SpeechSpeedControl
+                              rate={activeRate}
+                              onChange={handleStudioSpeedChange}
+                              variant="compact"
+                            />
                           </div>
                         </div>
                       );
@@ -2502,7 +2485,7 @@ export function ListeningPronunciationView({
                     {(() => {
                       const targetEntry = currentTestItem.pair.items[currentTestItem.targetSlot];
                       return (
-                        <>
+                        <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() =>
@@ -2523,32 +2506,14 @@ export function ListeningPronunciationView({
                             }`}
                           >
                             <Volume2 className="h-4 w-4" aria-hidden="true" />
-                            <span className="font-arabic-cairo">اسمع الكلمة ({activeRateLabel})</span>
+                            <span className="font-arabic-cairo">اسمع الكلمة</span>
                           </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              playClip(
-                                `test-q-s-${testQuestionIdx}`,
-                                targetEntry.speechTextAr || targetEntry.wordAr,
-                                {
-                                  rate: secondarySlowRate,
-                                  mode: 'word',
-                                  vocalizedText: targetEntry.wordAr,
-                                }
-                              )
-                            }
-                            className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                              playingId === `test-q-s-${testQuestionIdx}`
-                                ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                                : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
-                            }`}
-                          >
-                            <Ear className="h-4 w-4" aria-hidden="true" />
-                            <span className="font-arabic-cairo">أبطأ ({secondarySlowLabel})</span>
-                          </button>
-                        </>
+                          <SpeechSpeedControl
+                            rate={activeRate}
+                            onChange={handleStudioSpeedChange}
+                            variant="compact"
+                          />
+                        </div>
                       );
                     })()}
                   </div>
@@ -2739,7 +2704,7 @@ export function ListeningPronunciationView({
               </div>
 
               <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 text-center space-y-4">
-                <div className="flex flex-wrap items-center justify-center gap-3">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() =>
@@ -2756,26 +2721,13 @@ export function ListeningPronunciationView({
                     }`}
                   >
                     <Volume2 className="h-4 w-4" aria-hidden="true" />
-                    <span className="font-arabic-cairo">استمع للعبارة ({activeRateLabel})</span>
+                    <span className="font-arabic-cairo">استمع للعبارة</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      playClip(`lc-s-${activeLcItem.id}`, activeLcItem.speechTextAr || activeLcItem.audioTextAr, {
-                        rate: secondarySlowRate,
-                        mode: 'sentence',
-                        vocalizedText: activeLcItem.audioTextAr,
-                      })
-                    }
-                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
-                      playingId === `lc-s-${activeLcItem.id}`
-                        ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                        : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
-                    }`}
-                  >
-                    <Ear className="h-4 w-4" aria-hidden="true" />
-                    <span className="font-arabic-cairo">أبطأ ({secondarySlowLabel})</span>
-                  </button>
+                  <SpeechSpeedControl
+                    rate={activeRate}
+                    onChange={handleStudioSpeedChange}
+                    variant="compact"
+                  />
                 </div>
 
                 {(lcSelectedOpt !== null || lcRevealAudioText) ? (
@@ -2895,43 +2847,31 @@ export function ListeningPronunciationView({
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    playClip(`sr-n-${activeSrItem.id}`, activeSrItem.sentenceAr, {
-                      rate: activeRate,
-                      mode: 'sentence',
-                      vocalizedText: activeSrItem.sentenceAr,
-                    })
-                  }
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer ${
-                    playingId === `sr-n-${activeSrItem.id}`
-                      ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                      : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-                  }`}
-                >
-                  <Volume2 className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-arabic-cairo">نموذج القراءة ({activeRateLabel})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    playClip(`sr-s-${activeSrItem.id}`, activeSrItem.sentenceAr, {
-                      rate: secondarySlowRate,
-                      mode: 'sentence',
-                      vocalizedText: activeSrItem.sentenceAr,
-                    })
-                  }
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer ${
-                    playingId === `sr-s-${activeSrItem.id}`
-                      ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                      : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-                  }`}
-                >
-                  <Ear className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-arabic-cairo">أبطأ ({secondarySlowLabel})</span>
-                </button>
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      playClip(`sr-n-${activeSrItem.id}`, activeSrItem.sentenceAr, {
+                        rate: activeRate,
+                        mode: 'sentence',
+                        vocalizedText: activeSrItem.sentenceAr,
+                      })
+                    }
+                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer ${
+                      playingId === `sr-n-${activeSrItem.id}`
+                        ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
+                        : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
+                    }`}
+                  >
+                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    <span className="font-arabic-cairo">نموذج القراءة</span>
+                  </button>
+                  <SpeechSpeedControl
+                    rate={activeRate}
+                    onChange={handleStudioSpeedChange}
+                    variant="compact"
+                  />
+                </div>
 
                 {srSpeech.isListening || audioRecorder.isRecordingAudio ? (
                   <button
@@ -3061,6 +3001,8 @@ export function ListeningPronunciationView({
                 <PronunciationComparePanel
                   recording={activeSrSavedRecording}
                   activeRateLabel={activeRateLabel}
+                  speechRate={activeRate}
+                  onChangeSpeechRate={handleStudioSpeedChange}
                   isPlayingModel={
                     playingId === `sr-n-${activeSrItem.id}` &&
                     compareState?.key !== activeSrRecordingKey
@@ -3204,6 +3146,11 @@ export function ListeningPronunciationView({
                             {phrase.ar}
                           </p>
                           <div className="flex items-center gap-1 shrink-0">
+                            <SpeechSpeedControl
+                              rate={activeRate}
+                              onChange={handleStudioSpeedChange}
+                              variant="compact"
+                            />
                             <button
                               type="button"
                               onClick={() =>
@@ -3441,6 +3388,8 @@ export function ListeningPronunciationView({
               <PronunciationComparePanel
                 recording={activeFreeSavedRecording}
                 activeRateLabel={activeRateLabel}
+                speechRate={activeRate}
+                onChangeSpeechRate={handleStudioSpeedChange}
                 isPlayingModel={
                   playingId === `free-model-${freeTargetId}` &&
                   compareState?.key !== freeRecordingKey
@@ -3518,20 +3467,27 @@ export function ListeningPronunciationView({
                     <span className="text-xs font-semibold text-[#5A6552]">
                       كلامك بالعربية · Transcribed Speech
                     </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        playClip('free-transcript', freeEvaluation.transcriptAr, {
-                          rate: speechRate,
-                          mode: 'sentence',
-                          vocalizedText: freeEvaluation.transcriptAr,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#2D3B22] hover:text-[#9A6F14] cursor-pointer"
-                    >
-                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>استماع · Listen</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playClip('free-transcript', freeEvaluation.transcriptAr, {
+                            rate: activeRate,
+                            mode: 'sentence',
+                            vocalizedText: freeEvaluation.transcriptAr,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#2D3B22] hover:text-[#9A6F14] cursor-pointer"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>استماع · Listen</span>
+                      </button>
+                      <SpeechSpeedControl
+                        rate={activeRate}
+                        onChange={handleStudioSpeedChange}
+                        variant="compact"
+                      />
+                    </div>
                   </div>
                   <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl leading-relaxed text-[#1F2718]">
                     {freeEvaluation.transcriptAr}
@@ -3576,20 +3532,27 @@ export function ListeningPronunciationView({
                             <span className="text-xs text-[#5A6552]">←</span>
                             <span className="text-[#2D3B22]">{issue.targetWordAr}</span>
                           </div>
-                          <button
-                            type="button"
+                          <div className="flex items-center gap-1 shrink-0">
+                            <SpeechSpeedControl
+                              rate={activeRate}
+                              onChange={handleStudioSpeedChange}
+                              variant="compact"
+                            />
+                            <button
+                              type="button"
                               onClick={() =>
                                 playClip(`free-word-${idx}`, stripFinalIrabForSpeech(issue.targetWordAr), {
-                                  rate: Math.min(activeRate, 0.85),
+                                  rate: Math.min(activeRate, practiceLevel === 'advanced' ? 0.9 : 0.85),
                                   mode: 'word',
                                   vocalizedText: issue.targetWordAr,
                                 })
                               }
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
-                          >
-                            <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                            <span>اسمع</span>
-                          </button>
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
+                            >
+                              <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                              <span>اسمع</span>
+                            </button>
+                          </div>
                         </div>
                         <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs text-[#5E4410]">
                           {issue.noteAr}
@@ -3640,20 +3603,27 @@ export function ListeningPronunciationView({
                               <span className="text-[11px] font-semibold text-[#2D3B22]">
                                 صياغة عربية طبيعية · Natural Arabic:
                               </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  playClip(`free-sent-${idx}`, item.naturalAlternativeAr, {
-                                    rate: speechRate,
-                                    mode: 'sentence',
-                                    vocalizedText: item.naturalAlternativeAr,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#2D3B22] hover:text-[#9A6F14] cursor-pointer"
-                              >
-                                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>اسمع</span>
-                              </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <SpeechSpeedControl
+                                  rate={activeRate}
+                                  onChange={handleStudioSpeedChange}
+                                  variant="compact"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    playClip(`free-sent-${idx}`, item.naturalAlternativeAr, {
+                                      rate: activeRate,
+                                      mode: 'sentence',
+                                      vocalizedText: item.naturalAlternativeAr,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#2D3B22] hover:text-[#9A6F14] cursor-pointer"
+                                >
+                                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>اسمع</span>
+                                </button>
+                              </div>
                             </div>
                             <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-xl font-bold text-[#244316]">
                               {item.naturalAlternativeAr}

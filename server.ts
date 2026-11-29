@@ -1432,7 +1432,8 @@ app.get('/api/tts', async (req, res) => {
     return res.status(400).json({ error: 'Arabic text is required for TTS.' });
   }
 
-  const cacheKey = `${mode}::${cleanText}`;
+  const isBriskStyle = /brisk|conversational tempo/i.test(styleHint);
+  const cacheKey = `${isBriskStyle ? 'brisk::' : ''}${mode}::${cleanText}`;
   const cachedAudio = serverTtsCache.get(cacheKey);
   if (cachedAudio) {
     res.setHeader('Content-Type', cachedAudio.contentType);

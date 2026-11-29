@@ -25,10 +25,12 @@ import {
   parseTagInput,
   SUGGESTED_VOCAB_TAGS,
 } from '../utils/vocabTags';
+import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
 interface EditVocabCardModalProps {
   card: VocabCard;
   speechRate: number;
+  onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   availableTags?: string[];
   onSave: (updatedCard: VocabCard, previousCard: VocabCard) => void;
   onClose: () => void;
@@ -52,6 +54,7 @@ const TASHKEEL_BUTTONS: Array<{ mark: string; labelAr: string; labelEn: string }
 export function EditVocabCardModal({
   card,
   speechRate,
+  onChangeSpeechRate,
   availableTags = [],
   onSave,
   onClose,
@@ -368,23 +371,32 @@ export function EditVocabCardModal({
                 <span>Arabic Word</span>
                 <span className="text-[#9A6F14] font-arabic-cairo">· الكلمة العربية</span>
               </label>
-              <button
-                type="button"
-                onClick={() => handlePreviewAudio(wordAr, 'word')}
-                disabled={previewPhase === 'loading'}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                  previewTarget === 'word'
-                    ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
-                    : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
-                }`}
-              >
-                {previewTarget === 'word' && previewPhase === 'loading' ? (
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="h-3 w-3" aria-hidden="true" />
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handlePreviewAudio(wordAr, 'word')}
+                  disabled={previewPhase === 'loading'}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    previewTarget === 'word'
+                      ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                      : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
+                  }`}
+                >
+                  {previewTarget === 'word' && previewPhase === 'loading' ? (
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>Test Audio · استمع</span>
+                </button>
+                {onChangeSpeechRate && (
+                  <SpeechSpeedControl
+                    rate={speechRate}
+                    onChange={onChangeSpeechRate}
+                    variant="compact"
+                  />
                 )}
-                <span>Test Audio · استمع</span>
-              </button>
+              </div>
             </div>
             <input
               id="edit-word-ar"
@@ -589,6 +601,13 @@ export function EditVocabCardModal({
                             )}
                             <span>Test · استمع</span>
                           </button>
+                          {onChangeSpeechRate && (
+                            <SpeechSpeedControl
+                              rate={speechRate}
+                              onChange={onChangeSpeechRate}
+                              variant="compact"
+                            />
+                          )}
                           <button
                             type="button"
                             onClick={() =>

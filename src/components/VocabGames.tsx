@@ -33,6 +33,7 @@ import {
   unlockArabicAudioContext,
 } from '../utils/arabic';
 import { cardHasTag, collectDeckTags, normalizeVocabTags } from '../utils/vocabTags';
+import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
 export type GameModeType = 'classic' | 'quiz' | 'match';
 export type QuizExerciseFormat = 'mixed' | 'multiple_choice' | 'fill_blank';
@@ -340,6 +341,7 @@ function buildRandomQuizQuestions(
 export interface QuizModeProps {
   cards: VocabCard[];
   speechRate: number;
+  onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   scope?: 'all' | 'hard' | 'needs_review';
   initialTagFilter?: string;
   onUpdateStatus: (id: string, status: PracticeStatus) => void;
@@ -381,6 +383,7 @@ function QuizConfettiOverlay({
 export function QuizMode({
   cards,
   speechRate,
+  onChangeSpeechRate,
   scope = 'all',
   initialTagFilter = 'all',
   onUpdateStatus,
@@ -1227,6 +1230,13 @@ export function QuizMode({
                     </>
                   )}
                 </button>
+                {onChangeSpeechRate && (
+                  <SpeechSpeedControl
+                    rate={speechRate}
+                    onChange={onChangeSpeechRate}
+                    variant="compact"
+                  />
+                )}
 
                 {firstExample && !isQuestionAnswered && (
                   <button
@@ -1379,6 +1389,13 @@ export function QuizMode({
                   )}
                   <span>{wordAudioState === 'playing' ? 'Playing Audio Clue' : 'Audio Clue'}</span>
                 </button>
+                {onChangeSpeechRate && (
+                  <SpeechSpeedControl
+                    rate={speechRate}
+                    onChange={onChangeSpeechRate}
+                    variant="compact"
+                  />
+                )}
 
                 {!isQuestionAnswered && firstLetterHint && (
                   <button
@@ -1586,12 +1603,14 @@ interface MatchPairItem {
 interface SpeedMatchGameProps {
   cards: VocabCard[];
   speechRate: number;
+  onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   onRecordMatchComplete?: () => void;
 }
 
 export function SpeedMatchGame({
   cards,
   speechRate,
+  onChangeSpeechRate,
   onRecordMatchComplete,
 }: SpeedMatchGameProps) {
   const [roundSeed, setRoundSeed] = useState(0);
@@ -1812,7 +1831,16 @@ export function SpeedMatchGame({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {/* Arabic Column */}
             <div className="space-y-2.5">
-              <p className="text-xs font-semibold text-[#5A6552] px-1">Arabic Words</p>
+              <div className="flex items-center justify-between gap-2 px-1">
+                <p className="text-xs font-semibold text-[#5A6552]">Arabic Words</p>
+                {onChangeSpeechRate && (
+                  <SpeechSpeedControl
+                    rate={speechRate}
+                    onChange={onChangeSpeechRate}
+                    variant="compact"
+                  />
+                )}
+              </div>
               {shuffledArabic.map((item) => {
                 const isMatched = matchedIds.includes(item.pairId);
                 const isSelected = selectedArId === item.pairId;

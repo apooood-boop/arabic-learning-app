@@ -127,7 +127,7 @@ const DEFAULT_PREFERENCES: ReaderPreferences = {
   showTashkeel: true,
   fontSize: 32,
   fontStyle: 'scheherazade',
-  speechRate: 0.9,
+  speechRate: 1,
 };
 
 function getLocalDateKey(date = new Date()): string {
@@ -749,7 +749,29 @@ export default function App() {
           }
           if (cloudProgress.studyStreak) setStudyStreak(cloudProgress.studyStreak);
           if (cloudProgress.dailyLogs && Object.keys(cloudProgress.dailyLogs).length > 0) {
-            setDailyLogs(cloudProgress.dailyLogs);
+            setDailyLogs((localLogs) => {
+              const merged: Record<string, DailyStudyLog> = { ...localLogs };
+              for (const [dateKey, cloudEntry] of Object.entries(cloudProgress.dailyLogs!)) {
+                const localEntry = merged[dateKey];
+                if (!localEntry) {
+                  merged[dateKey] = cloudEntry;
+                } else {
+                  const unionIds = Array.from(
+                    new Set([
+                      ...(localEntry.wordIds ?? []),
+                      ...(cloudEntry.wordIds ?? []),
+                    ])
+                  );
+                  merged[dateKey] = {
+                    added: Math.max(localEntry.added ?? 0, cloudEntry.added ?? 0),
+                    reviewed: Math.max(localEntry.reviewed ?? 0, cloudEntry.reviewed ?? 0),
+                    translated: Math.max(localEntry.translated ?? 0, cloudEntry.translated ?? 0),
+                    ...(unionIds.length > 0 ? { wordIds: unionIds } : {}),
+                  };
+                }
+              }
+              return merged;
+            });
           }
           if (typeof cloudProgress.dailyWordGoal === 'number') {
             setDailyWordGoal(cloudProgress.dailyWordGoal);
@@ -1116,7 +1138,7 @@ export default function App() {
   const studiedToday = studyStreak.lastActivityDate === todayKey && effectiveStreakCount > 0;
 
   const recordStudyActivity = useCallback(
-    (actionType?: 'added' | 'reviewed' | 'translated') => {
+    (actionType?: 'added' | 'reviewed' | 'translated', cardId?: string) => {
       const today = getLocalDateKey();
       const yesterday = getYesterdayDateKey();
       setStudyStreak((prev) => {
@@ -1132,11 +1154,19 @@ export default function App() {
       if (actionType) {
         setDailyLogs((prev) => {
           const current = prev[today] ?? { added: 0, reviewed: 0, translated: 0 };
+          const existingIds = Array.isArray(current.wordIds) ? current.wordIds : [];
+          const shouldRecordWordId =
+            Boolean(cardId) && (actionType === 'added' || actionType === 'reviewed');
+          const nextWordIds =
+            shouldRecordWordId && cardId && !existingIds.includes(cardId)
+              ? [...existingIds, cardId]
+              : existingIds;
           return {
             ...prev,
             [today]: {
               ...current,
               [actionType]: current[actionType] + 1,
+              ...(nextWordIds.length > 0 ? { wordIds: nextWordIds } : {}),
             },
           };
         });
@@ -1782,7 +1812,7 @@ export default function App() {
     setVocabCards((prev) => [newCard, ...prev]);
     setAnalysisError(null);
     setSavingVocab(false);
-    recordStudyActivity('added');
+    recordStudyActivity('added', newCardId);
     setWordSelection(null);
     setJustSaved(false);
     showVocabToast({
@@ -1858,7 +1888,7 @@ export default function App() {
   };
 
   const handleUpdateVocabStatus = (id: string, status: PracticeStatus) => {
-    recordStudyActivity('reviewed');
+    recordStudyActivity('reviewed', id);
     setVocabCards((prev) =>
       prev.map((card) =>
         card.id === id ? { ...card, status, lastReviewedAt: Date.now() } : card
@@ -1867,7 +1897,7 @@ export default function App() {
   };
 
   const handleRateVocabCard = (id: string, rating: SrsRating) => {
-    recordStudyActivity('reviewed');
+    recordStudyActivity('reviewed', id);
     const now = Date.now();
     const intervalDays = rating === 'hard' ? 0 : rating === 'good' ? 2 : 7;
     const nextReviewAt =
@@ -1945,6 +1975,7 @@ export default function App() {
   };
 
   const handleToggleDifficultCard = (id: string) => {
+    recordStudyActivity('reviewed', id);
     const now = Date.now();
     setVocabCards((prev) =>
       prev.map((card) => {
@@ -2078,6 +2109,7 @@ export default function App() {
           ok: true,
           syncedToCloud: false,
           message: 'Saved locally (Guest mode) · تم الحفظ محليًا',
+          note: targetNote,
         };
       }
 
@@ -2086,6 +2118,7 @@ export default function App() {
           ok: true,
           syncedToCloud: false,
           message: 'Saved locally (Supabase not configured) · تم الحفظ محليًا',
+          note: targetNote,
         };
       }
 
@@ -2093,6 +2126,7 @@ export default function App() {
         ok: true,
         syncedToCloud: true,
         message: 'Saved to cloud · تم الحفظ في السحابة',
+        note: targetNote,
       };
     },
     [currentUser, studyNotes, setStudyNotes]
@@ -3041,7 +3075,6 @@ export default function App() {
             onChangeSpeechRate={handleChangeSpeechRate}
             onRateSrs={(id, rating) => {
               handleRateVocabCard(id, rating);
-              recordStudyActivity('reviewed');
             }}
             onGoToLessons={() => handleSelectTab('lessons')}
             onGoToVocabulary={() => handleSelectTab('vocabulary')}

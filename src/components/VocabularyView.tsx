@@ -121,7 +121,7 @@ export function VocabularyView({
     initialScope === 'hard' && scopeRequestSeq > 0 ? 'srs' : initialMode
   );
   const [viewMode, setViewMode] = useState<CardsViewMode>('grid');
-  const [filter, setFilter] = useState<'all' | 'hard' | PracticeStatus>(
+  const [filter, setFilter] = useState<'all' | 'hard' | 'medium' | 'easy' | PracticeStatus>(
     initialScope === 'hard' ? 'hard' : 'all'
   );
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
@@ -224,6 +224,14 @@ export function VocabularyView({
   );
   const hardCount = useMemo(
     () => cards.filter((c) => c.srsRating === 'hard').length,
+    [cards]
+  );
+  const mediumCount = useMemo(
+    () => cards.filter((c) => c.srsRating === 'good').length,
+    [cards]
+  );
+  const easyCount = useMemo(
+    () => cards.filter((c) => c.srsRating === 'easy').length,
     [cards]
   );
   const reviewCount = cards.length - learnedCount;
@@ -351,7 +359,17 @@ export function VocabularyView({
     const qStripped = stripTashkeel(q);
     return cards.filter((card) => {
       if (filter === 'hard' && card.srsRating !== 'hard') return false;
-      if (filter !== 'all' && filter !== 'hard' && card.status !== filter) return false;
+      if (filter === 'medium' && card.srsRating !== 'good') return false;
+      if (filter === 'easy' && card.srsRating !== 'easy') return false;
+      if (
+        filter !== 'all' &&
+        filter !== 'hard' &&
+        filter !== 'medium' &&
+        filter !== 'easy' &&
+        card.status !== filter
+      ) {
+        return false;
+      }
       if (selectedTagFilter === '__untagged__') {
         if (normalizeVocabTags(card.tags).length > 0) return false;
       } else if (selectedTagFilter !== 'all') {
@@ -654,12 +672,6 @@ export function VocabularyView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {onChangeSpeechRate && (
-            <SpeechSpeedControl
-              rate={speechRate}
-              onChange={onChangeSpeechRate}
-            />
-          )}
           {onOpenNotes && (
             <button
               type="button"
@@ -967,6 +979,28 @@ export function VocabularyView({
                       aria-hidden="true"
                     />
                     <span>Hard ({hardCount})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilter('medium')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      filter === 'medium'
+                        ? 'bg-[#D4A338] text-[#1F2718]'
+                        : 'text-[#5A6552] hover:text-[#1F2718]'
+                    }`}
+                  >
+                    Medium ({mediumCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilter('easy')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      filter === 'easy'
+                        ? 'bg-[#2D3B22] text-[#FACC15]'
+                        : 'text-[#5A6552] hover:text-[#1F2718]'
+                    }`}
+                  >
+                    Easy ({easyCount})
                   </button>
                   <button
                     type="button"
@@ -1403,8 +1437,12 @@ export function VocabularyView({
                 <div className="rounded-2xl border border-[#DCE5D3] bg-white p-10 text-center text-sm text-[#5A6552] space-y-3">
                   <p>
                     {filter === 'hard' && !query && selectedTagFilter === 'all'
-                      ? 'No flashcards are marked as Difficult / Hard yet. Tap the flame icon on any card to mark it Hard.'
-                      : 'No flashcards match your current search or filter.'}
+                      ? 'No flashcards are rated Hard yet. Tap the flame icon or rate a card صعب / Hard during review.'
+                      : filter === 'medium' && !query && selectedTagFilter === 'all'
+                        ? 'No flashcards are rated Medium (Good) yet. Rate a card جيد / Good during flashcard review to see it here.'
+                        : filter === 'easy' && !query && selectedTagFilter === 'all'
+                          ? 'No flashcards are rated Easy yet. Rate a card سهل / Easy during flashcard review to see it here.'
+                          : 'No flashcards match your current search or filter.'}
                   </p>
                   {(selectedTagFilter !== 'all' || filter !== 'all' || query) && (
                     <button
@@ -1491,6 +1529,13 @@ export function VocabularyView({
                                 />
                               )}
                             </button>
+                            {onChangeSpeechRate && (
+                              <SpeechSpeedControl
+                                rate={speechRate}
+                                onChange={onChangeSpeechRate}
+                                variant="compact"
+                              />
+                            )}
 
                             {onToggleDifficult && (
                               <button
@@ -1625,30 +1670,39 @@ export function VocabularyView({
                         {isExpanded && card.examples[0] && (
                           <div className="mb-3 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3 space-y-1.5 animate-card-reveal">
                             <div className="flex items-start justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handlePlayGridExample(card, card.examples[0].arabic)}
-                                aria-label="Pronounce example sentence"
-                                className={`mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer ${
-                                  gridAudioState?.cardId === `${card.id}::ex`
-                                    ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
-                                    : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
-                                }`}
-                              >
-                                {gridAudioState?.cardId === `${card.id}::ex` &&
-                                gridAudioState.phase === 'loading' ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <Volume2
-                                    className={`h-3.5 w-3.5 ${
-                                      gridAudioState?.cardId === `${card.id}::ex`
-                                        ? 'animate-pulse'
-                                        : ''
-                                    }`}
-                                    aria-hidden="true"
+                              <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handlePlayGridExample(card, card.examples[0].arabic)}
+                                  aria-label="Pronounce example sentence"
+                                  className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer ${
+                                    gridAudioState?.cardId === `${card.id}::ex`
+                                      ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
+                                      : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
+                                  }`}
+                                >
+                                  {gridAudioState?.cardId === `${card.id}::ex` &&
+                                  gridAudioState.phase === 'loading' ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Volume2
+                                      className={`h-3.5 w-3.5 ${
+                                        gridAudioState?.cardId === `${card.id}::ex`
+                                          ? 'animate-pulse'
+                                          : ''
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </button>
+                                {onChangeSpeechRate && (
+                                  <SpeechSpeedControl
+                                    rate={speechRate}
+                                    onChange={onChangeSpeechRate}
+                                    variant="compact"
                                   />
                                 )}
-                              </button>
+                              </div>
                               <p
                                 dir="rtl"
                                 lang="ar"
@@ -1938,6 +1992,7 @@ export function VocabularyView({
                       <Flashcard3D
                         card={activeFocusCard}
                         speechRate={speechRate}
+                        onChangeSpeechRate={onChangeSpeechRate}
                         large
                         controlledFlipped={focusFlipped}
                         onFlipChange={setFocusFlipped}
@@ -2008,6 +2063,7 @@ export function VocabularyView({
             <PracticeMode
               cards={cards}
               speechRate={speechRate}
+              onChangeSpeechRate={onChangeSpeechRate}
               initialScope={initialScope}
               scopeRequestSeq={scopeRequestSeq}
               onUpdateStatus={onUpdateStatus}
@@ -2027,6 +2083,7 @@ export function VocabularyView({
             <QuizMode
               cards={cards}
               speechRate={speechRate}
+              onChangeSpeechRate={onChangeSpeechRate}
               initialTagFilter={selectedTagFilter}
               onUpdateStatus={onUpdateStatus}
               onRateSrs={onRateSrs}
@@ -2038,6 +2095,7 @@ export function VocabularyView({
             <SpeedMatchGame
               cards={cards}
               speechRate={speechRate}
+              onChangeSpeechRate={onChangeSpeechRate}
               onRecordMatchComplete={onRecordReview}
             />
           )}
@@ -2048,6 +2106,7 @@ export function VocabularyView({
         <EditVocabCardModal
           card={editingCard}
           speechRate={speechRate}
+          onChangeSpeechRate={onChangeSpeechRate}
           availableTags={allTagNames}
           onClose={() => setEditingCard(null)}
           onSave={(updatedCard, previousCard) => {

@@ -245,14 +245,6 @@ export function QuickStudyModal({
           </div>
 
           <div className="flex items-center gap-2">
-            {onChangeSpeechRate && (
-              <SpeechSpeedControl
-                rate={speechRate}
-                onChange={onChangeSpeechRate}
-                variant="dark"
-                className="hidden sm:inline-flex"
-              />
-            )}
             <button
               type="button"
               onClick={onClose}
@@ -263,17 +255,6 @@ export function QuickStudyModal({
             </button>
           </div>
         </div>
-
-        {/* Mobile Speed Bar */}
-        {onChangeSpeechRate && (
-          <div className="flex sm:hidden justify-center border-b border-[#DCE5D3] bg-[#EEF2E9]/70 px-3 py-2">
-            <SpeechSpeedControl
-              rate={speechRate}
-              onChange={onChangeSpeechRate}
-              variant="compact"
-            />
-          </div>
-        )}
 
         <div className="p-4 sm:p-6">
           {sessionDeck.length === 0 ? (
@@ -427,6 +408,7 @@ export function QuickStudyModal({
               <Flashcard3D
                 card={currentCard}
                 speechRate={speechRate}
+                onChangeSpeechRate={onChangeSpeechRate}
                 controlledFlipped={isFlipped}
                 onFlipChange={setIsFlipped}
                 onRateSrs={(_id, rating) => handleRateCard(rating)}
@@ -476,6 +458,13 @@ export function QuickStudyModal({
                       )}
                       <span>Listen (L)</span>
                     </button>
+                    {onChangeSpeechRate && (
+                      <SpeechSpeedControl
+                        rate={speechRate}
+                        onChange={onChangeSpeechRate}
+                        variant="compact"
+                      />
+                    )}
                   </div>
 
                   <button

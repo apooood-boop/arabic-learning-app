@@ -32,10 +32,16 @@ export function computeWordsToday(
       touchedIds.add(card.id);
     } else if (
       card.lastReviewedAt &&
-      card.status === 'learned' &&
       toLocalDateKey(card.lastReviewedAt) === todayKey
     ) {
       touchedIds.add(card.id);
+    }
+  }
+  if (Array.isArray(todayLog?.wordIds)) {
+    for (const id of todayLog.wordIds) {
+      if (typeof id === 'string' && id) {
+        touchedIds.add(id);
+      }
     }
   }
   return Math.max(touchedIds.size, todayLog?.added ?? 0);
@@ -199,7 +205,7 @@ export function DailyGoalCard({
                 {remaining === 1 ? 'word' : 'words'} left today
               </p>
               <p className="text-xs text-[#5A6552] leading-relaxed">
-                Save or master words from any reading passage to fill your daily ring.
+                Save new words or review flashcards today to fill your daily ring.
               </p>
             </div>
           )}

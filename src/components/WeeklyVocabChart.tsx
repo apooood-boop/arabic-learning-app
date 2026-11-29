@@ -15,6 +15,7 @@ export interface DailyStudyLog {
   added: number;
   reviewed: number;
   translated: number;
+  wordIds?: string[];
 }
 
 interface WeeklyVocabChartProps {

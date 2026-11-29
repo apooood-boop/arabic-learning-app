@@ -368,16 +368,51 @@ export function detectConfusedSoundRule(expectedChar: string, actualChar: string
 
 function toExactBareArabic(text: string): string {
   return stripTashkeel(text)
-    .replace(/\u0640/g, '')
-    .replace(/[«»"'()[\]{}.,،؛:؟!\-—]/g, '')
+    .replace(/[\u0640\u200B-\u200F\uFEFF]/g, '')
+    .replace(/[«»"'()[\]{}.,،؛:؟!\-—…]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function toRelaxedBareWord(word: string): string {
-  return normalizeArabicWord(word)
-    .replace(/ة$/g, 'ه')
-    .replace(/[ؤئء]/g, 'ا');
+/**
+ * Fair pronunciation normalization for speech-to-text comparison:
+ * - Strips all diacritics/tashkeel and punctuation
+ * - Normalizes alef/hamza variants (أ/إ/آ/ٱ -> ا)
+ * - Normalizes teh marbuta / ha (ة -> ه)
+ * - Normalizes alef maksura / yeh (ى -> ي)
+ */
+function toFairPronunciationWord(word: string): string {
+  return toExactBareArabic(word)
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .trim();
+}
+
+function toHamzaSeatRelaxedWord(word: string): string {
+  return toFairPronunciationWord(word).replace(/[ؤئء]/g, 'ا');
+}
+
+function getTargetPausalVariants(targetWord: string): string[] {
+  const fair = toFairPronunciationWord(targetWord);
+  const relaxed = toHamzaSeatRelaxedWord(targetWord);
+  const variants = new Set<string>([fair, relaxed]);
+
+  // If target ends with tanween fath + trailing alif/alif maksura seat (e.g. كِتَابًا / هُدًى),
+  // also accept natural pausal pronunciation without the trailing seat (كتاب / هد).
+  const cleaned = targetWord
+    .replace(/[\u0640\u200B-\u200F\uFEFF]/g, '')
+    .replace(/[«»"'()[\]{}.,،؛:؟!\-—…]/g, '')
+    .trim();
+  if (/\u064B[\u064E-\u0652\u0651]*[اأى]$/.test(cleaned)) {
+    const withoutSeat = cleaned.replace(/\u064B([\u064E-\u0652\u0651]*)[اأى]$/, '$1');
+    const fairStem = toFairPronunciationWord(withoutSeat);
+    const relaxedStem = toHamzaSeatRelaxedWord(withoutSeat);
+    if (fairStem) variants.add(fairStem);
+    if (relaxedStem) variants.add(relaxedStem);
+  }
+
+  return Array.from(variants).filter(Boolean);
 }
 
 function levenshteinDistance(a: string, b: string): number {
@@ -399,22 +434,24 @@ function findFirstLetterContrast(targetWord: string, spokenWord: string): {
   hintAr?: string;
   hintEn?: string;
 } {
-  const tBare = toExactBareArabic(targetWord);
-  const sBare = toExactBareArabic(spokenWord);
-  const minLen = Math.min(tBare.length, sBare.length);
+  const tFair = toFairPronunciationWord(targetWord);
+  const sFair = toFairPronunciationWord(spokenWord);
+  if (tFair === sFair) return {};
+
+  const minLen = Math.min(tFair.length, sFair.length);
   for (let i = 0; i < minLen; i++) {
-    if (tBare[i] !== sBare[i]) {
-      const rule = detectConfusedSoundRule(tBare[i], sBare[i]);
-      if (rule) {
+    if (tFair[i] !== sFair[i]) {
+      const rule = detectConfusedSoundRule(tFair[i], sFair[i]);
+      if (rule && rule.pairKey !== 'ta-marbuta') {
         return {
-          hintAr: `انتبه إلى ${rule.labelAr}: نطقت «${sBare[i]}» بدل «${tBare[i]}»`,
-          hintEn: `Watch ${rule.labelEn}: heard «${sBare[i]}» instead of «${tBare[i]}»`,
+          hintAr: `انتبه إلى ${rule.labelAr}: نطقت «${sFair[i]}» بدل «${tFair[i]}»`,
+          hintEn: `Watch ${rule.labelEn}: heard «${sFair[i]}» instead of «${tFair[i]}»`,
         };
       }
     }
   }
-  if (Math.abs(tBare.length - sBare.length) >= 1) {
-    const missingLong = [...tBare].some((ch) => LONG_VOWEL_CHARS.has(ch) && !sBare.includes(ch));
+  if (Math.abs(tFair.length - sFair.length) >= 1) {
+    const missingLong = [...tFair].some((ch) => LONG_VOWEL_CHARS.has(ch) && !sFair.includes(ch));
     if (missingLong) {
       return {
         hintAr: 'انتبه لإطالة حروف المدّ (ا / و / ي) عند النطق.',
@@ -445,8 +482,15 @@ export function evaluatePronunciationAttempt(
   targetAr: string,
   spokenRawAr: string
 ): PronunciationEvalResult {
-  const targetTokensRaw = targetAr.trim().split(/\s+/).filter(Boolean);
-  const spokenTokensRaw = spokenRawAr.trim().split(/\s+/).filter(Boolean);
+  // Ignore standalone punctuation-only tokens so punctuation never counts as missed words
+  const targetTokensRaw = targetAr
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => toFairPronunciationWord(tok).length > 0);
+  const spokenTokensRaw = spokenRawAr
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => toFairPronunciationWord(tok).length > 0);
 
   if (spokenTokensRaw.length === 0) {
     return {
@@ -461,37 +505,43 @@ export function evaluatePronunciationAttempt(
     };
   }
 
+  // Whole-phrase normalized match (handles ASR spacing quirks like "يا أخي" vs "ياخي" or "إن شاء" vs "إنشاء")
+  const joinedTargetFair = targetTokensRaw.map(toFairPronunciationWord).join('');
+  const joinedSpokenFair = spokenTokensRaw.map(toFairPronunciationWord).join('');
+  const joinedTargetRelaxed = targetTokensRaw.map(toHamzaSeatRelaxedWord).join('');
+  const joinedSpokenRelaxed = spokenTokensRaw.map(toHamzaSeatRelaxedWord).join('');
+
+  if (
+    joinedTargetFair.length > 0 &&
+    (joinedTargetFair === joinedSpokenFair || joinedTargetRelaxed === joinedSpokenRelaxed)
+  ) {
+    return {
+      scorePercent: 100,
+      spokenTextAr: spokenRawAr.trim(),
+      tokens: targetTokensRaw.map((targetWord, idx) => ({
+        targetWordAr: targetWord,
+        spokenWordAr: spokenTokensRaw[Math.min(idx, spokenTokensRaw.length - 1)] || targetWord,
+        status: 'matched',
+      })),
+      summaryAr: 'ممتاز! نطقك واضح ومطابق تماماً للنص الهدف.',
+      summaryEn: 'Excellent! All words matched cleanly and accurately.',
+    };
+  }
+
   const usedSpoken = new Set<number>();
   let earnedPoints = 0;
+
   const evalTokens: PronunciationWordEval[] = targetTokensRaw.map((targetWord, tIdx) => {
-    const tExact = toExactBareArabic(targetWord);
-    const tRelaxed = toRelaxedBareWord(targetWord);
+    const tFair = toFairPronunciationWord(targetWord);
+    const tRelaxed = toHamzaSeatRelaxedWord(targetWord);
+    const tVariants = getTargetPausalVariants(targetWord);
 
-    // 1. Exact bare match
-    let matchIdx = -1;
+    // 1. Fair normalized match (tashkeel, أ/إ/آ/ا, ة/ه, ى/ي) -> full 1.0 point
     for (let i = 0; i < spokenTokensRaw.length; i++) {
       if (usedSpoken.has(i)) continue;
-      if (toExactBareArabic(spokenTokensRaw[i]) === tExact) {
-        matchIdx = i;
-        break;
-      }
-    }
-    if (matchIdx !== -1) {
-      usedSpoken.add(matchIdx);
-      earnedPoints += 1;
-      return {
-        targetWordAr: targetWord,
-        spokenWordAr: spokenTokensRaw[matchIdx],
-        status: 'matched',
-      };
-    }
-
-    // 2. Relaxed match (hamza seat / ta marbuta tolerance)
-    for (let i = 0; i < spokenTokensRaw.length; i++) {
-      if (usedSpoken.has(i)) continue;
-      if (toRelaxedBareWord(spokenTokensRaw[i]) === tRelaxed) {
+      if (toFairPronunciationWord(spokenTokensRaw[i]) === tFair) {
         usedSpoken.add(i);
-        earnedPoints += 0.95;
+        earnedPoints += 1;
         return {
           targetWordAr: targetWord,
           spokenWordAr: spokenTokensRaw[i],
@@ -500,32 +550,76 @@ export function evaluatePronunciationAttempt(
       }
     }
 
-    // 3. Nearest phonetic / edit-distance match
-    let bestIdx = -1;
-    let bestRatio = 0;
+    // 2. Hamza seat & pausal tanween tolerance -> full 1.0 point
     for (let i = 0; i < spokenTokensRaw.length; i++) {
       if (usedSpoken.has(i)) continue;
-      const sRelaxed = toRelaxedBareWord(spokenTokensRaw[i]);
+      const sFair = toFairPronunciationWord(spokenTokensRaw[i]);
+      const sRelaxed = toHamzaSeatRelaxedWord(spokenTokensRaw[i]);
+      if (tVariants.includes(sFair) || tVariants.includes(sRelaxed)) {
+        usedSpoken.add(i);
+        earnedPoints += 1;
+        return {
+          targetWordAr: targetWord,
+          spokenWordAr: spokenTokensRaw[i],
+          status: 'matched',
+        };
+      }
+    }
+
+    // 3. Adjacent spoken-token merge tolerance (e.g. ASR split "و الكتاب" for "والكتاب")
+    for (let i = 0; i < spokenTokensRaw.length - 1; i++) {
+      if (usedSpoken.has(i) || usedSpoken.has(i + 1)) continue;
+      const mergedFair =
+        toFairPronunciationWord(spokenTokensRaw[i]) +
+        toFairPronunciationWord(spokenTokensRaw[i + 1]);
+      const mergedRelaxed =
+        toHamzaSeatRelaxedWord(spokenTokensRaw[i]) +
+        toHamzaSeatRelaxedWord(spokenTokensRaw[i + 1]);
+      if (tVariants.includes(mergedFair) || tVariants.includes(mergedRelaxed)) {
+        usedSpoken.add(i);
+        usedSpoken.add(i + 1);
+        earnedPoints += 1;
+        return {
+          targetWordAr: targetWord,
+          spokenWordAr: `${spokenTokensRaw[i]} ${spokenTokensRaw[i + 1]}`,
+          status: 'matched',
+        };
+      }
+    }
+
+    // 4. Nearest phonetic / edit-distance match on fair-normalized forms
+    let bestIdx = -1;
+    let bestSim = 0;
+    let bestScoreKey = -1;
+    for (let i = 0; i < spokenTokensRaw.length; i++) {
+      if (usedSpoken.has(i)) continue;
+      const sRelaxed = toHamzaSeatRelaxedWord(spokenTokensRaw[i]);
       const maxLen = Math.max(tRelaxed.length, sRelaxed.length, 1);
       const dist = levenshteinDistance(tRelaxed, sRelaxed);
       const sim = 1 - dist / maxLen;
-      // Prefer nearby position slightly
-      const posBonus = Math.abs(i - tIdx) <= 1 ? 0.08 : 0;
-      if (sim + posBonus > bestRatio) {
-        bestRatio = sim;
+      const posBonus = Math.abs(i - tIdx) <= 1 ? 0.06 : 0;
+      if (sim + posBonus > bestScoreKey) {
+        bestScoreKey = sim + posBonus;
+        bestSim = sim;
         bestIdx = i;
       }
     }
 
-    if (bestIdx !== -1 && bestRatio >= 0.45) {
+    if (bestIdx !== -1 && bestSim >= 0.45) {
       usedSpoken.add(bestIdx);
       const spokenWord = spokenTokensRaw[bestIdx];
       const contrast = findFirstLetterContrast(targetWord, spokenWord);
-      earnedPoints += Math.max(0.45, bestRatio);
+      if (bestSim >= 0.85) {
+        earnedPoints += 1;
+      } else if (bestSim >= 0.72) {
+        earnedPoints += Math.max(0.78, bestSim);
+      } else {
+        earnedPoints += Math.max(0.5, bestSim);
+      }
       return {
         targetWordAr: targetWord,
         spokenWordAr: spokenWord,
-        status: bestRatio >= 0.85 ? 'matched' : 'near',
+        status: bestSim >= 0.85 ? 'matched' : 'near',
         hintAr: contrast.hintAr,
         hintEn: contrast.hintEn,
       };
@@ -539,14 +633,22 @@ export function evaluatePronunciationAttempt(
     };
   });
 
-  // For single-word targets, compute fine-grained character similarity too
   let scorePercent: number;
-  if (targetTokensRaw.length === 1 && spokenTokensRaw.length >= 1) {
-    const tExact = toExactBareArabic(targetTokensRaw[0]);
+  const allMatched = evalTokens.length > 0 && evalTokens.every((t) => t.status === 'matched');
+
+  if (allMatched) {
+    scorePercent = 100;
+  } else if (targetTokensRaw.length === 1 && spokenTokensRaw.length >= 1) {
+    const tVariants = getTargetPausalVariants(targetTokensRaw[0]);
     const bestCharSim = spokenTokensRaw.reduce((best, tok) => {
-      const sExact = toExactBareArabic(tok);
-      const maxLen = Math.max(tExact.length, sExact.length, 1);
-      const sim = Math.round((1 - levenshteinDistance(tExact, sExact) / maxLen) * 100);
+      const sFair = toFairPronunciationWord(tok);
+      const sRelaxed = toHamzaSeatRelaxedWord(tok);
+      if (tVariants.includes(sFair) || tVariants.includes(sRelaxed)) {
+        return 100;
+      }
+      const baseTarget = toHamzaSeatRelaxedWord(targetTokensRaw[0]);
+      const maxLen = Math.max(baseTarget.length, sRelaxed.length, 1);
+      const sim = Math.round((1 - levenshteinDistance(baseTarget, sRelaxed) / maxLen) * 100);
       return Math.max(best, sim);
     }, 0);
     scorePercent = Math.max(0, Math.min(100, bestCharSim));
@@ -559,9 +661,12 @@ export function evaluatePronunciationAttempt(
 
   let summaryAr = 'أحسنت! نطقك واضح وقريب جداً من الهدف.';
   let summaryEn = 'Great job! Your pronunciation is clear and accurate.';
-  if (scorePercent < 60) {
-    summaryAr = 'بداية طيبة! استمع للنطق البطيء (0.75x) ثم أعد المحاولة بهدوء.';
-    summaryEn = 'Good effort! Listen at slow speed (0.75x) and try repeating steadily.';
+  if (scorePercent === 100) {
+    summaryAr = 'ممتاز! نطقك واضح ومطابق تماماً للنص الهدف.';
+    summaryEn = 'Excellent! All words matched cleanly and accurately.';
+  } else if (scorePercent < 60) {
+    summaryAr = 'بداية طيبة! استمع للنطق الأبطأ ثم أعد المحاولة بهدوء.';
+    summaryEn = 'Good effort! Listen at a slower speed and try repeating steadily.';
   } else if (scorePercent < 88) {
     summaryAr = 'نطق جيد جداً! راجع الكلمات المظلّلة لإتقان مخارج الحروف بدقة.';
     summaryEn = 'Very good! Check the highlighted parts to sharpen sound clarity.';

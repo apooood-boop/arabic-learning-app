@@ -250,9 +250,10 @@ export function ExamsView({
     if (!currentQuestion || selectedAnswers[currentQuestion.id] !== undefined) return;
     setSelectedAnswers((prev) => ({ ...prev, [currentQuestion.id]: optionIdx }));
     const isCorrect = optionIdx === currentQuestion.correctIndex;
-    onRecordReview();
     if (currentQuestion.targetCardId) {
       onRateSrs(currentQuestion.targetCardId, isCorrect ? 'good' : 'hard');
+    } else {
+      onRecordReview();
     }
   };
 
@@ -286,12 +287,6 @@ export function ExamsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto shrink-0">
-          {onChangeSpeechRate && (
-            <SpeechSpeedControl
-              rate={speechRate}
-              onChange={onChangeSpeechRate}
-            />
-          )}
           {onOpenNotes && (
             <button
               type="button"
@@ -534,31 +529,40 @@ export function ExamsView({
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  handleListen(
-                    currentQuestion.contextSentenceAr || currentQuestion.targetWordAr,
-                    currentQuestion.contextSentenceAr ? 'example' : 'word'
-                  )
-                }
-                aria-label="Listen to question audio"
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0 ${
-                  audioState !== 'idle'
-                    ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
-                    : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
-                }`}
-              >
-                {audioState === 'loading' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Volume2
-                    className={`h-3.5 w-3.5 ${audioState === 'playing' ? 'animate-pulse' : ''}`}
-                    aria-hidden="true"
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleListen(
+                      currentQuestion.contextSentenceAr || currentQuestion.targetWordAr,
+                      currentQuestion.contextSentenceAr ? 'example' : 'word'
+                    )
+                  }
+                  aria-label="Listen to question audio"
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0 ${
+                    audioState !== 'idle'
+                      ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
+                      : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
+                  }`}
+                >
+                  {audioState === 'loading' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Volume2
+                      className={`h-3.5 w-3.5 ${audioState === 'playing' ? 'animate-pulse' : ''}`}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>Listen</span>
+                </button>
+                {onChangeSpeechRate && (
+                  <SpeechSpeedControl
+                    rate={speechRate}
+                    onChange={onChangeSpeechRate}
+                    variant="compact"
                   />
                 )}
-                <span>Listen</span>
-              </button>
+              </div>
             </div>
 
             <p

@@ -23,10 +23,12 @@ import {
 } from '../utils/arabic';
 import { normalizeVocabTags } from '../utils/vocabTags';
 import { computeSrsMastery, SrsMasteryRing } from './SrsMasteryRing';
+import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
 interface Flashcard3DProps {
   card: VocabCard;
   speechRate?: number;
+  onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   large?: boolean;
   controlledFlipped?: boolean;
   onFlipChange?: (flipped: boolean) => void;
@@ -44,7 +46,8 @@ interface Flashcard3DProps {
 
 export function Flashcard3D({
   card,
-  speechRate = 0.92,
+  speechRate = 1,
+  onChangeSpeechRate,
   large = false,
   controlledFlipped,
   onFlipChange,
@@ -351,6 +354,14 @@ export function Flashcard3D({
                   </>
                 )}
               </button>
+
+              {onChangeSpeechRate && (
+                <SpeechSpeedControl
+                  rate={speechRate}
+                  onChange={onChangeSpeechRate}
+                  variant="compact"
+                />
+              )}
             </div>
           </div>
 
@@ -529,26 +540,35 @@ export function Flashcard3D({
                             </span>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={(e) => handleSpeak(e, ex.arabic, idx)}
-                          aria-busy={isPlayingSentence && speakingPhase === 'loading'}
-                          aria-label={`Listen to Arabic sentence ${idx + 1}`}
-                          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
-                            isPlayingSentence
-                              ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] ring-2 ring-[#DCE5D3]'
-                              : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:bg-[#FBF3DC]'
-                          }`}
-                        >
-                          {isPlayingSentence && speakingPhase === 'loading' ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Volume2
-                              className={`h-3.5 w-3.5 ${isPlayingSentence ? 'animate-pulse' : ''}`}
-                              aria-hidden="true"
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onChangeSpeechRate && (
+                            <SpeechSpeedControl
+                              rate={speechRate}
+                              onChange={onChangeSpeechRate}
+                              variant="compact"
                             />
                           )}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleSpeak(e, ex.arabic, idx)}
+                            aria-busy={isPlayingSentence && speakingPhase === 'loading'}
+                            aria-label={`Listen to Arabic sentence ${idx + 1}`}
+                            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
+                              isPlayingSentence
+                                ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] ring-2 ring-[#DCE5D3]'
+                                : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:bg-[#FBF3DC]'
+                            }`}
+                          >
+                            {isPlayingSentence && speakingPhase === 'loading' ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Volume2
+                                className={`h-3.5 w-3.5 ${isPlayingSentence ? 'animate-pulse' : ''}`}
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        </div>
                       </div>
                       <p
                         className="font-arabic-scheherazade text-xl sm:text-[21px] leading-[1.95] text-[#1F2718] text-right pt-0.5 select-text"
