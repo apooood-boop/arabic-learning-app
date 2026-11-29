@@ -262,6 +262,24 @@ export function SoundCueGraphic({ cueKey, className = 'h-9 w-9' }: SoundCueGraph
           />
         </svg>
       );
+    case 'vocab':
+      return (
+        <svg viewBox="0 0 40 40" className={className} fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="36" height="36" rx="10" fill="#FEF7E6" />
+          <rect x="11" y="10" width="18" height="20" rx="4" fill="#2D3B22" />
+          <path d="M15 16h10M15 20.5h7" stroke="#FACC15" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="26" cy="25" r="2.2" fill="#D4A338" />
+        </svg>
+      );
+    case 'root':
+      return (
+        <svg viewBox="0 0 40 40" className={className} fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="36" height="36" rx="10" fill="#EEF2E9" />
+          <circle cx="15" cy="16" r="4" stroke="#2D3B22" strokeWidth="2.1" />
+          <circle cx="25" cy="24" r="4" stroke="#9A6F14" strokeWidth="2.1" />
+          <path d="M18 18.5l4 3" stroke="#2D3B22" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
     default:
       return null;
   }

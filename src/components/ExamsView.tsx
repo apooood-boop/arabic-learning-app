@@ -30,11 +30,13 @@ import {
   unlockArabicAudioContext,
 } from '../utils/arabic';
 import { generateExamClient } from '../utils/geminiClient';
+import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
 interface ExamsViewProps {
   cards: VocabCard[];
   selectedLevel: ProficiencyLevel;
   speechRate: number;
+  onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   onRateSrs: (id: string, rating: SrsRating) => void;
   onRecordReview: () => void;
   onGoToLessons: () => void;
@@ -149,6 +151,7 @@ export function ExamsView({
   cards,
   selectedLevel,
   speechRate,
+  onChangeSpeechRate,
   onRateSrs,
   onRecordReview,
   onGoToLessons,
@@ -282,26 +285,34 @@ export function ExamsView({
           </p>
         </div>
 
-        {onOpenNotes && (
-          <button
-            type="button"
-            onClick={() =>
-              onOpenNotes({
-                type: 'exam',
-                label: 'الامتحانات · Exams',
-              })
-            }
-            className="inline-flex items-center gap-2 self-start sm:self-auto rounded-xl border border-[#DCE5D3] bg-white px-4 py-2.5 text-sm font-semibold text-[#2D3B22] hover:bg-[#FBF3DC]/70 shadow-2xs transition-colors cursor-pointer"
-          >
-            <NotebookPen className="h-4 w-4 text-[#D4A338]" aria-hidden="true" />
-            <span className="font-arabic-cairo">ملاحظاتي</span>
-            {notesCount > 0 && (
-              <span className="font-mono text-xs tabular-nums text-[#9A6F14]">
-                ({notesCount})
-              </span>
-            )}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto shrink-0">
+          {onChangeSpeechRate && (
+            <SpeechSpeedControl
+              rate={speechRate}
+              onChange={onChangeSpeechRate}
+            />
+          )}
+          {onOpenNotes && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenNotes({
+                  type: 'exam',
+                  label: 'الامتحانات · Exams',
+                })
+              }
+              className="inline-flex items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2.5 text-sm font-semibold text-[#2D3B22] hover:bg-[#FBF3DC]/70 shadow-2xs transition-colors cursor-pointer"
+            >
+              <NotebookPen className="h-4 w-4 text-[#D4A338]" aria-hidden="true" />
+              <span className="font-arabic-cairo">ملاحظاتي</span>
+              {notesCount > 0 && (
+                <span className="font-mono text-xs tabular-nums text-[#9A6F14]">
+                  ({notesCount})
+                </span>
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Exam Builder Controls */}

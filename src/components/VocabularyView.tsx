@@ -67,6 +67,7 @@ import {
 import { EditVocabCardModal } from './EditVocabCardModal';
 import { Flashcard3D } from './Flashcard3D';
 import { PracticeMode, PracticeScope } from './PracticeMode';
+import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 import { computeSrsMastery, SrsMasteryRing } from './SrsMasteryRing';
 import { QuizMode, SpeedMatchGame } from './VocabGames';
 
@@ -76,6 +77,7 @@ type CardsViewMode = 'grid' | 'focus';
 interface VocabularyViewProps {
   cards: VocabCard[];
   speechRate: number;
+  onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   currentUser?: AuthUser | null;
   analysisCache?: Record<string, WordAnalysis>;
   initialScope?: PracticeScope;
@@ -97,6 +99,7 @@ interface VocabularyViewProps {
 export function VocabularyView({
   cards,
   speechRate,
+  onChangeSpeechRate,
   currentUser = null,
   analysisCache,
   initialScope = 'all',
@@ -651,6 +654,12 @@ export function VocabularyView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onChangeSpeechRate && (
+            <SpeechSpeedControl
+              rate={speechRate}
+              onChange={onChangeSpeechRate}
+            />
+          )}
           {onOpenNotes && (
             <button
               type="button"

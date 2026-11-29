@@ -17,6 +17,7 @@ import {
   Video,
   Volume2,
   X,
+  Zap,
 } from 'lucide-react';
 import { AddLessonModal } from './components/AddLessonModal';
 import { AuthModal } from './components/AuthModal';
@@ -28,7 +29,13 @@ import { ListeningPronunciationView } from './components/ListeningPronunciationV
 import { Navbar } from './components/Navbar';
 import { NotesDrawer, type SaveNoteResult } from './components/NotesDrawer';
 import { PracticeScope } from './components/PracticeMode';
+import { isCardDueForQuickStudy, QuickStudyModal } from './components/QuickStudyModal';
 import { ReadingHistoryView } from './components/ReadingHistoryView';
+import {
+  normalizeSpeechRate,
+  SPEECH_RATE_STORAGE_KEY,
+  type SpeechSpeedValue,
+} from './components/SpeechSpeedControl';
 import { UserManagementModal } from './components/UserManagementModal';
 import { VocabularyView } from './components/VocabularyView';
 import { DailyStudyLog, WeeklyVocabChart } from './components/WeeklyVocabChart';
@@ -120,7 +127,7 @@ const DEFAULT_PREFERENCES: ReaderPreferences = {
   showTashkeel: true,
   fontSize: 32,
   fontStyle: 'scheherazade',
-  speechRate: 0.92,
+  speechRate: 0.9,
 };
 
 function getLocalDateKey(date = new Date()): string {
@@ -356,6 +363,7 @@ export default function App() {
     seq: number;
   }>({ scope: 'all', seq: 0 });
   const [isAddLessonOpen, setIsAddLessonOpen] = useState(false);
+  const [isQuickStudyOpen, setIsQuickStudyOpen] = useState(false);
   const [isNotesOpen, setIsNotesOpen] = useState(false);
   const [isUserManagementOpen, setIsUserManagementOpen] = useState(false);
   const [notesContext, setNotesContext] = useState<NoteContextTag | null>(null);
@@ -401,6 +409,64 @@ export default function App() {
   useEffect(() => {
     customLessonsRef.current = customLessons;
   }, [customLessons]);
+
+  useEffect(() => {
+    try {
+      const storedRaw = window.localStorage.getItem(SPEECH_RATE_STORAGE_KEY);
+      if (storedRaw !== null) {
+        const parsed = Number(storedRaw);
+        if (Number.isFinite(parsed)) {
+          const normalized = normalizeSpeechRate(parsed);
+          setPreferences((prev) =>
+            prev.speechRate === normalized ? prev : { ...prev, speechRate: normalized }
+          );
+          return;
+        }
+      }
+      const normalizedCurrent = normalizeSpeechRate(preferences.speechRate);
+      window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(normalizedCurrent));
+      if (preferences.speechRate !== normalizedCurrent) {
+        setPreferences((prev) => ({ ...prev, speechRate: normalizedCurrent }));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    // Initialize speech rate persistence once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleUpdatePreferences = useCallback(
+    (updater: ReaderPreferences | ((prev: ReaderPreferences) => ReaderPreferences)) => {
+      setPreferences((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        const normalizedRate = normalizeSpeechRate(next.speechRate);
+        try {
+          window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(normalizedRate));
+        } catch {
+          // Ignore storage errors
+        }
+        return normalizedRate === next.speechRate
+          ? next
+          : { ...next, speechRate: normalizedRate };
+      });
+    },
+    [setPreferences]
+  );
+
+  const handleChangeSpeechRate = useCallback(
+    (nextRate: SpeechSpeedValue) => {
+      const normalized = normalizeSpeechRate(nextRate);
+      try {
+        window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(normalized));
+      } catch {
+        // Ignore storage errors
+      }
+      setPreferences((prev) =>
+        prev.speechRate === normalized ? prev : { ...prev, speechRate: normalized }
+      );
+    },
+    [setPreferences]
+  );
 
   const showVocabToast = useCallback(
     (toast: { wordAr: string; meaning: string; alreadySaved?: boolean }) => {
@@ -688,7 +754,28 @@ export default function App() {
           if (typeof cloudProgress.dailyWordGoal === 'number') {
             setDailyWordGoal(cloudProgress.dailyWordGoal);
           }
-          if (cloudProgress.readerPreferences) setPreferences(cloudProgress.readerPreferences);
+          if (cloudProgress.readerPreferences) {
+            let storedLocalRate: SpeechSpeedValue | null = null;
+            try {
+              const rawRate = window.localStorage.getItem(SPEECH_RATE_STORAGE_KEY);
+              if (rawRate !== null && Number.isFinite(Number(rawRate))) {
+                storedLocalRate = normalizeSpeechRate(Number(rawRate));
+              }
+            } catch {
+              storedLocalRate = null;
+            }
+            const nextRate =
+              storedLocalRate ?? normalizeSpeechRate(cloudProgress.readerPreferences.speechRate);
+            try {
+              window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(nextRate));
+            } catch {
+              // Ignore storage errors
+            }
+            setPreferences({
+              ...cloudProgress.readerPreferences,
+              speechRate: nextRate,
+            });
+          }
         } else {
           void upsertUserProgressToCloud(userId, {
             selectedLevel,
@@ -1004,6 +1091,10 @@ export default function App() {
   );
   const difficultCount = useMemo(
     () => vocabCards.filter((c) => c.srsRating === 'hard').length,
+    [vocabCards]
+  );
+  const quickStudyDueCount = useMemo(
+    () => vocabCards.filter((c) => isCardDueForQuickStudy(c)).length,
     [vocabCards]
   );
   const reviewCount = vocabCards.length - learnedCount;
@@ -2206,7 +2297,7 @@ export default function App() {
               <LessonReader
                 lesson={activeLesson}
                 preferences={preferences}
-                onUpdatePreferences={setPreferences}
+                onUpdatePreferences={handleUpdatePreferences}
                 vocabStatusMap={vocabStatusMap}
                 activeWordKey={activeWordKey}
                 onSelectWord={handleSelectWord}
@@ -2266,6 +2357,28 @@ export default function App() {
                           }`}
                           aria-hidden="true"
                         />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsQuickStudyOpen(true)}
+                        className="qalam-switch-btn text-xs sm:text-sm font-bold"
+                        title="Instant 5-card flashcard review from your due words"
+                      >
+                        <Zap
+                          className="h-4 w-4 shrink-0 text-[#FACC15]"
+                          aria-hidden="true"
+                        />
+                        <span className="font-arabic-cairo">دراسة سريعة</span>
+                        <span className="text-[11px] font-semibold text-[#DCE5D3]">
+                          · Quick Study
+                        </span>
+                        {quickStudyDueCount > 0 && (
+                          <span className="rounded-md bg-[#FACC15] px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#1F2718]">
+                            {Math.min(5, quickStudyDueCount)}
+                            {quickStudyDueCount > 5 ? `/${quickStudyDueCount}` : ''}
+                          </span>
+                        )}
                       </button>
 
                       <button
@@ -2596,16 +2709,30 @@ export default function App() {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleOpenDifficultPractice}
-                      className="inline-flex items-center justify-center gap-1.5 self-start sm:self-auto rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-4 py-2 text-xs font-bold text-[#1F2718] hover:brightness-105 shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <SparklesIconFallback />
-                      <span>
-                        Practice Cards{difficultCount > 0 ? ` (${difficultCount} hard)` : ''}
-                      </span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setIsQuickStudyOpen(true)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#3B4D2B] bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Zap className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                        <span className="font-arabic-cairo">دراسة سريعة</span>
+                        <span className="font-mono tabular-nums text-[#FAFBF8]">
+                          {quickStudyDueCount > 0 ? `(${Math.min(5, quickStudyDueCount)})` : ''}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleOpenDifficultPractice}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-4 py-2 text-xs font-bold text-[#1F2718] hover:brightness-105 shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <SparklesIconFallback />
+                        <span>
+                          Practice Cards{difficultCount > 0 ? ` (${difficultCount} hard)` : ''}
+                        </span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Unified Layout: Left Compact Stat Cards Grid + Right Weekly Chart */}
@@ -2662,23 +2789,35 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* 3. Needs Review */}
-                      <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 flex items-start justify-between gap-2.5 transition-all hover:border-[#D4A338]/70">
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-[#5A6552]">Needs Review</p>
-                          <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#9A6F14]">
-                            {reviewCount}
-                          </p>
-                          <p className="mt-0.5 text-[11px] font-medium text-[#6B7861]">
-                            Ready for SRS
-                          </p>
+                      {/* 3. Needs Review / Quick Study Card */}
+                      <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 flex flex-col justify-between gap-2 transition-all hover:border-[#D4A338]/70">
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-[#5A6552]">Needs Review</p>
+                            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#9A6F14]">
+                              {reviewCount}
+                            </p>
+                            <p className="mt-0.5 text-[11px] font-medium text-[#6B7861]">
+                              {quickStudyDueCount > 0
+                                ? `${quickStudyDueCount} due for SRS`
+                                : 'All caught up'}
+                            </p>
+                          </div>
+                          <div
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8B948]/50"
+                            aria-hidden="true"
+                          >
+                            <Award className="h-4.5 w-4.5" />
+                          </div>
                         </div>
-                        <div
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8B948]/50"
-                          aria-hidden="true"
+                        <button
+                          type="button"
+                          onClick={() => setIsQuickStudyOpen(true)}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#2D3B22] hover:bg-[#FBF3DC] hover:border-[#D4A338]/70 transition-colors cursor-pointer"
                         >
-                          <Award className="h-4.5 w-4.5" />
-                        </div>
+                          <Zap className="h-3 w-3 text-[#D4A338]" aria-hidden="true" />
+                          <span className="font-arabic-cairo">دراسة سريعة</span>
+                        </button>
                       </div>
 
                       {/* 4. Lessons & Active Track */}
@@ -2746,6 +2885,7 @@ export default function App() {
             <VocabularyView
               cards={vocabCards}
               speechRate={preferences.speechRate}
+              onChangeSpeechRate={handleChangeSpeechRate}
               currentUser={currentUser}
               analysisCache={analysisCache}
               initialScope={practiceScopeRequest.scope}
@@ -2770,6 +2910,7 @@ export default function App() {
             cards={vocabCards}
             selectedLevel={selectedLevel}
             speechRate={preferences.speechRate}
+            onChangeSpeechRate={handleChangeSpeechRate}
             onRateSrs={handleRateVocabCard}
             onRecordReview={() => recordStudyActivity('reviewed')}
             onGoToLessons={() => handleSelectTab('lessons')}
@@ -2781,8 +2922,10 @@ export default function App() {
         {activeTab === 'listening' && (
           <ListeningPronunciationView
             cards={vocabCards}
+            lessons={allLessons}
             selectedLevel={selectedLevel}
             speechRate={preferences.speechRate}
+            onChangeSpeechRate={handleChangeSpeechRate}
             notesCount={studyNotes.length}
             onOpenNotes={(ctx) => handleOpenNotes(ctx)}
           />
@@ -2818,6 +2961,7 @@ export default function App() {
         isAlreadySaved={isCurrentWordSaved}
         justSaved={justSaved}
         speechRate={preferences.speechRate}
+        onChangeSpeechRate={handleChangeSpeechRate}
         onTranslate={handleTranslateWord}
         onAddToVocabulary={handleAddToVocabulary}
         onOpenVocabulary={() => {
@@ -2888,6 +3032,20 @@ export default function App() {
             onClose={() => setIsNotesOpen(false)}
             onSaveNote={handleSaveNote}
             onDeleteNote={handleDeleteNote}
+          />
+
+          <QuickStudyModal
+            isOpen={isQuickStudyOpen}
+            cards={vocabCards}
+            speechRate={preferences.speechRate}
+            onChangeSpeechRate={handleChangeSpeechRate}
+            onRateSrs={(id, rating) => {
+              handleRateVocabCard(id, rating);
+              recordStudyActivity('reviewed');
+            }}
+            onGoToLessons={() => handleSelectTab('lessons')}
+            onGoToVocabulary={() => handleSelectTab('vocabulary')}
+            onClose={() => setIsQuickStudyOpen(false)}
           />
 
           {vocabToast && (

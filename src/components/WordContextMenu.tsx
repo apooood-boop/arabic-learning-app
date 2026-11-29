@@ -10,6 +10,7 @@ import {
 import { getLexiconSpeechText } from '../data/fallbackLexicon';
 import { ProficiencyLevel, VocabCard, WordAnalysis } from '../types/arabic';
 import { applySmartPartialTashkeel, speakArabic, stopArabicSpeech, unlockArabicAudioContext } from '../utils/arabic';
+import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 import { SrsMasteryRing } from './SrsMasteryRing';
 
 export interface ActiveWordSelection {
@@ -36,6 +37,7 @@ interface WordContextMenuProps {
   isAlreadySaved: boolean;
   justSaved: boolean;
   speechRate: number;
+  onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   onTranslate: () => void;
   onAddToVocabulary: () => void;
   onOpenVocabulary: () => void;
@@ -53,6 +55,7 @@ export function WordContextMenu({
   isAlreadySaved,
   justSaved,
   speechRate,
+  onChangeSpeechRate,
   onTranslate,
   onAddToVocabulary,
   onOpenVocabulary,
@@ -353,6 +356,15 @@ export function WordContextMenu({
         {/* Translation & Examples mode with scrollable body and always-visible sticky footer */}
         {mode === 'translation' && (
           <>
+            {onChangeSpeechRate && (
+              <div className="flex items-center justify-center border-b border-[#EEF2E9] bg-[#FAFBF8] px-3 py-1.5 shrink-0">
+                <SpeechSpeedControl
+                  rate={speechRate}
+                  onChange={onChangeSpeechRate}
+                  variant="compact"
+                />
+              </div>
+            )}
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3.5">
               {loading ? (
                 <div className="space-y-3 py-1" aria-busy="true" aria-label="Loading translation">

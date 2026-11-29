@@ -11,6 +11,7 @@ export interface RepeatTargetItem {
   focusSoundAr?: string;
   focusSoundEn?: string;
   fromUserVocab?: boolean;
+  sourceLabel?: string;
 }
 
 export interface DictationTargetItem {
@@ -22,6 +23,8 @@ export interface DictationTargetItem {
   englishHint: string;
   focusNoteAr: string;
   focusNoteEn: string;
+  fromUserVocab?: boolean;
+  sourceLabel?: string;
 }
 
 export type SoundAlikeCueKey =
@@ -46,7 +49,9 @@ export type SoundAlikeCueKey =
   | 'scholar'
   | 'flag'
   | 'beauty'
-  | 'camel';
+  | 'camel'
+  | 'vocab'
+  | 'root';
 
 export interface SoundAlikeEntry {
   id: string;
@@ -67,6 +72,8 @@ export interface SoundAlikePair {
   contrastRuleAr: string;
   contrastRuleEn: string;
   items: [SoundAlikeEntry, SoundAlikeEntry];
+  fromUserVocab?: boolean;
+  sourceLabel?: string;
 }
 
 export interface ListenChooseItem {
@@ -83,6 +90,8 @@ export interface ListenChooseItem {
   correctIndex: number;
   explanationAr: string;
   explanationEn: string;
+  fromUserVocab?: boolean;
+  sourceLabel?: string;
 }
 
 export interface SentenceReadingItem {
@@ -93,6 +102,8 @@ export interface SentenceReadingItem {
   english: string;
   rhythmTipAr: string;
   rhythmTipEn: string;
+  fromUserVocab?: boolean;
+  sourceLabel?: string;
 }
 
 export interface FreeSpeakingPromptIdea {
@@ -201,6 +212,48 @@ export const REPEAT_PRACTICE_ITEMS: RepeatTargetItem[] = [
     focusSoundAr: 'العين والشدة في تَعَلُّم، والغين في اللُّغَات.',
     focusSoundEn: 'Pronounce ʿayn (ع) cleanly in taʿallum and ghayn (غ) in lughāt.',
   },
+  {
+    id: 'rep-int-5',
+    level: 'intermediate',
+    kind: 'word',
+    textAr: 'تَطَوُّر',
+    speechTextAr: 'تطور',
+    transliteration: 'taṭawwur',
+    english: 'Development / Evolution',
+    focusSoundAr: 'التاء المرقّقة ثم الطاء المفخّمة والواو المشدّدة.',
+    focusSoundEn: 'Shift smoothly from light tāʾ (ت) to emphatic ṭāʾ (ط) and doubled wāw.',
+  },
+  {
+    id: 'rep-int-6',
+    level: 'intermediate',
+    kind: 'word',
+    textAr: 'مُشَارَكَة',
+    speechTextAr: 'مشاركة',
+    transliteration: 'mushāraka',
+    english: 'Participation / Sharing',
+    focusSoundAr: 'الشين مع مدّ الألف والراء المرقّقة المفتوحة.',
+    focusSoundEn: 'Hold long ā cleanly after shīn before crisp rāʾ.',
+  },
+  {
+    id: 'rep-int-7',
+    level: 'intermediate',
+    kind: 'sentence',
+    textAr: 'يُفَضِّلُ كَثِيرٌ مِنَ الشَّبَابِ العَمَلَ التَّطَوُّعِيَّ فِي العُطْلَةِ',
+    transliteration: 'yufaḍḍilu kathīrun mina sh-shabābi l-ʿamala t-taṭawwuʿīya fī l-ʿuṭla',
+    english: 'Many young people prefer volunteer work during the break.',
+    focusSoundAr: 'الضاد المشدّدة في يُفَضِّلُ، والطاء والعين في التَّطَوُّعِيّ.',
+    focusSoundEn: 'Articulate doubled ḍād in yufaḍḍilu and emphatic ṭāʾ in taṭawwuʿī.',
+  },
+  {
+    id: 'rep-int-8',
+    level: 'intermediate',
+    kind: 'sentence',
+    textAr: 'نَاقَشْنَا أَهَمِّيَّةَ تَنْظِيمِ الوَقْتِ لِتَحْقِيقِ الأَهْدَافِ',
+    transliteration: 'nāqashnā ahammīyata tanẓīmi l-waqti li-taḥqīqi l-ahdāf',
+    english: 'We discussed the importance of time management to achieve goals.',
+    focusSoundAr: 'الظاء المفخّمة في تَنْظِيم، والحاء والقاف في لِتَحْقِيق.',
+    focusSoundEn: 'Keep emphatic ẓāʾ (ظ) clear in tanẓīm and crisp ḥāʾ + qāf in taḥqīq.',
+  },
 
   // Advanced
   {
@@ -217,6 +270,28 @@ export const REPEAT_PRACTICE_ITEMS: RepeatTargetItem[] = [
   {
     id: 'rep-adv-2',
     level: 'advanced',
+    kind: 'word',
+    textAr: 'اسْتِشْرَاف',
+    speechTextAr: 'استشراف',
+    transliteration: 'istishrāf',
+    english: 'Foresight / Anticipating the future',
+    focusSoundAr: 'تدرّج السين والتاء المرقّقتين مع الشين والراء المفخّمة.',
+    focusSoundEn: 'Balance light sīn/tāʾ opening against heavy rāʾ + long ā.',
+  },
+  {
+    id: 'rep-adv-3',
+    level: 'advanced',
+    kind: 'word',
+    textAr: 'مُضَاهَاة',
+    speechTextAr: 'مضاهاة',
+    transliteration: 'muḍāhāh',
+    english: 'Emulation / Parallel comparison',
+    focusSoundAr: 'الضاد المفخّمة والهاء الهوائية الممدودة.',
+    focusSoundEn: 'Contrast deep emphatic ḍād (ض) with soft breathy hāʾ (هـ).',
+  },
+  {
+    id: 'rep-adv-4',
+    level: 'advanced',
     kind: 'sentence',
     textAr: 'تُعَدُّ القِرَاءَةُ الوَاعِيَةُ مِفْتَاحَ النُّضْجِ الفِكْرِيِّ',
     transliteration: 'tuʿaddu l-qirāʾatu l-wāʿiyatu miftāḥa n-nuḍji l-fikrī',
@@ -225,7 +300,7 @@ export const REPEAT_PRACTICE_ITEMS: RepeatTargetItem[] = [
     focusSoundEn: 'Articulate ʿayn in al-wāʿiya and damped ḍād in an-nuḍj.',
   },
   {
-    id: 'rep-adv-3',
+    id: 'rep-adv-5',
     level: 'advanced',
     kind: 'sentence',
     textAr: 'لَا يَسْتَقِيمُ الظِّلُّ وَالعُودُ أَعْوَجُ',
@@ -233,6 +308,26 @@ export const REPEAT_PRACTICE_ITEMS: RepeatTargetItem[] = [
     english: 'The shadow cannot be straight while the branch is crooked.',
     focusSoundAr: 'الظاء المفخّمة المشدّدة في الظِّلُّ والعين في العُود.',
     focusSoundEn: 'Keep emphatic ẓāʾ (ظ) distinct from zāy/dhāl in aẓ-ẓill.',
+  },
+  {
+    id: 'rep-adv-6',
+    level: 'advanced',
+    kind: 'sentence',
+    textAr: 'يَتَطَلَّبُ النَّقْدُ البَنَّاءُ مَوْضُوعِيَّةً وَانْضِبَاطًا فِي العِبَارَةِ',
+    transliteration: 'yataṭallabu n-naqdu l-bannāʾu mawḍūʿīyatan wa-nḍibāṭan fī l-ʿibāra',
+    english: 'Constructive criticism requires objectivity and precision of expression.',
+    focusSoundAr: 'الطاء المشدّدة في يَتَطَلَّب، والضاد والعين في مَوْضُوعِيَّة.',
+    focusSoundEn: 'Control emphatic ṭāʾ and ḍād clusters cleanly without rushing.',
+  },
+  {
+    id: 'rep-adv-7',
+    level: 'advanced',
+    kind: 'sentence',
+    textAr: 'تَزْدَهِرُ المَعْرِفَةُ حِينَ يَتَقَاطَعُ البَحْثُ الدَّؤُوبُ مَعَ التَّأَمُّلِ العَمِيقِ',
+    transliteration: 'tazdahiru l-maʿrifatu ḥīna yataqāṭaʿu l-baḥthu d-daʾūbu maʿa t-taʾammuli l-ʿamīq',
+    english: 'Knowledge flourishes when diligent inquiry intersects with deep reflection.',
+    focusSoundAr: 'الزاي والدال في تَزْدَهِر، والهمزة الممدودة في الدَّؤُوب.',
+    focusSoundEn: 'Keep zāy-dāl crisp in tazdahiru and hamza + long ū clear in ad-daʾūb.',
   },
 ];
 
@@ -331,6 +426,26 @@ export const DICTATION_ITEMS: DictationTargetItem[] = [
     focusNoteAr: 'الضاد (ض) وليس الدال (د)، مع مدّ الواو والياء.',
     focusNoteEn: 'Emphatic ḍād (ض) rather than dāl (د), plus long ū and ī.',
   },
+  {
+    id: 'dic-int-w4',
+    level: 'intermediate',
+    kind: 'word',
+    textAr: 'اسْتِثْمَار',
+    speechTextAr: 'استثمار',
+    englishHint: 'Investment',
+    focusNoteAr: 'السين المرقّقة ثم التاء ثم الثاء اللثوية (ث) قبل مدّ الألف.',
+    focusNoteEn: 'Keep sīn (س), tāʾ (ت), and interdental thāʾ (ث) distinct.',
+  },
+  {
+    id: 'dic-int-w5',
+    level: 'intermediate',
+    kind: 'word',
+    textAr: 'مُحَافَظَة',
+    speechTextAr: 'محافظة',
+    englishHint: 'Preservation / Governorate',
+    focusNoteAr: 'الحاء الحلقية (ح) والظاء المفخّمة (ظ) والتاء المربوطة.',
+    focusNoteEn: 'Pharyngeal ḥāʾ (ح), emphatic ẓāʾ (ظ), and final tāʾ marbūṭa (ة).',
+  },
   // Intermediate Sentences
   {
     id: 'dic-int-s1',
@@ -351,6 +466,26 @@ export const DICTATION_ITEMS: DictationTargetItem[] = [
     englishHint: 'Success requires patience and determination.',
     focusNoteAr: 'الحاء في يَحْتَاج، والصاد في صَبْر، والزاي في عَزِيمَة.',
     focusNoteEn: 'Check ḥāʾ (ح), ṣād (ص) in ṣabr, and zāy (ز) in ʿazīma.',
+  },
+  {
+    id: 'dic-int-s3',
+    level: 'intermediate',
+    kind: 'sentence',
+    textAr: 'اتَّفَقَ الفَرِيقُ عَلَى تَنْفِيذِ المَشْرُوعِ فِي المَوْعِدِ المُحَدَّدِ',
+    speechTextAr: 'اتفق الفريق على تنفيذ المشروع في الموعد المحدد',
+    englishHint: 'The team agreed to execute the project on the scheduled date.',
+    focusNoteAr: 'القاف في الفَرِيق، والذال في تَنْفِيذ، والعين والحاء في المَوْعِد والمُحَدَّد.',
+    focusNoteEn: 'Watch qāf in al-farīq, dhāl (ذ) in tanfīdh, and ʿayn/ḥāʾ.',
+  },
+  {
+    id: 'dic-int-s4',
+    level: 'intermediate',
+    kind: 'sentence',
+    textAr: 'تُسْهِمُ القِرَاءَةُ اليَوْمِيَّةُ فِي تَوْسِيعِ المَدَارِكِ',
+    speechTextAr: 'تسهم القراءة اليومية في توسيع المدارك',
+    englishHint: 'Daily reading contributes to broadening horizons.',
+    focusNoteAr: 'السين والهاء في تُسْهِم، والهمزة على السطر في القِرَاءَة.',
+    focusNoteEn: 'Hear sīn + hāʾ in tushimu and standalone hamza in al-qirāʾa.',
   },
 
   // Advanced Words
@@ -374,6 +509,26 @@ export const DICTATION_ITEMS: DictationTargetItem[] = [
     focusNoteAr: 'التاء المرقّقة تليها الضاد المفخّمة ومدّ الألف.',
     focusNoteEn: 'Light tāʾ (ت) followed by emphatic ḍād (ض) and long ā.',
   },
+  {
+    id: 'dic-adv-w3',
+    level: 'advanced',
+    kind: 'word',
+    textAr: 'اسْتِقْصَاء',
+    speechTextAr: 'استقصاء',
+    englishHint: 'Investigation / Inquiry',
+    focusNoteAr: 'السين المرقّقة ثم القاف والصاد المفخّمة، وتنتهي بهمزة على السطر.',
+    focusNoteEn: 'Light sīn before deep qāf + emphatic ṣād, ending in hamza on the line.',
+  },
+  {
+    id: 'dic-adv-w4',
+    level: 'advanced',
+    kind: 'word',
+    textAr: 'تَوَاطُؤ',
+    speechTextAr: 'تواطؤ',
+    englishHint: 'Collusion / Complicity',
+    focusNoteAr: 'التاء المرقّقة ثم الطاء المفخّمة والهمزة المتطرفة على الواو (ؤ).',
+    focusNoteEn: 'Contrast light tāʾ with emphatic ṭāʾ and final hamza on wāw (ؤ).',
+  },
   // Advanced Sentences
   {
     id: 'dic-adv-s1',
@@ -394,6 +549,26 @@ export const DICTATION_ITEMS: DictationTargetItem[] = [
     englishHint: 'Silence sometimes makes a deeper impact than words.',
     focusNoteAr: 'الصاد والعين في يَصْنَع، والثاء في أَثَرًا، والعين والقاف في أَعْمَق.',
     focusNoteEn: 'Watch ṣād/ʿayn in yaṣnaʿ, thāʾ in atharan, and ʿayn/qāf in aʿmaq.',
+  },
+  {
+    id: 'dic-adv-s3',
+    level: 'advanced',
+    kind: 'sentence',
+    textAr: 'لَا تَنْهَ عَنْ خُلُقٍ وَتَأْتِيَ مِثْلَهُ عَارٌ عَلَيْكَ إِذَا فَعَلْتَ عَظِيمُ',
+    speechTextAr: 'لا تنه عن خلق وتأتي مثله عار عليك إذا فعلت عظيم',
+    englishHint: 'Do not forbid a habit while practicing it yourself; that brings shame.',
+    focusNoteAr: 'الهاء في تَنْهَ، والخاء والقاف في خُلُق، والظاء في عَظِيم.',
+    focusNoteEn: 'Notice soft hāʾ in tanha, deep khāʾ/qāf in khuluq, and ẓāʾ in ʿaẓīm.',
+  },
+  {
+    id: 'dic-adv-s4',
+    level: 'advanced',
+    kind: 'sentence',
+    textAr: 'إِنَّ المَبَادِئَ الرَّاسِخَةَ لَا تَتَزَعْزَعُ أَمَامَ الضُّغُوطِ العَابِرَةِ',
+    speechTextAr: 'إن المبادئ الراسخة لا تتزعزع أمام الضغوط العابرة',
+    englishHint: 'Firm principles do not waver in the face of passing pressures.',
+    focusNoteAr: 'الهمزة على الياء في المَبَادِئ، والزاي والعين في تَتَزَعْزَع، والضاد والغين في الضُّغُوط.',
+    focusNoteEn: 'Check hamza seat ئ in mabādiʾ, zāy/ʿayn in tatazaʿzaʿ, and ḍād/ghayn.',
   },
 ];
 
@@ -728,6 +903,126 @@ export const SOUND_ALIKE_PAIRS: SoundAlikePair[] = [
       },
     ],
   },
+  {
+    id: 'pair-hazm-hazam',
+    titleAr: 'حَزْم × هَزْم',
+    titleEn: 'ḥazm vs. hazm (ح / هـ)',
+    level: 'intermediate',
+    contrastRuleAr: 'الحاء الحلقية في «حَزْم» تختلف عن الهاء الهوائية الخفيفة في «هَزْم».',
+    contrastRuleEn: 'Crisp pharyngeal ḥāʾ in ḥazm (resolve) contrasts with airy hāʾ in hazm (defeat).',
+    items: [
+      {
+        id: 'hazm',
+        wordAr: 'حَزْم',
+        speechTextAr: 'حزم',
+        transliteration: 'ḥazm',
+        meaningEn: 'Firmness / Resolve',
+        meaningAr: 'العزم والانضباط',
+        cueKey: 'strike',
+        highlightChar: 'ح',
+      },
+      {
+        id: 'hazam',
+        wordAr: 'هَزْم',
+        speechTextAr: 'هزم',
+        transliteration: 'hazm',
+        meaningEn: 'Defeating / Routing',
+        meaningAr: 'الغَلَبة والهَزْم',
+        cueKey: 'breath',
+        highlightChar: 'هـ',
+      },
+    ],
+  },
+  {
+    id: 'pair-qadr-qadar',
+    titleAr: 'قَدْر × قَدَر',
+    titleEn: 'qadr vs. qadar (Sukūn vs. Fatḥa)',
+    level: 'intermediate',
+    contrastRuleAr: 'السكون على الدال في «قَدْر» مقابل الفتحة في «قَدَر» يغيّر المعنى والإيقاع.',
+    contrastRuleEn: 'A silent dāl in qadr (worth/measure) vs. open vowel a in qadar (destiny).',
+    items: [
+      {
+        id: 'qadr',
+        wordAr: 'قَدْر',
+        speechTextAr: 'قدر',
+        transliteration: 'qadr',
+        meaningEn: 'Worth / Extent',
+        meaningAr: 'القيمة والمقدار',
+        cueKey: 'half',
+        highlightChar: 'دْ',
+      },
+      {
+        id: 'qadar',
+        wordAr: 'قَدَر',
+        speechTextAr: 'قدر',
+        transliteration: 'qadar',
+        meaningEn: 'Destiny / Fate',
+        meaningAr: 'القضاء والقدر',
+        cueKey: 'trail',
+        highlightChar: 'دَ',
+      },
+    ],
+  },
+  {
+    id: 'pair-shakk-shaqq',
+    titleAr: 'شَكّ × شَقّ',
+    titleEn: 'shakk vs. shaqq (ك / ق)',
+    level: 'advanced',
+    contrastRuleAr: 'الكاف المشدّدة المرقّقة في «شَكّ» مقابل القاف المشدّدة المفخّمة في «شَقّ».',
+    contrastRuleEn: 'Doubled light kāf in shakk (doubt) vs. doubled deep uvular qāf in shaqq (crack/split).',
+    items: [
+      {
+        id: 'shakk',
+        wordAr: 'شَكّ',
+        speechTextAr: 'شك',
+        transliteration: 'shakk',
+        meaningEn: 'Doubt / Uncertainty',
+        meaningAr: 'الريب وعدم اليقين',
+        cueKey: 'vocab',
+        highlightChar: 'كّ',
+      },
+      {
+        id: 'shaqq',
+        wordAr: 'شَقّ',
+        speechTextAr: 'شق',
+        transliteration: 'shaqq',
+        meaningEn: 'Crack / Hardship / Splitting',
+        meaningAr: 'الصدع أو المشقة',
+        cueKey: 'strike',
+        highlightChar: 'قّ',
+      },
+    ],
+  },
+  {
+    id: 'pair-nazara-nadhara',
+    titleAr: 'نَظَرَ × نَذَرَ',
+    titleEn: 'naẓara vs. nadhara (ظ / ذ)',
+    level: 'advanced',
+    contrastRuleAr: 'الظاء المفخّمة في «نَظَرَ» مقابل الذال المرقّقة في «نَذَرَ» مع نفس مخرج اللسان.',
+    contrastRuleEn: 'Emphatic interdental ẓāʾ in naẓara (looked) vs. light interdental dhāl in nadhara (vowed).',
+    items: [
+      {
+        id: 'nazara',
+        wordAr: 'نَظَرَ',
+        speechTextAr: 'نظر',
+        transliteration: 'naẓara',
+        meaningEn: 'He looked / Considered',
+        meaningAr: 'أَبْصَرَ وتأمّل',
+        cueKey: 'shadow',
+        highlightChar: 'ظ',
+      },
+      {
+        id: 'nadhara',
+        wordAr: 'نَذَرَ',
+        speechTextAr: 'نذر',
+        transliteration: 'nadhara',
+        meaningEn: 'He vowed / Dedicated',
+        meaningAr: 'أَوْجَبَ على نفسه عهداً',
+        cueKey: 'root',
+        highlightChar: 'ذ',
+      },
+    ],
+  },
 ];
 
 export const LISTEN_CHOOSE_ITEMS: ListenChooseItem[] = [
@@ -819,6 +1114,57 @@ export const LISTEN_CHOOSE_ITEMS: ListenChooseItem[] = [
     explanationAr: '«رَغْمَ ازْدِحَامِ الطَّرِيقِ» تعني رغم الازدحام، و«وَصَلْنَا قَبْلَ بَدْءِ النَّدْوَةِ» أي قبل البداية.',
     explanationEn: '«رغم ازدحام الطريق» = despite traffic; «قبل بدء الندوة» = before the seminar started.',
   },
+  {
+    id: 'lc-int-3',
+    level: 'intermediate',
+    audioTextAr: 'أَعْتَذِرُ عَنِ التَّأَخُّرِ، فَقَدْ كَانَ المَرُورُ مُتَوَقِّفًا بِسَبَبِ الأَمْطَارِ',
+    speechTextAr: 'أعتذر عن التأخر، فقد كان المرور متوقفا بسبب الأمطار',
+    promptTypeAr: 'استمع للعبارة واختر الردَّ المناسب',
+    promptTypeEn: 'Listen to the apology and pick the most natural reply',
+    options: [
+      { textAr: 'لَا بَأْسَ عَلَيْكَ، الأَهَمُّ أَنَّكَ وَصَلْتَ سَالِمًا.', textEn: 'No problem at all — what matters is you arrived safely.' },
+      { textAr: 'الشَّمْسُ سَاطِعَةٌ فِي الشَّاطِئِ.', textEn: 'The sun is bright at the beach.' },
+      { textAr: 'أُفَضِّلُ القَهْوَةَ السَّادَةَ بَعْدَ الغَدَاءِ.', textEn: 'I prefer black coffee after lunch.' },
+      { textAr: 'اشْتَرَيْتُ تَذْكِرَةَ السَّفَرِ أَمْسِ.', textEn: 'I bought the travel ticket yesterday.' },
+    ],
+    correctIndex: 0,
+    explanationAr: 'عندما يعتذر المتحدث عن التأخر بسبب المطر، فالرّدّ الطبيعي اللطيف هو «لَا بَأْسَ عَلَيْكَ...».',
+    explanationEn: 'A warm reply to an apology for traffic delay is «لا بأس عليك، المهم أنك وصلت سالماً».',
+  },
+  {
+    id: 'lc-int-4',
+    level: 'intermediate',
+    audioTextAr: 'يُفَضَّلُ مُرَاجَعَةُ المُفْرَدَاتِ الصَّعْبَةِ قَبْلَ النَّوْمِ لِتَثْبِيتِهَا فِي الذَّاكِرَةِ',
+    speechTextAr: 'يفضل مراجعة المفردات الصعبة قبل النوم لتثبيتها في الذاكرة',
+    promptTypeAr: 'استمع للنصيحة واختر المعنى الصحيح',
+    promptTypeEn: 'Listen to the study advice and choose the right meaning',
+    options: [
+      { textEn: 'Reviewing difficult vocabulary before sleep helps anchor it in memory.' },
+      { textEn: 'Avoid reading any Arabic texts during the evening hours.' },
+      { textEn: 'Only memorize words once a month without repeating them.' },
+      { textEn: 'Writing fast is more important than understanding word meanings.' },
+    ],
+    correctIndex: 0,
+    explanationAr: '«مُرَاجَعَةُ المُفْرَدَاتِ الصَّعْبَةِ قَبْلَ النَّوْمِ» تعين على تثبيتها في الذاكرة.',
+    explanationEn: 'Key phrase: «لتثبيتها في الذاكرة» = to anchor them in memory.',
+  },
+  {
+    id: 'lc-int-5',
+    level: 'intermediate',
+    audioTextAr: 'مَا رَأْيُكَ فِي تَقْسِيمِ المَهَامِّ بَيْنَنَا حَتَّى نُنْجِزَ التَّقْرِيرَ اليَوْمَ؟',
+    speechTextAr: 'ما رأيك في تقسيم المهام بيننا حتى ننجز التقرير اليوم؟',
+    promptTypeAr: 'استمع للاقتراح واختر الفكرة المقصودة',
+    promptTypeEn: 'Listen to the proposal and choose what the speaker suggests',
+    options: [
+      { textEn: 'Dividing the tasks between us so we can finish the report today.' },
+      { textEn: 'Postponing the report until the end of next week.' },
+      { textEn: 'Asking another department to write the introduction.' },
+      { textEn: 'Printing extra copies before editing the draft.' },
+    ],
+    correctIndex: 0,
+    explanationAr: '«تَقْسِيمِ المَهَامِّ بَيْنَنَا حَتَّى نُنْجِزَ التَّقْرِيرَ» يعني توزيع العمل لإتمامه اليوم.',
+    explanationEn: '«تقسيم المهام بيننا» means splitting tasks; «ننجز التقرير اليوم» means finishing the report today.',
+  },
 
   // Advanced
   {
@@ -854,6 +1200,57 @@ export const LISTEN_CHOOSE_ITEMS: ListenChooseItem[] = [
     correctIndex: 0,
     explanationAr: '«أَثْمَنُ مَا يُقَدِّمُهُ الحِوَارُ الصَّادِقُ» = أغلى ما يمنحه الحوار الجاد وهو توسيع الفهم المشترك.',
     explanationEn: 'Key phrase: «توسيع أفق الفهم المتبادل» (widening the horizon of mutual understanding).',
+  },
+  {
+    id: 'lc-adv-3',
+    level: 'advanced',
+    audioTextAr: 'إِنَّ الِاخْتِلَافَ فِي الرَّأْيِ لَا يُفْسِدُ الوُدَّ مَا دَامَ مَحْكُومًا بِآدَابِ الاسْتِمَاعِ',
+    speechTextAr: 'إن الاختلاف في الرأي لا يفسد الود ما دام محكوما بآداب الاستماع',
+    promptTypeAr: 'استمع للعبارة واختر المعنى الأدق',
+    promptTypeEn: 'Listen to the nuanced statement and select its core meaning',
+    options: [
+      { textEn: 'Differences of opinion need not spoil goodwill when guided by respectful listening.' },
+      { textEn: 'People who agree quickly never need to discuss complex topics.' },
+      { textEn: 'Public debates always weaken personal friendships over time.' },
+      { textEn: 'Silence is preferable whenever two viewpoints diverge.' },
+    ],
+    correctIndex: 0,
+    explanationAr: 'العبارة تؤكّد أن الاختلاف الفكري يحفظ المودة إذا التزم الطرفان بأدب الإنصات.',
+    explanationEn: '«لا يفسد الود» = does not spoil affection; «آداب الاستماع» = etiquette of attentive listening.',
+  },
+  {
+    id: 'lc-adv-4',
+    level: 'advanced',
+    audioTextAr: 'قَدْ يَخْتَصِرُ مِثَالٌ وَاضِحٌ صَفَحَاتٍ طِوَالًا مِنَ الشَّرْحِ المُجَرَّدِ',
+    speechTextAr: 'قد يختصر مثال واضح صفحات طوالا من الشرح المجرد',
+    promptTypeAr: 'استمع واختر المغزى الصحيح',
+    promptTypeEn: 'Listen carefully and choose the intended takeaway',
+    options: [
+      { textEn: 'One clear example can summarize pages of abstract explanation.' },
+      { textEn: 'Long books are always clearer than brief spoken summaries.' },
+      { textEn: 'Abstract theory should avoid real-world illustrations.' },
+      { textEn: 'Writing examples takes more pages than theoretical rules.' },
+    ],
+    correctIndex: 0,
+    explanationAr: '«يَخْتَصِرُ مِثَالٌ وَاضِحٌ» = يوجز المثالُ الدقيقُ كثيراً من الشرح النظري المجرد.',
+    explanationEn: '«يختصر مثال واضح» = a clear example condenses; «الشرح المجرد» = abstract explanation.',
+  },
+  {
+    id: 'lc-adv-5',
+    level: 'advanced',
+    audioTextAr: 'كُلَّمَا اتَّسَعَتْ حَصِيلَتُكَ اللُّغَوِيَّةُ ازْدَادَتْ قُدْرَتُكَ عَلَى التَّعْبِيرِ الدَّقِيقِ عَنِ المَعَانِي الدَّقِيقَةِ',
+    speechTextAr: 'كلما اتسعت حصيلتك اللغوية ازدادت قدرتك على التعبير الدقيق عن المعاني الدقيقة',
+    promptTypeAr: 'استمع للعبارة واختر المعنى المطابق',
+    promptTypeEn: 'Listen and choose the matching interpretation',
+    options: [
+      { textEn: 'The broader your vocabulary grows, the better you express subtle nuances.' },
+      { textEn: 'Speaking rapidly is the surest sign of linguistic fluency.' },
+      { textEn: 'Memorizing grammar tables replaces reading authentic literature.' },
+      { textEn: 'Short phrases rarely convey precise emotional meaning.' },
+    ],
+    correctIndex: 0,
+    explanationAr: '«اتَّسَعَتْ حَصِيلَتُكَ اللُّغَوِيَّةُ» ترتبط طردياً بالقدرة على التعبير الدقيق.',
+    explanationEn: '«حصيلتك اللغوية» = your lexical repertoire; «المعاني الدقيقة» = subtle nuances.',
   },
 ];
 
@@ -895,6 +1292,24 @@ export const SENTENCE_READING_ITEMS: SentenceReadingItem[] = [
     rhythmTipEn: 'Keep dhāl clear in adh-dhihn and end sharply on emphatic ṭāʾ in an-nashāṭ.',
   },
   {
+    id: 'sr-int-3',
+    level: 'intermediate',
+    sentenceAr: 'عِنْدَمَا نَتَبَادَلُ الخِبْرَاتِ بِصِدْقٍ نَخْتَصِرُ طَرِيقًا طَوِيلًا مِنَ التَّجْرِبَةِ',
+    transliteration: 'ʿindamā natabādalu l-khibirāti bi-ṣidqin nakhtaṣiru ṭarīqan ṭawīlan mina t-tajriba',
+    english: 'When we share experiences sincerely, we shorten a long road of trial and error.',
+    rhythmTipAr: 'وازن بين الصاد في بِصِدْق ونَخْتَصِر، والطاء في طَرِيقًا وطَوِيلًا.',
+    rhythmTipEn: 'Project crisp ṣād in bi-ṣidq/nakhtaṣiru and emphatic ṭāʾ in ṭarīqan ṭawīlan.',
+  },
+  {
+    id: 'sr-int-4',
+    level: 'intermediate',
+    sentenceAr: 'لَا يَكْفِي حِفْظُ الكَلِمَاتِ مُفْرَدَةً دُونَ سَمَاعِهَا فِي جُمَلٍ حَيَّةٍ',
+    transliteration: 'lā yakfī ḥifẓu l-kalimāti mufradatan dūna samāʿihā fī jumalin ḥayya',
+    english: 'Memorizing isolated words is not enough without hearing them in living sentences.',
+    rhythmTipAr: 'أَظهِر الحاء والظاء في حِفْظ، والشدة والياء في حَيَّة.',
+    rhythmTipEn: 'Articulate ḥāʾ + ẓāʾ cleanly in ḥifẓ and pause naturally at sentence end.',
+  },
+  {
     id: 'sr-adv-1',
     level: 'advanced',
     sentenceAr: 'تَتَجَلَّى فَصَاحَةُ المُتَحَدِّثِ فِي حُسْنِ اخْتِيَارِ الأَلْفَاظِ وَاتِّزَانِ الإِيقَاعِ',
@@ -911,6 +1326,24 @@ export const SENTENCE_READING_ITEMS: SentenceReadingItem[] = [
     english: 'Whoever masters attentive listening grasps what hurried words overlook.',
     rhythmTipAr: 'فرّق بين القاف والتاء في أَتْقَنَ، والصاد والغين في الإِصْغَاء.',
     rhythmTipEn: 'Project crisp qāf in atqana and smooth transition from ṣād to ghayn in al-iṣghāʾ.',
+  },
+  {
+    id: 'sr-adv-3',
+    level: 'advanced',
+    sentenceAr: 'يَصْنَعُ الأُسْلُوبُ الرَّزِينُ جِسْرًا مِنَ الثِّقَةِ بَيْنَ الكَاتِبِ وَقَارِئِهِ',
+    transliteration: 'yaṣnaʿu l-uslūbu r-razīnu jisran mina th-thiqati bayna l-kātibi wa-qāriʾih',
+    english: 'A composed style builds a bridge of trust between writer and reader.',
+    rhythmTipAr: 'انتبه للصاد والعين في يَصْنَع، والثاء المشددة في الثِّقَة، والهمزة في قَارِئِهِ.',
+    rhythmTipEn: 'Balance emphatic ṣād in yaṣnaʿ with interdental thāʾ in ath-thiqa.',
+  },
+  {
+    id: 'sr-adv-4',
+    level: 'advanced',
+    sentenceAr: 'إِنَّ التَّأَنِّيَ فِي إِصْدَارِ الأَحْكَامِ يَصُونُ الفِكْرَ مِنَ التَّسَرُّعِ وَالشَّطَطِ',
+    transliteration: 'inna t-taʾanniya fī iṣdāri l-aḥkāmi yaṣūnu l-fikra mina t-tasarruʿi wa-sh-shaṭaṭ',
+    english: 'Deliberation in forming judgments protects thought from haste and excess.',
+    rhythmTipAr: 'ميّز الصاد في إِصْدَار ويَصُون، والطاء المكرّرة في الشَّطَط.',
+    rhythmTipEn: 'Keep ṣād steady across iṣdār/yaṣūn and finish crisply on double ṭāʾ in ash-shaṭaṭ.',
   },
 ];
 

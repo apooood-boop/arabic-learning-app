@@ -5,6 +5,13 @@ import {
 } from '../data/fallbackLexicon';
 import { generateFallbackLessonQuiz } from '../data/lessonQuizzes';
 import type {
+  DictationTargetItem,
+  ListenChooseItem,
+  RepeatTargetItem,
+  SentenceReadingItem,
+  SoundAlikePair,
+} from '../data/listeningPronunciationData';
+import type {
   FreeSpeechEvaluation,
   GeneratedConversation,
   GeneratedExam,
@@ -1947,3 +1954,431 @@ export async function extractArabicTextFromImageClient(params: {
     throw err instanceof Error ? err : new Error(String(err));
   }
 }
+
+export interface GeneratedListeningBatchResult {
+  repeatItems?: RepeatTargetItem[];
+  dictationItems?: DictationTargetItem[];
+  soundPairs?: SoundAlikePair[];
+  listenChooseItems?: ListenChooseItem[];
+  sentenceReadingItems?: SentenceReadingItem[];
+  source: 'gemini' | 'fallback';
+}
+
+export async function generateListeningPracticeBatchClient(params: {
+  mode: 'repeat' | 'dictation' | 'pairs' | 'listen_choose' | 'sentence_reading';
+  level: ProficiencyLevel;
+  dictationKind?: 'word' | 'sentence';
+  vocabWords?: Array<{ arabic: string; english: string }>;
+  existingTexts?: string[];
+}): Promise<GeneratedListeningBatchResult | null> {
+  const apiKey = getClientGeminiApiKey();
+  if (!apiKey || Date.now() < getCooldownUntil()) {
+    return null;
+  }
+
+  const levelDesc =
+    params.level === 'beginner'
+      ? 'Beginner (مبتدئ): short everyday words (4-7 words max per sentence), simple daily topics.'
+      : params.level === 'advanced'
+        ? 'Advanced (متقدم): rich, idiomatic, nuanced Modern Standard Arabic (10-16 words per sentence), sophisticated vocabulary, deep sound contrasts.'
+        : 'Intermediate (متوسط): practical real-world Modern Standard Arabic (7-12 words per sentence), natural connected clauses, work/travel/culture/study topics.';
+
+  const vocabContext =
+    params.vocabWords && params.vocabWords.length > 0
+      ? `\nLearner saved flashcards (weave some in naturally if helpful):\n${params.vocabWords
+          .slice(0, 12)
+          .map((v) => `- ${v.arabic} (${v.english})`)
+          .join('\n')}`
+      : '';
+
+  const avoidContext =
+    params.existingTexts && params.existingTexts.length > 0
+      ? `\nDO NOT repeat or closely duplicate any of these existing items:\n${params.existingTexts
+          .slice(-20)
+          .map((t) => `- ${t}`)
+          .join('\n')}`
+      : '';
+
+  const nonce = Date.now().toString(36).slice(-4);
+
+  if (params.mode === 'repeat') {
+    const parsed = await generateGeminiJson<{
+      items?: Array<{
+        kind?: 'word' | 'sentence';
+        textAr?: string;
+        transliteration?: string;
+        english?: string;
+        focusSoundAr?: string;
+        focusSoundEn?: string;
+      }>;
+    }>({
+      prompt: `Generate 4 fresh Arabic pronunciation & repetition items for ${levelDesc}.${vocabContext}${avoidContext}
+
+Include 2 distinct words and 2 natural sentences. Apply Smart Partial Tashkeel on textAr. Explain the key Arabic consonant/vowel articulation point in focusSoundAr and focusSoundEn.`,
+      systemInstruction:
+        'You are an Arabic phonetics coach creating level-appropriate repetition drills in compact JSON.',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          items: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                kind: { type: 'STRING' },
+                textAr: { type: 'STRING' },
+                transliteration: { type: 'STRING' },
+                english: { type: 'STRING' },
+                focusSoundAr: { type: 'STRING' },
+                focusSoundEn: { type: 'STRING' },
+              },
+              required: ['kind', 'textAr', 'transliteration', 'english', 'focusSoundAr', 'focusSoundEn'],
+            },
+          },
+        },
+        required: ['items'],
+      },
+    });
+
+    if (!parsed?.items?.length) return null;
+    return {
+      source: 'gemini',
+      repeatItems: parsed.items
+        .filter((i) => i.textAr?.trim())
+        .slice(0, 5)
+        .map((i, idx) => {
+          const textAr = applySmartPartialTashkeel(i.textAr!.trim());
+          return {
+            id: `ai-rep-${params.level}-${nonce}-${idx}`,
+            level: params.level,
+            kind: i.kind === 'word' || textAr.split(/\s+/).length <= 2 ? 'word' : 'sentence',
+            textAr,
+            speechTextAr: stripFinalIrabForSpeech(textAr),
+            transliteration: i.transliteration?.trim() || '',
+            english: i.english?.trim() || '',
+            focusSoundAr: i.focusSoundAr?.trim(),
+            focusSoundEn: i.focusSoundEn?.trim(),
+            sourceLabel: 'توليد ذكي · AI Practice',
+          };
+        }),
+    };
+  }
+
+  if (params.mode === 'dictation') {
+    const kind = params.dictationKind || 'sentence';
+    const parsed = await generateGeminiJson<{
+      items?: Array<{
+        textAr?: string;
+        englishHint?: string;
+        focusNoteAr?: string;
+        focusNoteEn?: string;
+      }>;
+    }>({
+      prompt: `Generate 4 fresh Arabic ${kind === 'word' ? 'single-word' : 'sentence'} smart dictation prompts for ${levelDesc}.${vocabContext}${avoidContext}
+
+Prioritize Arabic words/sentences that train tricky sound contrasts (س/ص, ت/ط, د/ض, ذ/ز/ظ, ح/هـ, ق/ك, ع/أ, or long vs. short vowels). Apply Smart Partial Tashkeel on textAr.`,
+      systemInstruction:
+        'You are an Arabic dictation coach creating level-calibrated spelling & listening prompts in compact JSON.',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          items: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                textAr: { type: 'STRING' },
+                englishHint: { type: 'STRING' },
+                focusNoteAr: { type: 'STRING' },
+                focusNoteEn: { type: 'STRING' },
+              },
+              required: ['textAr', 'englishHint', 'focusNoteAr', 'focusNoteEn'],
+            },
+          },
+        },
+        required: ['items'],
+      },
+    });
+
+    if (!parsed?.items?.length) return null;
+    return {
+      source: 'gemini',
+      dictationItems: parsed.items
+        .filter((i) => i.textAr?.trim())
+        .slice(0, 5)
+        .map((i, idx) => {
+          const textAr = applySmartPartialTashkeel(i.textAr!.trim());
+          return {
+            id: `ai-dic-${kind}-${params.level}-${nonce}-${idx}`,
+            level: params.level,
+            kind,
+            textAr,
+            speechTextAr: stripTashkeel(stripFinalIrabForSpeech(textAr)),
+            englishHint: i.englishHint?.trim() || '',
+            focusNoteAr: i.focusNoteAr?.trim() || 'راقب مخارج الحروف المتقاربة والمدود.',
+            focusNoteEn: i.focusNoteEn?.trim() || 'Watch adjacent consonants and vowel lengths.',
+            sourceLabel: 'توليد ذكي · AI Dictation',
+          };
+        }),
+    };
+  }
+
+  if (params.mode === 'pairs') {
+    const parsed = await generateGeminiJson<{
+      pairs?: Array<{
+        contrastRuleAr?: string;
+        contrastRuleEn?: string;
+        wordA?: {
+          wordAr?: string;
+          transliteration?: string;
+          meaningEn?: string;
+          meaningAr?: string;
+          highlightChar?: string;
+        };
+        wordB?: {
+          wordAr?: string;
+          transliteration?: string;
+          meaningEn?: string;
+          meaningAr?: string;
+          highlightChar?: string;
+        };
+      }>;
+    }>({
+      prompt: `Generate 3 genuine Arabic minimal/sound-alike word pairs (المتشابهات) for ${levelDesc}.${vocabContext}${avoidContext}
+
+Focus on pairs differing by a single Arabic sound contrast (س/ص, ت/ط, د/ض, ذ/ز/ظ, ح/هـ, ع/أ, ق/ك, short vs. long vowel, or sukūn vs. vowel). Both words MUST be real, common Arabic words with accurate meanings.`,
+      systemInstruction:
+        'You are an Arabic phonology specialist generating minimal pairs in compact JSON.',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          pairs: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                contrastRuleAr: { type: 'STRING' },
+                contrastRuleEn: { type: 'STRING' },
+                wordA: {
+                  type: 'OBJECT',
+                  properties: {
+                    wordAr: { type: 'STRING' },
+                    transliteration: { type: 'STRING' },
+                    meaningEn: { type: 'STRING' },
+                    meaningAr: { type: 'STRING' },
+                    highlightChar: { type: 'STRING' },
+                  },
+                  required: ['wordAr', 'transliteration', 'meaningEn', 'meaningAr', 'highlightChar'],
+                },
+                wordB: {
+                  type: 'OBJECT',
+                  properties: {
+                    wordAr: { type: 'STRING' },
+                    transliteration: { type: 'STRING' },
+                    meaningEn: { type: 'STRING' },
+                    meaningAr: { type: 'STRING' },
+                    highlightChar: { type: 'STRING' },
+                  },
+                  required: ['wordAr', 'transliteration', 'meaningEn', 'meaningAr', 'highlightChar'],
+                },
+              },
+              required: ['contrastRuleAr', 'contrastRuleEn', 'wordA', 'wordB'],
+            },
+          },
+        },
+        required: ['pairs'],
+      },
+    });
+
+    if (!parsed?.pairs?.length) return null;
+    const soundPairs: SoundAlikePair[] = parsed.pairs
+      .filter((p) => p.wordA?.wordAr?.trim() && p.wordB?.wordAr?.trim())
+      .slice(0, 4)
+      .map((p, idx) => {
+        const wA = applySmartPartialTashkeel(p.wordA!.wordAr!.trim());
+        const wB = applySmartPartialTashkeel(p.wordB!.wordAr!.trim());
+        return {
+          id: `ai-pair-${params.level}-${nonce}-${idx}`,
+          titleAr: `${wA} × ${wB}`,
+          titleEn: `${p.wordA?.transliteration || stripTashkeel(wA)} vs. ${p.wordB?.transliteration || stripTashkeel(wB)}`,
+          level: params.level,
+          contrastRuleAr: p.contrastRuleAr?.trim() || 'انتبه للفرق الصوتي الدقيق بين الكلمتين.',
+          contrastRuleEn: p.contrastRuleEn?.trim() || 'Listen closely to the subtle sound contrast.',
+          sourceLabel: 'توليد ذكي · AI Pair',
+          items: [
+            {
+              id: `ai-pa-${nonce}-${idx}`,
+              wordAr: wA,
+              speechTextAr: stripTashkeel(stripFinalIrabForSpeech(wA)),
+              transliteration: p.wordA?.transliteration?.trim() || '',
+              meaningEn: p.wordA?.meaningEn?.trim() || '',
+              meaningAr: p.wordA?.meaningAr?.trim() || '',
+              cueKey: 'vocab',
+              highlightChar: p.wordA?.highlightChar?.trim() || wA[0] || '',
+            },
+            {
+              id: `ai-pb-${nonce}-${idx}`,
+              wordAr: wB,
+              speechTextAr: stripTashkeel(stripFinalIrabForSpeech(wB)),
+              transliteration: p.wordB?.transliteration?.trim() || '',
+              meaningEn: p.wordB?.meaningEn?.trim() || '',
+              meaningAr: p.wordB?.meaningAr?.trim() || '',
+              cueKey: 'root',
+              highlightChar: p.wordB?.highlightChar?.trim() || wB[0] || '',
+            },
+          ],
+        };
+      });
+    return { source: 'gemini', soundPairs };
+  }
+
+  if (params.mode === 'listen_choose') {
+    const parsed = await generateGeminiJson<{
+      items?: Array<{
+        audioTextAr?: string;
+        promptTypeAr?: string;
+        promptTypeEn?: string;
+        options?: Array<{ textAr?: string; textEn?: string }>;
+        correctIndex?: number;
+        explanationAr?: string;
+        explanationEn?: string;
+      }>;
+    }>({
+      prompt: `Generate 4 varied Arabic listening comprehension questions for ${levelDesc}.${vocabContext}${avoidContext}
+
+Mix natural spoken statements, everyday/professional dialogues, and meaning checks. Each item MUST have 4 distinct options (with textEn, and optional textAr for conversational reply items) and accurate correctIndex (0-3).`,
+      systemInstruction:
+        'You are an Arabic listening comprehension designer generating authentic level-calibrated audio quiz items in compact JSON.',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          items: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                audioTextAr: { type: 'STRING' },
+                promptTypeAr: { type: 'STRING' },
+                promptTypeEn: { type: 'STRING' },
+                options: {
+                  type: 'ARRAY',
+                  items: {
+                    type: 'OBJECT',
+                    properties: {
+                      textAr: { type: 'STRING' },
+                      textEn: { type: 'STRING' },
+                    },
+                    required: ['textEn'],
+                  },
+                },
+                correctIndex: { type: 'INTEGER' },
+                explanationAr: { type: 'STRING' },
+                explanationEn: { type: 'STRING' },
+              },
+              required: [
+                'audioTextAr',
+                'promptTypeAr',
+                'promptTypeEn',
+                'options',
+                'correctIndex',
+                'explanationAr',
+                'explanationEn',
+              ],
+            },
+          },
+        },
+        required: ['items'],
+      },
+    });
+
+    if (!parsed?.items?.length) return null;
+    return {
+      source: 'gemini',
+      listenChooseItems: parsed.items
+        .filter((i) => i.audioTextAr?.trim() && Array.isArray(i.options) && i.options.length >= 2)
+        .slice(0, 4)
+        .map((i, idx) => {
+          const audioTextAr = applySmartPartialTashkeel(i.audioTextAr!.trim());
+          const options = i.options!.slice(0, 4).map((o) => ({
+            textAr: o.textAr ? applySmartPartialTashkeel(o.textAr.trim()) : undefined,
+            textEn: o.textEn?.trim() || '',
+          }));
+          const correctIndex =
+            typeof i.correctIndex === 'number' &&
+            i.correctIndex >= 0 &&
+            i.correctIndex < options.length
+              ? i.correctIndex
+              : 0;
+          return {
+            id: `ai-lc-${params.level}-${nonce}-${idx}`,
+            level: params.level,
+            audioTextAr,
+            speechTextAr: stripTashkeel(audioTextAr),
+            promptTypeAr: i.promptTypeAr?.trim() || 'استمع للعبارة واختر المعنى الصحيح',
+            promptTypeEn: i.promptTypeEn?.trim() || 'Listen and choose the matching meaning',
+            options,
+            correctIndex,
+            explanationAr: i.explanationAr?.trim() || '',
+            explanationEn: i.explanationEn?.trim() || '',
+            sourceLabel: 'توليد ذكي · AI Listening',
+          };
+        }),
+    };
+  }
+
+  // sentence_reading
+  const parsed = await generateGeminiJson<{
+    items?: Array<{
+      sentenceAr?: string;
+      transliteration?: string;
+      english?: string;
+      rhythmTipAr?: string;
+      rhythmTipEn?: string;
+    }>;
+  }>({
+    prompt: `Generate 4 natural Arabic sentences for read-aloud pronunciation & fluency practice at ${levelDesc}.${vocabContext}${avoidContext}
+
+Apply Smart Partial Tashkeel on sentenceAr and give clear rhythm/articulation tips in Arabic and English.`,
+    systemInstruction:
+      'You are an Arabic fluency coach creating read-aloud evaluation sentences in compact JSON.',
+    responseSchema: {
+      type: 'OBJECT',
+      properties: {
+        items: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              sentenceAr: { type: 'STRING' },
+              transliteration: { type: 'STRING' },
+              english: { type: 'STRING' },
+              rhythmTipAr: { type: 'STRING' },
+              rhythmTipEn: { type: 'STRING' },
+            },
+            required: ['sentenceAr', 'transliteration', 'english', 'rhythmTipAr', 'rhythmTipEn'],
+          },
+        },
+      },
+      required: ['items'],
+    },
+  });
+
+  if (!parsed?.items?.length) return null;
+  return {
+    source: 'gemini',
+    sentenceReadingItems: parsed.items
+      .filter((i) => i.sentenceAr?.trim())
+      .slice(0, 4)
+      .map((i, idx) => ({
+        id: `ai-sr-${params.level}-${nonce}-${idx}`,
+        level: params.level,
+        sentenceAr: applySmartPartialTashkeel(i.sentenceAr!.trim()),
+        transliteration: i.transliteration?.trim() || '',
+        english: i.english?.trim() || '',
+        rhythmTipAr: i.rhythmTipAr?.trim() || 'اقرأ بإيقاع متزن وأوضح الحروف المفخّمة.',
+        rhythmTipEn: i.rhythmTipEn?.trim() || 'Read with steady cadence and clear consonants.',
+        sourceLabel: 'توليد ذكي · AI Fluency',
+      })),
+  };
+}
+
