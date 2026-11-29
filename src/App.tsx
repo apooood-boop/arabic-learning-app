@@ -39,7 +39,11 @@ import {
 import { UserManagementModal } from './components/UserManagementModal';
 import { VocabularyView } from './components/VocabularyView';
 import { DailyStudyLog, WeeklyVocabChart } from './components/WeeklyVocabChart';
-import { ActiveWordSelection, WordContextMenu } from './components/WordContextMenu';
+import {
+  ActiveWordSelection,
+  WordCompareState,
+  WordContextMenu,
+} from './components/WordContextMenu';
 import { buildResilientWordAnalysis, lookupFallbackWord } from './data/fallbackLexicon';
 import { SAMPLE_LESSONS } from './data/lessons';
 import { useLocalStorage } from './hooks/useLocalStorage';
@@ -52,6 +56,7 @@ import {
   ProficiencyLevel,
   ReaderPreferences,
   ReadingHistoryItem,
+  SentencePair,
   SrsRating,
   StudyNote,
   StudyStreak,
@@ -93,6 +98,7 @@ import {
 } from './utils/supabaseSync';
 import {
   applySmartPartialTashkeel,
+  cleanWordEdgePunctuation,
   countArabicWords,
   getArabicFontClass,
   invalidateCachedArabicAudio,
@@ -105,6 +111,7 @@ import {
 } from './utils/arabic';
 import {
   analyzeArabicWordClient,
+  fetchMoreWordExamplesClient,
   isFakePlaceholderTranslation,
 } from './utils/geminiClient';
 import {
@@ -141,6 +148,95 @@ function getYesterdayDateKey(): string {
   const d = new Date();
   d.setDate(d.getDate() - 1);
   return getLocalDateKey(d);
+}
+
+const INITIAL_COMPARE_STATE: WordCompareState = {
+  isOpen: false,
+  loading: false,
+  sentence: null,
+  analysis: null,
+  notFoundInLesson: false,
+  error: null,
+};
+
+function stripProcliticsForLessonMatch(normWord: string): string {
+  let w = normWord;
+  if (/^[وفبكل]/.test(w) && w.length >= 4) {
+    w = w.slice(1);
+  }
+  if (w.startsWith('ال') && w.length >= 5) {
+    w = w.slice(2);
+  }
+  return w;
+}
+
+function findAlternateContextInLesson(
+  lessonText: string,
+  targetWord: string,
+  currentSentence: string
+): string | null {
+  if (!lessonText.trim() || !targetWord.trim()) return null;
+
+  const targetNorm = normalizeArabicWord(targetWord);
+  const targetStand = normalizeStandaloneArabicKey(targetWord);
+  const targetStem = stripProcliticsForLessonMatch(targetStand || targetNorm);
+  if (!targetNorm) return null;
+
+  const normalizeSentenceKey = (s: string) =>
+    stripTashkeel(s)
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const currentNorm = normalizeSentenceKey(currentSentence);
+  const rawSentences = lessonText
+    .split(/(?<=[.؟!؛])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+  for (const candidate of rawSentences) {
+    const candidateNorm = normalizeSentenceKey(candidate);
+    if (!candidateNorm || candidateNorm === currentNorm) continue;
+
+    const tokens = candidate.split(/\s+/);
+    const hasMatch = tokens.some((rawTok) => {
+      const parsed = cleanWordEdgePunctuation(rawTok);
+      if (!parsed.isArabicWord) return false;
+      const tokNorm = normalizeArabicWord(parsed.core);
+      const tokStand = normalizeStandaloneArabicKey(parsed.core);
+      if (!tokNorm) return false;
+      if (tokNorm === targetNorm || tokStand === targetStand) return true;
+      if (targetStem.length >= 3) {
+        const tokStem = stripProcliticsForLessonMatch(tokStand || tokNorm);
+        return tokStem === targetStem;
+      }
+      return false;
+    });
+
+    if (hasMatch) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+function mergeUniqueExamples(base: SentencePair[], additions: SentencePair[]): SentencePair[] {
+  const seen = new Set<string>();
+  const result: SentencePair[] = [];
+  const normKey = (s: string) =>
+    stripTashkeel(s)
+      .replace(/[.,،؛:؟!«»"'()[\]\-—]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  for (const ex of [...base, ...additions]) {
+    if (!ex?.arabic?.trim()) continue;
+    const key = normKey(ex.arabic);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(ex);
+  }
+  return result;
 }
 
 const STARTER_VOCAB_CARDS: VocabCard[] = [
@@ -391,6 +487,11 @@ export default function App() {
   const [savingVocab, setSavingVocab] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  const [compareState, setCompareState] = useState<WordCompareState>(INITIAL_COMPARE_STATE);
+  const [extraExamplesLoading, setExtraExamplesLoading] = useState(false);
+  const [extraExamplesNotice, setExtraExamplesNotice] = useState<string | null>(null);
+  const activeWordSelectionRef = useRef<ActiveWordSelection | null>(null);
+  activeWordSelectionRef.current = wordSelection;
 
   // In-flight deduplication map for background prefetching
   const inFlightRequests = useRef<Map<string, Promise<WordAnalysis>>>(new Map());
@@ -1227,27 +1328,34 @@ export default function App() {
   };
 
   const handleUpdateReadingHistory = useCallback(
-    (item: Partial<ReadingHistoryItem> & { lessonId: string }) => {
+    (item: Partial<ReadingHistoryItem> & { lessonId: string; timeSpentDeltaMs?: number }) => {
+      const { timeSpentDeltaMs, ...rest } = item;
+      const deltaMs =
+        typeof timeSpentDeltaMs === 'number' && timeSpentDeltaMs > 0
+          ? Math.round(timeSpentDeltaMs)
+          : 0;
+
       setReadingHistory((prev) => {
-        const existingIndex = prev.findIndex((h) => h.lessonId === item.lessonId);
-        const targetLesson = allLessons.find((l) => l.id === item.lessonId);
+        const existingIndex = prev.findIndex((h) => h.lessonId === rest.lessonId);
+        const targetLesson = allLessons.find((l) => l.id === rest.lessonId);
         const now = Date.now();
 
         if (existingIndex >= 0) {
           const existing = prev[existingIndex];
           const updated: ReadingHistoryItem = {
             ...existing,
-            ...item,
-            titleEn: item.titleEn || existing.titleEn || targetLesson?.titleEn || 'Lesson',
-            titleAr: item.titleAr || existing.titleAr || targetLesson?.titleAr || '',
-            level: item.level || existing.level || targetLesson?.level || 'beginner',
-            lastReadAt: Math.max(existing.lastReadAt, item.lastReadAt ?? now),
-            progressPercent: Math.max(existing.progressPercent, item.progressPercent ?? 0),
-            wordsInteracted: Math.max(existing.wordsInteracted, item.wordsInteracted ?? 0),
-            totalWords: item.totalWords || existing.totalWords || 1,
-            audioListened: Boolean(existing.audioListened || item.audioListened),
-            quizCompleted: Boolean(existing.quizCompleted || item.quizCompleted),
-            quizScore: item.quizScore ?? existing.quizScore,
+            ...rest,
+            titleEn: rest.titleEn || existing.titleEn || targetLesson?.titleEn || 'Lesson',
+            titleAr: rest.titleAr || existing.titleAr || targetLesson?.titleAr || '',
+            level: rest.level || existing.level || targetLesson?.level || 'beginner',
+            lastReadAt: Math.max(existing.lastReadAt, rest.lastReadAt ?? now),
+            progressPercent: Math.max(existing.progressPercent, rest.progressPercent ?? 0),
+            wordsInteracted: Math.max(existing.wordsInteracted, rest.wordsInteracted ?? 0),
+            totalWords: rest.totalWords || existing.totalWords || 1,
+            audioListened: Boolean(existing.audioListened || rest.audioListened),
+            quizCompleted: Boolean(existing.quizCompleted || rest.quizCompleted),
+            quizScore: rest.quizScore ?? existing.quizScore,
+            timeSpentMs: Math.max(existing.timeSpentMs ?? 0, rest.timeSpentMs ?? 0) + deltaMs,
           };
           const next = [...prev];
           next.splice(existingIndex, 1);
@@ -1255,17 +1363,18 @@ export default function App() {
         }
 
         const newItem: ReadingHistoryItem = {
-          lessonId: item.lessonId,
-          titleEn: item.titleEn || targetLesson?.titleEn || 'Lesson',
-          titleAr: item.titleAr || targetLesson?.titleAr || '',
-          level: item.level || targetLesson?.level || 'beginner',
-          lastReadAt: item.lastReadAt ?? now,
-          progressPercent: item.progressPercent ?? 10,
-          wordsInteracted: item.wordsInteracted ?? 0,
-          totalWords: item.totalWords || 1,
-          audioListened: Boolean(item.audioListened),
-          quizCompleted: Boolean(item.quizCompleted),
-          quizScore: item.quizScore,
+          lessonId: rest.lessonId,
+          titleEn: rest.titleEn || targetLesson?.titleEn || 'Lesson',
+          titleAr: rest.titleAr || targetLesson?.titleAr || '',
+          level: rest.level || targetLesson?.level || 'beginner',
+          lastReadAt: rest.lastReadAt ?? now,
+          progressPercent: rest.progressPercent ?? 10,
+          wordsInteracted: rest.wordsInteracted ?? 0,
+          totalWords: rest.totalWords || 1,
+          audioListened: Boolean(rest.audioListened),
+          quizCompleted: Boolean(rest.quizCompleted),
+          quizScore: rest.quizScore,
+          timeSpentMs: (rest.timeSpentMs ?? 0) + deltaMs,
         };
         return [newItem, ...prev];
       });
@@ -1661,6 +1770,9 @@ export default function App() {
     setPopoverMode('menu');
     setAnalysisError(null);
     setJustSaved(false);
+    setCompareState(INITIAL_COMPARE_STATE);
+    setExtraExamplesLoading(false);
+    setExtraExamplesNotice(null);
 
     const targetLevel: ProficiencyLevel =
       selection.lessonLevel ?? activeLesson?.level ?? selectedLevel;
@@ -1713,6 +1825,216 @@ export default function App() {
     }
   };
 
+  const handleCompareWordInLesson = async () => {
+    if (!wordSelection) return;
+    const capturedSelection = wordSelection;
+    const targetLevel: ProficiencyLevel =
+      capturedSelection.lessonLevel ?? activeLesson?.level ?? selectedLevel;
+
+    // If opened from translation mode while already open and resolved, toggle closed cleanly
+    if (popoverMode === 'translation' && compareState.isOpen && !compareState.loading && !compareState.error) {
+      setCompareState(INITIAL_COMPARE_STATE);
+      return;
+    }
+
+    setPopoverMode('translation');
+    setAnalysisError(null);
+
+    // Ensure primary translation for the current context sentence is ready
+    const primaryCacheKey = getCacheKey(
+      capturedSelection.word,
+      capturedSelection.contextSentence,
+      targetLevel
+    );
+    const cachedPrimary = analysisCache[primaryCacheKey];
+    if (!wordAnalysis && (!cachedPrimary || isFakePlaceholderTranslation(cachedPrimary))) {
+      setAnalysisLoading(true);
+      void fetchWordAnalysis(capturedSelection)
+        .then((res) => {
+          if (
+            activeWordSelectionRef.current?.word === capturedSelection.word &&
+            activeWordSelectionRef.current?.contextSentence === capturedSelection.contextSentence
+          ) {
+            setWordAnalysis(res);
+          }
+        })
+        .catch(() => {
+          const fallback = buildResilientWordAnalysis(
+            capturedSelection.word,
+            capturedSelection.contextSentence,
+            'Showing built-in Arabic analysis.',
+            targetLevel
+          );
+          if (
+            activeWordSelectionRef.current?.word === capturedSelection.word &&
+            activeWordSelectionRef.current?.contextSentence === capturedSelection.contextSentence
+          ) {
+            setWordAnalysis(fallback);
+          }
+        })
+        .finally(() => {
+          if (
+            activeWordSelectionRef.current?.word === capturedSelection.word &&
+            activeWordSelectionRef.current?.contextSentence === capturedSelection.contextSentence
+          ) {
+            setAnalysisLoading(false);
+          }
+        });
+    } else if (!wordAnalysis && cachedPrimary && !isFakePlaceholderTranslation(cachedPrimary)) {
+      setWordAnalysis(cachedPrimary);
+      setAnalysisLoading(false);
+    }
+
+    const altSentence = findAlternateContextInLesson(
+      activeLesson?.textAr || '',
+      capturedSelection.word,
+      capturedSelection.contextSentence
+    );
+
+    if (!altSentence) {
+      setCompareState({
+        isOpen: true,
+        loading: false,
+        sentence: null,
+        analysis: null,
+        notFoundInLesson: true,
+        error: null,
+      });
+      return;
+    }
+
+    setCompareState({
+      isOpen: true,
+      loading: true,
+      sentence: altSentence,
+      analysis: null,
+      notFoundInLesson: false,
+      error: null,
+    });
+
+    try {
+      const altAnalysis = await fetchWordAnalysis({
+        ...capturedSelection,
+        contextSentence: altSentence,
+        lessonLevel: targetLevel,
+      });
+      if (
+        activeWordSelectionRef.current?.word === capturedSelection.word &&
+        activeWordSelectionRef.current?.contextSentence === capturedSelection.contextSentence
+      ) {
+        setCompareState({
+          isOpen: true,
+          loading: false,
+          sentence: altSentence,
+          analysis: altAnalysis,
+          notFoundInLesson: false,
+          error: null,
+        });
+      }
+    } catch (err) {
+      if (
+        activeWordSelectionRef.current?.word === capturedSelection.word &&
+        activeWordSelectionRef.current?.contextSentence === capturedSelection.contextSentence
+      ) {
+        setCompareState({
+          isOpen: true,
+          loading: false,
+          sentence: altSentence,
+          analysis: null,
+          notFoundInLesson: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Unable to analyze the alternate lesson sentence right now.',
+        });
+      }
+    }
+  };
+
+  const handleFetchMoreExamples = async () => {
+    if (!wordSelection || extraExamplesLoading) return;
+    const capturedSelection = wordSelection;
+    const targetLevel: ProficiencyLevel =
+      capturedSelection.lessonLevel ?? activeLesson?.level ?? selectedLevel;
+    const cacheKey = getCacheKey(
+      capturedSelection.word,
+      capturedSelection.contextSentence,
+      targetLevel
+    );
+
+    setExtraExamplesLoading(true);
+    setExtraExamplesNotice(null);
+
+    try {
+      let baseline =
+        wordAnalysis && !isFakePlaceholderTranslation(wordAnalysis)
+          ? wordAnalysis
+          : analysisCache[cacheKey] && !isFakePlaceholderTranslation(analysisCache[cacheKey])
+            ? analysisCache[cacheKey]
+            : null;
+
+      if (!baseline) {
+        baseline = await fetchWordAnalysis(capturedSelection);
+      }
+
+      const fetched = await fetchMoreWordExamplesClient({
+        word: baseline.wordWithTashkeel || capturedSelection.word,
+        englishMeaning: baseline.englishMeaning,
+        partOfSpeech: baseline.partOfSpeech,
+        level: targetLevel,
+        existingExamples: baseline.examples || [],
+        count: 3,
+      });
+
+      const mergedExamples = mergeUniqueExamples(baseline.examples || [], fetched.examples);
+      const updatedAnalysis: WordAnalysis = {
+        ...baseline,
+        examples: mergedExamples,
+      };
+
+      if (
+        activeWordSelectionRef.current?.word === capturedSelection.word &&
+        activeWordSelectionRef.current?.contextSentence === capturedSelection.contextSentence
+      ) {
+        setWordAnalysis(updatedAnalysis);
+      }
+      setAnalysisCache((prev) => ({ ...prev, [cacheKey]: updatedAnalysis }));
+
+      // Also enrich an already-saved flashcard so saved cards gain these new examples immediately
+      const rawNorm = normalizeArabicWord(capturedSelection.word);
+      const standKey = normalizeStandaloneArabicKey(capturedSelection.word) || rawNorm;
+      setVocabCards((prev) =>
+        prev.map((card) => {
+          const matches =
+            card.normalizedKey === standKey ||
+            card.normalizedKey === rawNorm ||
+            normalizeArabicWord(card.wordWithTashkeel) === rawNorm ||
+            normalizeStandaloneArabicKey(card.wordWithTashkeel) === standKey;
+          if (!matches) return card;
+          return {
+            ...card,
+            examples: mergeUniqueExamples(card.examples || [], fetched.examples),
+          };
+        })
+      );
+
+      if (fetched.examples.length > 0) {
+        setExtraExamplesNotice(
+          fetched.notice ||
+            `Added ${fetched.examples.length} more usage example${fetched.examples.length === 1 ? '' : 's'} — ready for your flashcard.`
+        );
+      } else {
+        setExtraExamplesNotice('No additional distinct examples were returned right now.');
+      }
+    } catch (err) {
+      setExtraExamplesNotice(
+        err instanceof Error ? err.message : 'Could not fetch more usage examples.'
+      );
+    } finally {
+      setExtraExamplesLoading(false);
+    }
+  };
+
   const handleAddToVocabulary = () => {
     if (!wordSelection) return;
     recordStudyActivity();
@@ -1735,6 +2057,8 @@ export default function App() {
       );
       setWordSelection(null);
       setJustSaved(false);
+      setCompareState(INITIAL_COMPARE_STATE);
+      setExtraExamplesNotice(null);
       showVocabToast({
         wordAr: existing?.wordWithTashkeel || applySmartPartialTashkeel(wordSelection.word),
         meaning: existing?.englishMeaning || 'Saved in your flashcards',
@@ -1756,7 +2080,16 @@ export default function App() {
       sourceLevel
     );
 
-    const resolvedBaseline = validCached ?? validCurrent ?? curatedBaseline;
+    const resolvedBase = validCurrent ?? validCached ?? curatedBaseline;
+    const combinedExamples = resolvedBase
+      ? mergeUniqueExamples(validCurrent?.examples || [], validCached?.examples || [])
+      : [];
+    const resolvedBaseline = resolvedBase
+      ? {
+          ...resolvedBase,
+          examples: combinedExamples.length > 0 ? combinedExamples : resolvedBase.examples,
+        }
+      : null;
     const standaloneRaw = normalizeStandaloneVocabWord(
       resolvedBaseline?.wordWithTashkeel || wordSelection.word,
       {
@@ -1815,6 +2148,8 @@ export default function App() {
     recordStudyActivity('added', newCardId);
     setWordSelection(null);
     setJustSaved(false);
+    setCompareState(INITIAL_COMPARE_STATE);
+    setExtraExamplesNotice(null);
     showVocabToast({
       wordAr: newCard.wordWithTashkeel,
       meaning:
@@ -1850,6 +2185,7 @@ export default function App() {
                       lessonId: card.lessonId,
                       lessonTitle: card.lessonTitle,
                       level: enriched.level ?? card.level,
+                      examples: mergeUniqueExamples(card.examples || [], enriched.examples || []),
                       status: card.status,
                       createdAt: card.createdAt,
                     }
@@ -2997,12 +3333,24 @@ export default function App() {
         speechRate={preferences.speechRate}
         onChangeSpeechRate={handleChangeSpeechRate}
         onTranslate={handleTranslateWord}
+        compareState={compareState}
+        onCompare={handleCompareWordInLesson}
+        onCloseCompare={() => setCompareState(INITIAL_COMPARE_STATE)}
+        extraExamplesLoading={extraExamplesLoading}
+        extraExamplesNotice={extraExamplesNotice}
+        onFetchMoreExamples={handleFetchMoreExamples}
         onAddToVocabulary={handleAddToVocabulary}
         onOpenVocabulary={() => {
           setWordSelection(null);
+          setCompareState(INITIAL_COMPARE_STATE);
+          setExtraExamplesNotice(null);
           handleSelectTab('vocabulary');
         }}
-        onClose={() => setWordSelection(null)}
+        onClose={() => {
+          setWordSelection(null);
+          setCompareState(INITIAL_COMPARE_STATE);
+          setExtraExamplesNotice(null);
+        }}
       />
 
       {canAddContent && (

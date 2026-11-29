@@ -6,6 +6,7 @@ import {
   Clock,
   Compass,
   Crown,
+  Gauge,
   History,
   RotateCcw,
   Sparkles,
@@ -44,6 +45,19 @@ function formatRelativeTime(timestamp: number): string {
     month: 'short',
     day: 'numeric',
   });
+}
+
+function formatDurationCompact(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const totalMin = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
+  if (totalMin < 60) {
+    return remSec > 0 ? `${totalMin}m ${remSec}s` : `${totalMin}m`;
+  }
+  const hrs = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  return remMin > 0 ? `${hrs}h ${remMin}m` : `${hrs}h`;
 }
 
 const LEVEL_STYLES: Record<
@@ -348,6 +362,18 @@ function SwipeableHistoryItem({
                 </span>
               </span>
             )}
+
+            {(item.timeSpentMs ?? 0) >= 5000 && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#DCE5D3] bg-[#FAFBF8] px-2 py-0.5 text-[11px] font-medium text-[#2D3B22]">
+                <Gauge className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
+                <span className="font-mono tabular-nums">
+                  {item.wordsInteracted > 0
+                    ? `${Math.max(1, Math.round((item.wordsInteracted / item.timeSpentMs!) * 60000))} WPM`
+                    : '0 WPM'}
+                </span>
+                <span className="text-[#6B7861]">· {formatDurationCompact(item.timeSpentMs!)}</span>
+              </span>
+            )}
           </div>
         </div>
 
@@ -414,13 +440,35 @@ export function ReadingHistoryView({
   }, [sortedHistory, filterLevel]);
 
   const stats = useMemo(() => {
-    if (history.length === 0) return { count: 0, avgProgress: 0, completedCount: 0 };
+    if (history.length === 0) {
+      return {
+        count: 0,
+        avgProgress: 0,
+        completedCount: 0,
+        avgWpm: null as number | null,
+        totalTimedWords: 0,
+        totalTimedMs: 0,
+      };
+    }
     const totalProgress = history.reduce((sum, h) => sum + h.progressPercent, 0);
     const completedCount = history.filter((h) => h.progressPercent >= 100).length;
+    const timedItems = history.filter((h) => (h.timeSpentMs ?? 0) > 0);
+    const totalTimedMs = timedItems.reduce((sum, h) => sum + (h.timeSpentMs ?? 0), 0);
+    const totalTimedWords = timedItems.reduce((sum, h) => sum + (h.wordsInteracted ?? 0), 0);
+    const avgWpm =
+      totalTimedMs >= 5000
+        ? totalTimedWords > 0
+          ? Math.max(1, Math.round((totalTimedWords / totalTimedMs) * 60000))
+          : 0
+        : null;
+
     return {
       count: history.length,
       avgProgress: Math.round(totalProgress / history.length),
       completedCount,
+      avgWpm,
+      totalTimedWords,
+      totalTimedMs,
     };
   }, [history]);
 
@@ -442,7 +490,7 @@ export function ReadingHistoryView({
             </span>
           </div>
           <p className="text-xs text-[#5A6552]">
-            Track reading engagement, word lookups, audio playback, and comprehension quiz scores.
+            Track reading engagement, word lookups, reading speed (WPM), audio playback, and comprehension quiz scores.
           </p>
         </div>
 
@@ -470,7 +518,7 @@ export function ReadingHistoryView({
 
       {/* Summary KPI Cards */}
       {history.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 shadow-sm flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-[#5A6552]">Lessons Engaged</p>
@@ -491,6 +539,27 @@ export function ReadingHistoryView({
             </div>
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14]">
               <Clock className="h-5 w-5 text-[#D4A338]" aria-hidden="true" />
+            </span>
+          </div>
+          <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 shadow-sm flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs font-medium text-[#5A6552]">Avg Reading Speed</p>
+                <span dir="rtl" lang="ar" className="font-arabic-cairo text-[10px] font-bold text-[#3B4D2B]">
+                  سرعة القراءة
+                </span>
+              </div>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#2D3B22]">
+                {stats.avgWpm !== null ? `${stats.avgWpm} WPM` : '—'}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#6B7861] truncate">
+                {stats.totalTimedMs >= 5000
+                  ? `${stats.totalTimedWords} words · ${formatDurationCompact(stats.totalTimedMs)}`
+                  : 'Open a lesson reader to measure'}
+              </p>
+            </div>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2D3B22] text-[#FACC15]">
+              <Gauge className="h-5 w-5" aria-hidden="true" />
             </span>
           </div>
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 shadow-sm flex items-center justify-between gap-3">

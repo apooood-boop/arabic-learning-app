@@ -57,7 +57,9 @@ interface LessonReaderProps {
   activeWordKey: string | null;
   onSelectWord: (selection: ActiveWordSelection) => void;
   onBackToList: () => void;
-  onUpdateReadingHistory?: (item: Partial<ReadingHistoryItem> & { lessonId: string }) => void;
+  onUpdateReadingHistory?: (
+    item: Partial<ReadingHistoryItem> & { lessonId: string; timeSpentDeltaMs?: number }
+  ) => void;
   notesCount?: number;
   onOpenNotes?: (context?: NoteContextTag) => void;
 }
@@ -353,6 +355,79 @@ export function LessonReader({
       progressPercent: 10,
     });
   }, [lesson.id, lesson.level, lesson.titleAr, lesson.titleEn, onUpdateReadingHistory, wordCount]);
+
+  // Track active foreground time spent in the reader for WPM calculation
+  const onUpdateReadingHistoryRef = useRef(onUpdateReadingHistory);
+  onUpdateReadingHistoryRef.current = onUpdateReadingHistory;
+  const lessonMetaRef = useRef({
+    lessonId: lesson.id,
+    titleEn: lesson.titleEn,
+    titleAr: lesson.titleAr,
+    level: lesson.level,
+    wordCount,
+  });
+  lessonMetaRef.current = {
+    lessonId: lesson.id,
+    titleEn: lesson.titleEn,
+    titleAr: lesson.titleAr,
+    level: lesson.level,
+    wordCount,
+  };
+
+  useEffect(() => {
+    let activeStartAt: number | null =
+      typeof document === 'undefined' || document.visibilityState === 'visible'
+        ? Date.now()
+        : null;
+
+    const flushActiveTime = (keepRunning: boolean) => {
+      if (activeStartAt === null) return;
+      const now = Date.now();
+      const rawDelta = now - activeStartAt;
+      const clampedDelta = Math.max(0, Math.min(rawDelta, 5 * 60_000));
+      activeStartAt = keepRunning ? now : null;
+      if (clampedDelta >= 500) {
+        const meta = lessonMetaRef.current;
+        onUpdateReadingHistoryRef.current?.({
+          lessonId: meta.lessonId,
+          titleEn: meta.titleEn,
+          titleAr: meta.titleAr,
+          level: meta.level,
+          totalWords: meta.wordCount,
+          lastReadAt: now,
+          timeSpentDeltaMs: clampedDelta,
+        });
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushActiveTime(false);
+      } else if (document.visibilityState === 'visible') {
+        activeStartAt = Date.now();
+      }
+    };
+
+    const handlePageHide = () => {
+      flushActiveTime(false);
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        flushActiveTime(true);
+      }
+    }, 10_000);
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      flushActiveTime(false);
+    };
+  }, [lesson.id]);
 
   const clearFallbackTimer = useCallback(() => {
     if (fallbackTimerRef.current !== null) {

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   BookmarkPlus,
   CheckCircle2,
   Languages,
   Loader2,
+  Plus,
+  Sparkles,
   Volume2,
   X,
 } from 'lucide-react';
@@ -27,6 +30,15 @@ export interface ActiveWordSelection {
   };
 }
 
+export interface WordCompareState {
+  isOpen: boolean;
+  loading: boolean;
+  sentence: string | null;
+  analysis: WordAnalysis | null;
+  notFoundInLesson: boolean;
+  error: string | null;
+}
+
 interface WordContextMenuProps {
   selection: ActiveWordSelection | null;
   mode: 'menu' | 'translation';
@@ -40,6 +52,12 @@ interface WordContextMenuProps {
   speechRate: number;
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   onTranslate: () => void;
+  compareState?: WordCompareState;
+  onCompare?: () => void;
+  onCloseCompare?: () => void;
+  extraExamplesLoading?: boolean;
+  extraExamplesNotice?: string | null;
+  onFetchMoreExamples?: () => void;
   onAddToVocabulary: () => void;
   onOpenVocabulary: () => void;
   onClose: () => void;
@@ -58,12 +76,18 @@ export function WordContextMenu({
   speechRate,
   onChangeSpeechRate,
   onTranslate,
+  compareState,
+  onCompare,
+  onCloseCompare,
+  extraExamplesLoading = false,
+  extraExamplesNotice = null,
+  onFetchMoreExamples,
   onAddToVocabulary,
   onOpenVocabulary,
   onClose,
 }: WordContextMenuProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
-  const [speakingTarget, setSpeakingTarget] = useState<'word' | number | null>(null);
+  const [speakingTarget, setSpeakingTarget] = useState<string | null>(null);
   const [audioPhase, setAudioPhase] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [audioError, setAudioError] = useState<string | null>(null);
 
@@ -126,15 +150,15 @@ export function WordContextMenu({
   const viewportW = viewport.width;
   const viewportH = viewport.height;
   const edgePadding = 16;
-  const popoverWidth = Math.min(viewportW - edgePadding * 2, mode === 'translation' ? 410 : 316);
+  const popoverWidth = Math.min(viewportW - edgePadding * 2, mode === 'translation' ? 430 : 324);
 
   let left = selection.anchorRect.left + selection.anchorRect.width / 2 - popoverWidth / 2;
   left = Math.max(edgePadding, Math.min(left, viewportW - popoverWidth - edgePadding));
 
-  const preferredHeight = mode === 'translation' ? 420 : 204;
+  const preferredHeight = mode === 'translation' ? 460 : 258;
   const spaceBelow = Math.max(0, viewportH - selection.anchorRect.bottom - edgePadding);
   const spaceAbove = Math.max(0, selection.anchorRect.top - edgePadding);
-  const placeAbove = spaceBelow < Math.min(preferredHeight, 320) && spaceAbove > spaceBelow;
+  const placeAbove = spaceBelow < Math.min(preferredHeight, 340) && spaceAbove > spaceBelow;
 
   const desktopPositionStyle = placeAbove
     ? {
@@ -142,19 +166,19 @@ export function WordContextMenu({
         bottom: `${Math.max(edgePadding, viewportH - selection.anchorRect.top + 10)}px`,
         left: `${left}px`,
         width: `${popoverWidth}px`,
-        maxHeight: `${Math.max(220, Math.min(Math.round(viewportH * 0.82), spaceAbove - 10))}px`,
+        maxHeight: `${Math.max(240, Math.min(Math.round(viewportH * 0.84), spaceAbove - 10))}px`,
       }
     : (() => {
         const computedTop = Math.max(
           edgePadding,
-          Math.min(selection.anchorRect.bottom + 10, viewportH - 236)
+          Math.min(selection.anchorRect.bottom + 10, viewportH - 266)
         );
         return {
           position: 'fixed' as const,
           top: `${computedTop}px`,
           left: `${left}px`,
           width: `${popoverWidth}px`,
-          maxHeight: `${Math.max(220, Math.min(Math.round(viewportH * 0.82), viewportH - computedTop - edgePadding))}px`,
+          maxHeight: `${Math.max(240, Math.min(Math.round(viewportH * 0.84), viewportH - computedTop - edgePadding))}px`,
         };
       })();
 
@@ -163,7 +187,7 @@ export function WordContextMenu({
     onClose();
   };
 
-  const handlePlayAudio = (text: string, target: 'word' | number) => {
+  const handlePlayAudio = (text: string, target: string) => {
     unlockArabicAudioContext();
     setAudioError(null);
 
@@ -242,6 +266,8 @@ export function WordContextMenu({
     }
   };
 
+  const examplesList = analysis?.examples ?? [];
+
   return (
     <>
       {isMobileSheet && (
@@ -259,7 +285,7 @@ export function WordContextMenu({
         style={isMobileSheet ? undefined : desktopPositionStyle}
         className={
           isMobileSheet
-            ? 'animate-popover-in fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-[#DCE5D3] bg-[#FAFBF8]/98 backdrop-blur-md shadow-2xl shadow-[#182111]/25 max-h-[72vh] supports-[height:72dvh]:max-h-[72dvh] flex flex-col overflow-hidden'
+            ? 'animate-popover-in fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-[#DCE5D3] bg-[#FAFBF8]/98 backdrop-blur-md shadow-2xl shadow-[#182111]/25 max-h-[78vh] supports-[height:78dvh]:max-h-[78dvh] flex flex-col overflow-hidden'
             : 'animate-popover-in z-50 rounded-2xl border border-[#DCE5D3] bg-white/98 backdrop-blur-md shadow-2xl shadow-[#182111]/18 flex flex-col overflow-hidden'
         }
       >
@@ -351,6 +377,24 @@ export function WordContextMenu({
               </span>
             </button>
 
+            {onCompare && (
+              <button
+                type="button"
+                onClick={onCompare}
+                className="flex w-full min-h-[44px] items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] transition-colors cursor-pointer touch-manipulation"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#FBF3DC] text-[#9A6F14]">
+                    <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <span className="truncate">Compare</span>
+                </span>
+                <span dir="rtl" lang="ar" className="font-arabic-cairo shrink-0 text-xs font-semibold text-[#5A6552]">
+                  مقارنة في السياق
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onAddToVocabulary}
@@ -437,14 +481,208 @@ export function WordContextMenu({
                     </div>
                   </div>
 
+                  {/* Quick Context Tools Row: Compare Polysemy + More AI Examples */}
+                  {(onCompare || onFetchMoreExamples) && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {onCompare && (
+                        <button
+                          type="button"
+                          onClick={onCompare}
+                          disabled={compareState?.loading}
+                          aria-pressed={Boolean(compareState?.isOpen)}
+                          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer touch-manipulation disabled:opacity-60 ${
+                            compareState?.isOpen
+                              ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                              : 'border-[#DCE5D3] bg-[#EEF2E9]/70 text-[#2D3B22] hover:bg-[#EEF2E9]'
+                          }`}
+                        >
+                          {compareState?.loading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>Compare</span>
+                          <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] opacity-90">
+                            مقارنة
+                          </span>
+                        </button>
+                      )}
+
+                      {onFetchMoreExamples && (
+                        <button
+                          type="button"
+                          onClick={onFetchMoreExamples}
+                          disabled={extraExamplesLoading}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#E8D7A7] bg-[#FBF3DC]/75 px-3 py-1.5 text-xs font-semibold text-[#7A560B] hover:bg-[#FBF3DC] transition-colors cursor-pointer touch-manipulation disabled:opacity-60"
+                        >
+                          {extraExamplesLoading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                          )}
+                          <span>
+                            {extraExamplesLoading ? 'Fetching Examples...' : 'More Examples'}
+                          </span>
+                          {!extraExamplesLoading && (
+                            <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px]">
+                              أمثلة إضافية
+                            </span>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Polysemy & Same-Lesson Context Comparison Panel */}
+                  {compareState?.isOpen && (
+                    <div className="rounded-xl border border-[#3B4D2B]/30 bg-gradient-to-br from-[#EEF2E9]/85 via-[#FAFBF8] to-[#FBF3DC]/60 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                          <span className="text-[11px] font-bold uppercase tracking-wide text-[#2D3B22] truncate">
+                            Same-Lesson Context Compare
+                          </span>
+                        </div>
+                        {onCloseCompare && (
+                          <button
+                            type="button"
+                            onClick={onCloseCompare}
+                            aria-label="Hide context comparison"
+                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#5A6552] hover:bg-white hover:text-[#1F2718] cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Current sentence */}
+                      <div className="rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#3B4D2B]">
+                            Current Sentence · السياق الحالي
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handlePlayAudio(selection.contextSentence, 'current-ctx')}
+                            aria-label={
+                              speakingTarget === 'current-ctx'
+                                ? 'Stop current sentence audio'
+                                : 'Listen to current sentence'
+                            }
+                            className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                              speakingTarget === 'current-ctx'
+                                ? 'bg-[#2D3B22] text-[#E8B948]'
+                                : 'text-[#9A6F14] hover:bg-[#FBF3DC]'
+                            }`}
+                          >
+                            {speakingTarget === 'current-ctx' && audioPhase === 'loading' ? (
+                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Volume2 className="h-3 w-3" aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+                        <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-base text-[#1F2718] leading-[1.9]">
+                          {applySmartPartialTashkeel(selection.contextSentence)}
+                        </p>
+                        <p className="text-[11px] font-semibold text-[#2D3B22]">
+                          Meaning here: {analysis.englishMeaning}
+                        </p>
+                      </div>
+
+                      {/* Alternate sentence in same lesson */}
+                      {compareState.loading ? (
+                        <div className="rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-2.5 space-y-1.5" aria-busy="true">
+                          <div className="h-3 w-28 rounded bg-[#EEF2E9] animate-pulse" />
+                          <div className="h-4 w-full rounded bg-[#DCE5D3] animate-pulse" />
+                          <div className="h-3 w-2/3 rounded bg-[#EEF2E9] animate-pulse" />
+                        </div>
+                      ) : compareState.notFoundInLesson ? (
+                        <div className="rounded-lg border border-dashed border-[#D4A338]/60 bg-white/80 px-3 py-2 text-[11px] text-[#5A6552] space-y-0.5">
+                          <p className="font-semibold text-[#2D3B22]">
+                            This word appears only in this sentence in the current lesson.
+                          </p>
+                          <p dir="rtl" lang="ar" className="font-arabic-cairo text-right text-[#5A6552]">
+                            لم ترد هذه الكلمة في جملة أخرى ضمن هذا الدرس؛ يمكنك استخدام «أمثلة إضافية» لرؤية سياقات جديدة.
+                          </p>
+                        </div>
+                      ) : compareState.error ? (
+                        <p className="rounded-lg border border-orange-200 bg-[#FEF2E8] px-2.5 py-2 text-[11px] text-amber-950">
+                          {compareState.error}
+                        </p>
+                      ) : compareState.sentence ? (
+                        <div className="rounded-lg border border-[#D4A338]/55 bg-white px-2.5 py-2 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#9A6F14]">
+                              Elsewhere in Lesson · موضع آخر بالدرس
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handlePlayAudio(compareState.sentence!, 'compare-ctx')}
+                              aria-label={
+                                speakingTarget === 'compare-ctx'
+                                  ? 'Stop alternate sentence audio'
+                                  : 'Listen to alternate sentence'
+                              }
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                                speakingTarget === 'compare-ctx'
+                                  ? 'bg-[#2D3B22] text-[#E8B948]'
+                                  : 'text-[#9A6F14] hover:bg-[#FBF3DC]'
+                              }`}
+                            >
+                              {speakingTarget === 'compare-ctx' && audioPhase === 'loading' ? (
+                                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Volume2 className="h-3 w-3" aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+                          <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-base text-[#1F2718] leading-[1.9]">
+                            {applySmartPartialTashkeel(compareState.sentence)}
+                          </p>
+                          {compareState.analysis && (
+                            <div className="space-y-0.5 pt-0.5">
+                              <p className="text-[11px] font-semibold text-[#9A6F14]">
+                                Meaning there: {compareState.analysis.englishMeaning}
+                              </p>
+                              {compareState.analysis.partOfSpeech && (
+                                <p className="text-[10px] text-[#5A6552]">
+                                  Usage: {compareState.analysis.partOfSpeech}
+                                  {compareState.analysis.englishMeaning.trim().toLowerCase() !==
+                                  analysis.englishMeaning.trim().toLowerCase()
+                                    ? ' · Notice how context nuances the translation'
+                                    : ' · Consistent meaning across both lesson contexts'}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+
                   {/* Contextual & Polysemous Real-Life Sentences */}
-                  {analysis.examples?.length > 0 && (
+                  {examplesList.length > 0 && (
                     <div className="space-y-2">
-                      {analysis.examples.slice(0, 2).map((ex, idx) => {
-                        const isPlaying = speakingTarget === idx;
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#3B4D2B]">
+                          Usage Examples ({examplesList.length})
+                        </span>
+                        {examplesList.length > 2 && (
+                          <span className="text-[10px] font-semibold text-[#9A6F14]">
+                            {isAlreadySaved || justSaved
+                              ? 'Synced to flashcard'
+                              : 'Included in flashcard'}
+                          </span>
+                        )}
+                      </div>
+
+                      {examplesList.map((ex, idx) => {
+                        const targetId = `ex-${idx}`;
+                        const isPlaying = speakingTarget === targetId;
                         return (
                           <div
-                            key={idx}
+                            key={`${idx}-${ex.arabic.slice(0, 16)}`}
                             className="rounded-xl bg-[#FAFBF8] border border-[#DCE5D3] px-3 py-2.5 space-y-1"
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -461,7 +699,7 @@ export function WordContextMenu({
                                 )}
                                 <button
                                   type="button"
-                                  onClick={() => handlePlayAudio(ex.arabic, idx)}
+                                  onClick={() => handlePlayAudio(ex.arabic, targetId)}
                                   aria-label={
                                     isPlaying
                                       ? `Stop example ${idx + 1}`
@@ -493,6 +731,36 @@ export function WordContextMenu({
                       })}
                     </div>
                   )}
+
+                  {extraExamplesNotice && (
+                    <p className="rounded-lg border border-[#DCE5D3] bg-[#EEF2E9]/70 px-3 py-1.5 text-[11px] font-medium text-[#2D3B22]">
+                      {extraExamplesNotice}
+                    </p>
+                  )}
+
+                  {onFetchMoreExamples && (
+                    <button
+                      type="button"
+                      onClick={onFetchMoreExamples}
+                      disabled={extraExamplesLoading}
+                      className="inline-flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D4A338]/70 bg-[#FBF3DC]/45 px-3 py-2 text-xs font-semibold text-[#7A560B] hover:bg-[#FBF3DC]/80 transition-colors cursor-pointer touch-manipulation disabled:opacity-60"
+                    >
+                      {extraExamplesLoading ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                          <span>Fetching additional AI contexts...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                          <span>Fetch More AI Usage Examples</span>
+                          <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px]">
+                            · أمثلة إضافية
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </>
               ) : null}
             </div>
@@ -511,7 +779,9 @@ export function WordContextMenu({
                 >
                   <span className="inline-flex items-center gap-1.5 min-w-0">
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-[#D4A338]" aria-hidden="true" />
-                    <span className="truncate">Saved · Open 3D Flashcard</span>
+                    <span className="truncate">
+                      Saved{examplesList.length > 2 ? ` (${examplesList.length} examples)` : ''} · Open 3D Flashcard
+                    </span>
                   </span>
                   <span dir="rtl" lang="ar" className="font-arabic-cairo shrink-0 text-[11px] font-bold text-[#3E522D]">
                     عرض البطاقة
@@ -533,7 +803,9 @@ export function WordContextMenu({
                     <>
                       <span dir="ltr" className="inline-flex items-center gap-2 min-w-0">
                         <BookmarkPlus className="h-3.5 w-3.5 shrink-0 text-[#E8B948]" aria-hidden="true" />
-                        <span className="truncate">Add to Flashcards</span>
+                        <span className="truncate">
+                          Add to Flashcards{examplesList.length > 2 ? ` (${examplesList.length} examples)` : ''}
+                        </span>
                       </span>
                       <span dir="rtl" lang="ar" className="font-arabic-cairo shrink-0 text-[11px] font-semibold text-[#FEF08A]">
                         أضف للبطاقات
@@ -549,3 +821,4 @@ export function WordContextMenu({
     </>
   );
 }
+

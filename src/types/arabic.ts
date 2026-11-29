@@ -223,6 +223,7 @@ export interface ReadingHistoryItem {
   audioListened?: boolean;
   quizCompleted?: boolean;
   quizScore?: { correct: number; total: number };
+  timeSpentMs?: number;
 }
 
 export interface NoteContextTag {

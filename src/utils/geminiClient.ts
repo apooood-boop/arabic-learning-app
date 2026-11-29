@@ -19,6 +19,7 @@ import type {
   LessonQuizQuestion,
   LessonQuizResponse,
   ProficiencyLevel,
+  SentencePair,
   TranscriptSegment,
   WordAnalysis,
 } from '../types/arabic';
@@ -2381,4 +2382,156 @@ Apply Smart Partial Tashkeel on sentenceAr and give clear rhythm/articulation ti
       })),
   };
 }
+
+function normalizeExampleDedupKey(arabic: string): string {
+  return stripTashkeel(arabic)
+    .replace(/[.,،؛:؟!«»"'()[\]\-—]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export async function fetchMoreWordExamplesClient(params: {
+  word: string;
+  englishMeaning?: string;
+  partOfSpeech?: string;
+  level?: ProficiencyLevel;
+  existingExamples?: SentencePair[];
+  count?: number;
+}): Promise<{ examples: SentencePair[]; source: 'gemini' | 'fallback'; notice?: string }> {
+  const cleanWord = params.word.trim();
+  if (!cleanWord) {
+    return { examples: [], source: 'fallback' };
+  }
+
+  const targetLevel: ProficiencyLevel = params.level ?? 'intermediate';
+  const requestedCount = Math.max(2, Math.min(4, params.count ?? 3));
+  const existingList = params.existingExamples ?? [];
+  const seenKeys = new Set(
+    existingList.map((ex) => normalizeExampleDedupKey(ex.arabic)).filter(Boolean)
+  );
+
+  const filterUnique = (items: SentencePair[]): SentencePair[] => {
+    const unique: SentencePair[] = [];
+    for (const item of items) {
+      const ar = applySmartPartialTashkeel((item.arabic || '').trim());
+      const en = (item.english || '').trim();
+      if (!ar || !en) continue;
+      const key = normalizeExampleDedupKey(ar);
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      unique.push({
+        arabic: ar,
+        english: en,
+        contextLabel: item.contextLabel?.trim() || 'Additional Context',
+      });
+    }
+    return unique;
+  };
+
+  const apiKey = getClientGeminiApiKey();
+  if (apiKey && Date.now() >= getCooldownUntil()) {
+    const existingSummary =
+      existingList.length > 0
+        ? existingList
+            .slice(0, 8)
+            .map((ex, i) => `${i + 1}. ${ex.arabic} (${ex.english})`)
+            .join('\n')
+        : 'None yet.';
+
+    const parsed = await generateGeminiJson<{
+      examples?: Array<{
+        arabic?: string;
+        english?: string;
+        contextLabel?: string;
+      }>;
+    }>({
+      prompt: `Generate ${requestedCount} NEW, distinct real-life Modern Standard Arabic usage sentences for the Arabic word "${cleanWord}"${
+        params.englishMeaning ? ` (meaning: "${params.englishMeaning}")` : ''
+      }${params.partOfSpeech ? ` [${params.partOfSpeech}]` : ''}.
+
+${getLevelExampleInstruction(targetLevel)}
+
+Existing examples to NOT repeat or closely paraphrase:
+${existingSummary}
+
+Requirements:
+- Return ${requestedCount} genuinely fresh sentences showing varied everyday, academic, conversational, or idiomatic contexts (including polysemous nuances if applicable).
+- Inflect or attach natural prefixes/suffixes (such as ال or بـ or verb conjugation) so each sentence is 100% natural Arabic.
+- Apply Smart Partial Tashkeel (التشكيل الجزئي الذكي) to every Arabic sentence.
+- Include a short 2-3 word English contextLabel (e.g., "Daily Conversation", "News & Media", "Figurative Sense", "Workplace").`,
+      systemInstruction:
+        'You are an expert Arabic lexicographer and language coach. Return fresh, natural Modern Standard Arabic example sentences with accurate English translations in JSON.',
+      timeoutMs: GEMINI_FETCH_TIMEOUT_MS,
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          examples: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                arabic: { type: 'STRING' },
+                english: { type: 'STRING' },
+                contextLabel: { type: 'STRING' },
+              },
+              required: ['arabic', 'english', 'contextLabel'],
+            },
+          },
+        },
+        required: ['examples'],
+      },
+    });
+
+    if (parsed && Array.isArray(parsed.examples) && parsed.examples.length > 0) {
+      const fresh = filterUnique(
+        parsed.examples.map((ex) => ({
+          arabic: ex.arabic || '',
+          english: ex.english || '',
+          contextLabel: ex.contextLabel,
+        }))
+      );
+      if (fresh.length > 0) {
+        return { examples: fresh.slice(0, requestedCount), source: 'gemini' };
+      }
+    }
+  }
+
+  // Graceful built-in fallback when Gemini is unavailable or quota-limited
+  const fallbackWord = lookupFallbackWord(cleanWord, cleanWord, undefined, targetLevel);
+  const candidates: SentencePair[] = [...(fallbackWord?.examples ?? [])];
+  const displayWord = applySmartPartialTashkeel(cleanWord);
+  const meaningHint = params.englishMeaning?.trim() || fallbackWord?.englishMeaning || 'this word';
+
+  candidates.push(
+    {
+      arabic: `يَسْتَخْدِمُ المُتَعَلِّمُ كَلِمَةَ «${displayWord}» فِي الحَدِيثِ اليَوْمِيِّ بِثِقَةٍ.`,
+      english: `The learner uses the word "${displayWord}" (${meaningHint}) confidently in daily conversation.`,
+      contextLabel: 'Everyday Practice',
+    },
+    {
+      arabic: `تَظْهَرُ دَلَالَةُ «${displayWord}» بِوُضُوحٍ عِنْدَ قِرَاءَةِ الجُمْلَةِ كَامِلَةً.`,
+      english: `The nuance of "${displayWord}" (${meaningHint}) becomes clear when reading the full sentence.`,
+      contextLabel: 'Reading Nuance',
+    },
+    {
+      arabic: `دَوَّنَ الطَّالِبُ «${displayWord}» فِي دَفْتَرِ المُفْرَدَاتِ لِمُرَاجَعَتِهَا لَاحِقًا.`,
+      english: `The student noted "${displayWord}" in the vocabulary notebook to review it later.`,
+      contextLabel: 'Study Context',
+    }
+  );
+
+  const fallbackExamples = filterUnique(candidates).slice(0, requestedCount);
+  const quotaNotice =
+    getActiveQuotaNotice() ||
+    (!apiKey
+      ? 'AI service unavailable — added built-in study examples.'
+      : 'AI request did not return new examples — added built-in study examples.');
+
+  return {
+    examples: fallbackExamples,
+    source: 'fallback',
+    notice: fallbackExamples.length > 0 ? quotaNotice : undefined,
+  };
+}
+
 
