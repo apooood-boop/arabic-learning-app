@@ -183,7 +183,7 @@ export function WeeklyVocabChart({
               Weekly Vocabulary Progress
             </h3>
             <p dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] font-semibold text-[#5A6552]">
-              التقدّم الأسبوعي في المفردات
+              التقدم الأسبوعي في المفردات
             </p>
           </div>
         </div>

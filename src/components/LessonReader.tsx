@@ -855,14 +855,14 @@ export function LessonReader({
 
             if (!hasDistinctDualTitles) {
               return (
-                <div className="space-y-2">
+                <div className="space-y-2.5 min-w-0">
                   <h1
                     dir={singleTitleIsArabic ? 'rtl' : 'ltr'}
                     lang={singleTitleIsArabic ? 'ar' : 'en'}
                     className={
                       singleTitleIsArabic
-                        ? `${arabicFontClass} text-3xl sm:text-4xl font-bold text-[#2D3B22] leading-[1.7] text-right`
-                        : 'font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#1F2718] [text-wrap:balance]'
+                        ? `${arabicFontClass} text-[clamp(1.35rem,3vw,2.1rem)] font-bold text-[#2D3B22] leading-[1.65] text-right break-words`
+                        : 'font-display text-[clamp(1.25rem,2.4vw,1.875rem)] font-bold tracking-tight text-[#1F2718] leading-snug [text-wrap:balance]'
                     }
                   >
                     {singleTitleIsArabic ? displayArTitle : lesson.titleEn || lesson.titleAr}
@@ -875,17 +875,23 @@ export function LessonReader({
             }
 
             return (
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-2 min-w-0 flex-1">
-                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#1F2718] [text-wrap:balance]">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-7">
+                <div
+                  dir="rtl"
+                  lang="ar"
+                  className="order-1 lg:order-2 lg:col-span-5 xl:col-span-5 min-w-0 text-right"
+                >
+                  <h2
+                    className={`${arabicFontClass} text-[clamp(1.25rem,2.5vw,1.9rem)] font-bold text-[#2D3B22] leading-[1.65] break-words`}
+                  >
+                    {displayArTitle}
+                  </h2>
+                </div>
+                <div className="order-2 lg:order-1 lg:col-span-7 xl:col-span-7 space-y-2 min-w-0">
+                  <h1 className="font-display text-[clamp(1.2rem,2.2vw,1.75rem)] font-bold tracking-tight text-[#1F2718] leading-snug [text-wrap:balance]">
                     {lesson.titleEn}
                   </h1>
                   <p className="text-sm text-[#5A6552] leading-relaxed">{lesson.description}</p>
-                </div>
-                <div dir="rtl" lang="ar" className="sm:text-right min-w-0">
-                  <h2 className={`${arabicFontClass} text-2xl sm:text-3xl font-bold text-[#2D3B22] leading-[1.7]`}>
-                    {displayArTitle}
-                  </h2>
                 </div>
               </div>
             );

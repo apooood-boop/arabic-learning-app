@@ -266,47 +266,59 @@ export function ExamsView({
 
   return (
     <section className="mx-auto max-w-4xl space-y-7 animate-fade-slide-up">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-b border-[#DCE5D3] pb-5">
-        <div className="space-y-1.5">
-          <div className="flex items-baseline gap-3">
-            <h1 className="font-display text-3xl font-bold tracking-tight text-[#1F2718]">
-              Smart Exams
-            </h1>
-            <span
-              dir="rtl"
-              lang="ar"
-              className="font-arabic-scheherazade text-3xl font-bold text-[#2D3B22]"
-            >
-              الامْتِحَانَاتُ الذَّكِيَّةُ
-            </span>
-          </div>
-          <p className="text-sm text-[#5A6552]">
-            AI-crafted vocabulary &amp; comprehension exams built directly from your newly saved words and level.
-          </p>
-        </div>
+      {/* Studio Banner */}
+      <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-2 max-w-2xl min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
+              <GraduationCap className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+              <span>Smart Assessment Studio</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-arabic-cairo text-[#DCE5D3]">
+                {LEVEL_LABELS[examLevel].ar}
+              </span>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto shrink-0">
-          {onOpenNotes && (
-            <button
-              type="button"
-              onClick={() =>
-                onOpenNotes({
-                  type: 'exam',
-                  label: 'الامتحانات · Exams',
-                })
-              }
-              className="inline-flex items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2.5 text-sm font-semibold text-[#2D3B22] hover:bg-[#FBF3DC]/70 shadow-2xs transition-colors cursor-pointer"
-            >
-              <NotebookPen className="h-4 w-4 text-[#D4A338]" aria-hidden="true" />
-              <span className="font-arabic-cairo">ملاحظاتي</span>
-              {notesCount > 0 && (
-                <span className="font-mono text-xs tabular-nums text-[#9A6F14]">
-                  ({notesCount})
-                </span>
-              )}
-            </button>
-          )}
+            <div className="flex flex-wrap items-baseline gap-2.5 sm:gap-3 min-w-0">
+              <h1
+                dir="rtl"
+                lang="ar"
+                className="font-arabic-cairo text-[clamp(1.375rem,3vw,2rem)] font-bold text-[#FACC15] leading-[1.35]"
+              >
+                الامتحانات الذكية
+              </h1>
+              <span className="font-display text-[clamp(1.05rem,2vw,1.35rem)] font-semibold text-white">
+                Smart Exams
+              </span>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#DCE5D3] leading-relaxed">
+              AI-crafted vocabulary &amp; comprehension exams built directly from your newly saved words and level.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onOpenNotes && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenNotes({
+                    type: 'exam',
+                    label: 'الامتحانات · Exams',
+                  })
+                }
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
+              >
+                <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                <span className="font-arabic-cairo">ملاحظاتي</span>
+                {notesCount > 0 && (
+                  <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
+                    ({notesCount})
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -452,8 +464,8 @@ export function ExamsView({
             <Award className="h-6 w-6 text-[#D4A338]" aria-hidden="true" />
           </div>
           <div className="space-y-1">
-            <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-3xl font-bold text-[#2D3B22]">
-              نَتِيجَةُ الامْتِحَانِ
+            <p dir="rtl" lang="ar" className="font-arabic-cairo text-2xl font-bold text-[#2D3B22]">
+              نتيجة الامتحان
             </p>
             <h2 className="font-display text-2xl font-bold text-[#1F2718]">{exam.titleEn}</h2>
             <p className="text-sm text-[#5A6552]">

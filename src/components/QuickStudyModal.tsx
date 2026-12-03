@@ -287,7 +287,7 @@ export function QuickStudyModal({
                   className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4.5 py-2 text-xs sm:text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors cursor-pointer"
                 >
                   <BookOpen className="h-4 w-4" aria-hidden="true" />
-                  <span>تصفّح الدروس · Browse Lessons</span>
+                  <span>تصفح الدروس · Browse Lessons</span>
                 </button>
                 <button
                   type="button"
@@ -313,7 +313,7 @@ export function QuickStudyModal({
                   lang="ar"
                   className="font-arabic-cairo text-2xl font-bold text-[#2D3B22]"
                 >
-                  أنهيتَ جولة الدراسة السريعة!
+                  أنهيت جولة الدراسة السريعة!
                 </h3>
                 <p className="text-sm text-[#5A6552]">
                   Reviewed{' '}
@@ -365,7 +365,7 @@ export function QuickStudyModal({
                     className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4.5 py-2 text-xs sm:text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors cursor-pointer"
                   >
                     <BookOpen className="h-4 w-4" aria-hidden="true" />
-                    <span>تصفّح الدروس · Browse Lessons</span>
+                    <span>تصفح الدروس · Browse Lessons</span>
                   </button>
                 )}
                 <button

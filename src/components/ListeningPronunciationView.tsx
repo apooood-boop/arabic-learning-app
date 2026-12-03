@@ -94,6 +94,11 @@ import {
   SpeechSpeedControl,
   type SpeechSpeedValue,
 } from './SpeechSpeedControl';
+import {
+  isItemInKeySet,
+  normalizeListeningSessionKey,
+  pickDiverseSessionItem,
+} from '../utils/listeningSession';
 
 type StudioMode = 'repeat' | 'dictation' | 'pairs' | 'drills' | 'free';
 
@@ -117,7 +122,7 @@ const MODE_TABS: Array<{
   { id: 'dictation', ar: 'الإملاء الذكي', en: 'Audio Dictation Practice', icon: PenLine },
   { id: 'pairs', ar: 'المتشابهات', en: 'Similar-Sounding Word Pairs', icon: Ear },
   { id: 'drills', ar: 'الاستماع وتقييم النطق', en: 'Listen & Pronounce Check', icon: Headphones },
-  { id: 'free', ar: 'تكلّم / قل شيئاً', en: 'Free Arabic Speaking', icon: MessageCircle },
+  { id: 'free', ar: 'تكلم / قل شيئاً', en: 'Free Arabic Speaking', icon: MessageCircle },
 ];
 
 const FREE_SPEAK_STARTER_PHRASES = [
@@ -520,10 +525,171 @@ export function ListeningPronunciationView({
   const [extraSentenceReadingItems, setExtraSentenceReadingItems] = useState<SentenceReadingItem[]>([]);
 
   // =========================================================================
+  // Session Mastery (>80% exclusion), Practiced History & <=80% Retry Tracking
+  // =========================================================================
+  const [pronMasteredKeys, setPronMasteredKeys] = useState<Set<string>>(() => new Set());
+  const [pronPracticedKeys, setPronPracticedKeys] = useState<Set<string>>(() => new Set());
+  const [pronRetryScores, setPronRetryScores] = useState<Record<string, number>>({});
+  const pronMasteredRef = useRef<Set<string>>(new Set());
+  const pronPracticedRef = useRef<Set<string>>(new Set());
+  const pronRetryRef = useRef<Record<string, number>>({});
+
+  const [dictMasteredKeys, setDictMasteredKeys] = useState<Set<string>>(() => new Set());
+  const [dictPracticedKeys, setDictPracticedKeys] = useState<Set<string>>(() => new Set());
+  const [dictRetryScores, setDictRetryScores] = useState<Record<string, number>>({});
+  const dictMasteredRef = useRef<Set<string>>(new Set());
+  const dictPracticedRef = useRef<Set<string>>(new Set());
+  const dictRetryRef = useRef<Record<string, number>>({});
+
+  const [lcMasteredKeys, setLcMasteredKeys] = useState<Set<string>>(() => new Set());
+  const [lcPracticedKeys, setLcPracticedKeys] = useState<Set<string>>(() => new Set());
+  const [lcRetryScores, setLcRetryScores] = useState<Record<string, number>>({});
+  const lcMasteredRef = useRef<Set<string>>(new Set());
+  const lcPracticedRef = useRef<Set<string>>(new Set());
+  const lcRetryRef = useRef<Record<string, number>>({});
+
+  const autoReplenishAttemptedRef = useRef<Set<string>>(new Set());
+
+  const recordPronunciationOutcome = (id: string, textAr: string, scorePercent: number) => {
+    const norm = normalizeListeningSessionKey(textAr);
+    const nextPracticed = new Set(pronPracticedRef.current);
+    nextPracticed.add(id);
+    if (norm) nextPracticed.add(norm);
+    pronPracticedRef.current = nextPracticed;
+    setPronPracticedKeys(nextPracticed);
+
+    if (scorePercent > 80) {
+      const nextMastered = new Set(pronMasteredRef.current);
+      nextMastered.add(id);
+      if (norm) nextMastered.add(norm);
+      pronMasteredRef.current = nextMastered;
+      setPronMasteredKeys(nextMastered);
+
+      if (id in pronRetryRef.current || (norm && norm in pronRetryRef.current)) {
+        const nextRetry = { ...pronRetryRef.current };
+        delete nextRetry[id];
+        if (norm) delete nextRetry[norm];
+        pronRetryRef.current = nextRetry;
+        setPronRetryScores(nextRetry);
+      }
+    } else {
+      const alreadyMastered =
+        pronMasteredRef.current.has(id) || (norm ? pronMasteredRef.current.has(norm) : false);
+      if (!alreadyMastered) {
+        const nextRetry = {
+          ...pronRetryRef.current,
+          [id]: scorePercent,
+          ...(norm ? { [norm]: scorePercent } : {}),
+        };
+        pronRetryRef.current = nextRetry;
+        setPronRetryScores(nextRetry);
+      }
+    }
+  };
+
+  const markPronunciationPracticed = (id: string, textAr: string) => {
+    const norm = normalizeListeningSessionKey(textAr);
+    if (pronPracticedRef.current.has(id) && (!norm || pronPracticedRef.current.has(norm))) {
+      return;
+    }
+    const nextPracticed = new Set(pronPracticedRef.current);
+    nextPracticed.add(id);
+    if (norm) nextPracticed.add(norm);
+    pronPracticedRef.current = nextPracticed;
+    setPronPracticedKeys(nextPracticed);
+  };
+
+  const recordDictationOutcome = (id: string, textAr: string, accuracyPercent: number) => {
+    const norm = normalizeListeningSessionKey(textAr);
+    const nextPracticed = new Set(dictPracticedRef.current);
+    nextPracticed.add(id);
+    if (norm) nextPracticed.add(norm);
+    dictPracticedRef.current = nextPracticed;
+    setDictPracticedKeys(nextPracticed);
+
+    if (accuracyPercent > 80) {
+      const nextMastered = new Set(dictMasteredRef.current);
+      nextMastered.add(id);
+      if (norm) nextMastered.add(norm);
+      dictMasteredRef.current = nextMastered;
+      setDictMasteredKeys(nextMastered);
+
+      if (id in dictRetryRef.current || (norm && norm in dictRetryRef.current)) {
+        const nextRetry = { ...dictRetryRef.current };
+        delete nextRetry[id];
+        if (norm) delete nextRetry[norm];
+        dictRetryRef.current = nextRetry;
+        setDictRetryScores(nextRetry);
+      }
+    } else {
+      const nextRetry = {
+        ...dictRetryRef.current,
+        [id]: accuracyPercent,
+        ...(norm ? { [norm]: accuracyPercent } : {}),
+      };
+      dictRetryRef.current = nextRetry;
+      setDictRetryScores(nextRetry);
+    }
+  };
+
+  const markDictationPracticed = (id: string, textAr: string) => {
+    const norm = normalizeListeningSessionKey(textAr);
+    const nextPracticed = new Set(dictPracticedRef.current);
+    nextPracticed.add(id);
+    if (norm) nextPracticed.add(norm);
+    dictPracticedRef.current = nextPracticed;
+    setDictPracticedKeys(nextPracticed);
+  };
+
+  const recordLcOutcome = (id: string, textAr: string, isCorrect: boolean) => {
+    const norm = normalizeListeningSessionKey(textAr);
+    const nextPracticed = new Set(lcPracticedRef.current);
+    nextPracticed.add(id);
+    if (norm) nextPracticed.add(norm);
+    lcPracticedRef.current = nextPracticed;
+    setLcPracticedKeys(nextPracticed);
+
+    if (isCorrect) {
+      const nextMastered = new Set(lcMasteredRef.current);
+      nextMastered.add(id);
+      if (norm) nextMastered.add(norm);
+      lcMasteredRef.current = nextMastered;
+      setLcMasteredKeys(nextMastered);
+
+      if (id in lcRetryRef.current || (norm && norm in lcRetryRef.current)) {
+        const nextRetry = { ...lcRetryRef.current };
+        delete nextRetry[id];
+        if (norm) delete nextRetry[norm];
+        lcRetryRef.current = nextRetry;
+        setLcRetryScores(nextRetry);
+      }
+    } else {
+      const nextRetry = {
+        ...lcRetryRef.current,
+        [id]: 0,
+        ...(norm ? { [norm]: 0 } : {}),
+      };
+      lcRetryRef.current = nextRetry;
+      setLcRetryScores(nextRetry);
+    }
+  };
+
+  const markLcPracticed = (id: string, textAr: string) => {
+    const norm = normalizeListeningSessionKey(textAr);
+    const nextPracticed = new Set(lcPracticedRef.current);
+    nextPracticed.add(id);
+    if (norm) nextPracticed.add(norm);
+    lcPracticedRef.current = nextPracticed;
+    setLcPracticedKeys(nextPracticed);
+  };
+
+  // =========================================================================
   // 1. Repeat & Pronunciation Evaluation State
   // =========================================================================
   const [repeatSource, setRepeatSource] = useState<'all' | 'words' | 'sentences' | 'vocab'>('all');
-  const [repeatIndex, setRepeatIndex] = useState(0);
+  const [activeRepeatId, setActiveRepeatId] = useState<string | null>(null);
+  const [repeatHistory, setRepeatHistory] = useState<string[]>([]);
+  const [repeatCompletedView, setRepeatCompletedView] = useState(false);
   const [repeatShowTranslit, setRepeatShowTranslit] = useState(true);
   const [repeatManualInput, setRepeatManualInput] = useState('');
   const [repeatEval, setRepeatEval] = useState<PronunciationEvalResult | null>(null);
@@ -538,8 +704,10 @@ export function ListeningPronunciationView({
 
     const combined = [...curated, ...autoItems, ...customExtra];
     if (repeatSource === 'vocab') {
-      const onlyPersonal = combined.filter((i) => i.fromUserVocab || i.sourceLabel);
-      return onlyPersonal.length > 0 ? onlyPersonal : combined;
+      const personalCards = combined.filter((i) => i.fromUserVocab);
+      if (personalCards.length > 0) return personalCards;
+      const withSource = combined.filter((i) => i.sourceLabel);
+      return withSource.length > 0 ? withSource : combined;
     }
     if (repeatSource === 'words') {
       const wordsOnly = combined.filter((i) => i.kind === 'word');
@@ -552,19 +720,73 @@ export function ListeningPronunciationView({
     return combined;
   }, [cards, lessons, practiceLevel, repeatSource, extraRepeatItems]);
 
-  const activeRepeatItem = repeatPool[repeatIndex % Math.max(1, repeatPool.length)] ?? REPEAT_PRACTICE_ITEMS[0];
+  const repeatPoolRef = useRef<RepeatTargetItem[]>(repeatPool);
+  repeatPoolRef.current = repeatPool;
+
+  const repeatSessionStats = useMemo(
+    () =>
+      pickDiverseSessionItem({
+        pool: repeatPool,
+        getText: (i) => i.textAr,
+        masteredKeys: pronMasteredKeys,
+        practicedKeys: pronPracticedKeys,
+        retryScores: pronRetryScores,
+      }),
+    [repeatPool, pronMasteredKeys, pronPracticedKeys, pronRetryScores]
+  );
+
+  const activeRepeatItem =
+    repeatPool.find((i) => i.id === activeRepeatId) ??
+    repeatSessionStats.item ??
+    repeatPool[0] ??
+    REPEAT_PRACTICE_ITEMS[0];
   const activeRepeatRecordingKey = makeRecordingKey('repeat', activeRepeatItem.id);
   const activeRepeatSavedRecording = savedRecordings[activeRepeatRecordingKey] ?? null;
 
+  const selectDiverseRepeatItem = (options?: {
+    excludeCurrent?: boolean;
+    allowAutoReplenish?: boolean;
+    overridePool?: RepeatTargetItem[];
+  }) => {
+    const pool = options?.overridePool ?? repeatPoolRef.current;
+    const excludeIds =
+      options?.excludeCurrent && activeRepeatItem?.id ? new Set([activeRepeatItem.id]) : undefined;
+    const pick = pickDiverseSessionItem({
+      pool,
+      getText: (i) => i.textAr,
+      masteredKeys: pronMasteredRef.current,
+      practicedKeys: pronPracticedRef.current,
+      retryScores: pronRetryRef.current,
+      excludeIds,
+    });
+
+    if (pick.item) {
+      setRepeatCompletedView(false);
+      setActiveRepeatId(pick.item.id);
+      return;
+    }
+
+    if (options?.allowAutoReplenish) {
+      const attemptKey = `repeat:${practiceLevel}:${repeatSource}:${pool.length}`;
+      if (!autoReplenishAttemptedRef.current.has(attemptKey)) {
+        autoReplenishAttemptedRef.current.add(attemptKey);
+        void handleGenerateMore('repeat', { autoReplenish: true });
+        return;
+      }
+    }
+    setRepeatCompletedView(true);
+  };
+
   useEffect(() => {
-    setRepeatIndex(0);
     setRepeatEval(null);
     setRepeatManualInput('');
+    setRepeatHistory([]);
     repeatSpeech.reset();
     if (activeCaptureTargetRef.current?.mode === 'repeat') {
       activeCaptureTargetRef.current = null;
       audioRecorder.abortRecording();
     }
+    selectDiverseRepeatItem({ excludeCurrent: true, allowAutoReplenish: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [practiceLevel, repeatSource]);
 
@@ -576,6 +798,7 @@ export function ListeningPronunciationView({
         const evaluated = evaluatePronunciationAttempt(activeRepeatItem.textAr, captured);
         setRepeatEval(evaluated);
         evalScore = evaluated.scorePercent;
+        recordPronunciationOutcome(activeRepeatItem.id, activeRepeatItem.textAr, evalScore);
       }
 
       const pendingTarget = activeCaptureTargetRef.current;
@@ -594,7 +817,7 @@ export function ListeningPronunciationView({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeMode, activeRepeatItem.textAr, repeatSpeech.isListening, repeatSpeech.transcript]);
+  }, [activeMode, activeRepeatItem.id, activeRepeatItem.textAr, repeatSpeech.isListening, repeatSpeech.transcript]);
 
   const handleStartRepeatRecording = () => {
     stopAllAudioPlayback();
@@ -623,6 +846,9 @@ export function ListeningPronunciationView({
       const score = captured
         ? evaluatePronunciationAttempt(activeRepeatItem.textAr, captured).scorePercent
         : undefined;
+      if (typeof score === 'number') {
+        recordPronunciationOutcome(activeRepeatItem.id, activeRepeatItem.textAr, score);
+      }
       void persistCapturedRecording(pendingTarget, score, captured || undefined);
     } else if (audioRecorder.isRecordingAudio) {
       void persistCapturedRecording({
@@ -644,14 +870,98 @@ export function ListeningPronunciationView({
     }
     setRepeatEval(null);
     setRepeatManualInput('');
-    setRepeatIndex((prev) => (prev + delta + repeatPool.length) % Math.max(1, repeatPool.length));
+
+    if (delta < 0) {
+      const poolIds = new Set(repeatPool.map((i) => i.id));
+      for (let idx = repeatHistory.length - 1; idx >= 0; idx--) {
+        const candidateId = repeatHistory[idx];
+        if (!poolIds.has(candidateId) || candidateId === activeRepeatItem.id) continue;
+        const candidate = repeatPool.find((i) => i.id === candidateId);
+        if (candidate && !isItemInKeySet(candidate, (x) => x.textAr, pronMasteredRef.current)) {
+          setRepeatHistory(repeatHistory.slice(0, idx));
+          setRepeatCompletedView(false);
+          setActiveRepeatId(candidate.id);
+          return;
+        }
+      }
+      selectDiverseRepeatItem({ excludeCurrent: true, allowAutoReplenish: false });
+      return;
+    }
+
+    if (
+      activeRepeatItem &&
+      !isItemInKeySet(activeRepeatItem, (x) => x.textAr, pronMasteredRef.current)
+    ) {
+      setRepeatHistory((prev) =>
+        prev[prev.length - 1] === activeRepeatItem.id ? prev : [...prev.slice(-14), activeRepeatItem.id]
+      );
+    }
+    if (activeRepeatItem) {
+      markPronunciationPracticed(activeRepeatItem.id, activeRepeatItem.textAr);
+    }
+    selectDiverseRepeatItem({ excludeCurrent: true, allowAutoReplenish: true });
+  };
+
+  const handleResetPronunciationSession = (scope: 'repeat' | 'sentence_reading') => {
+    stopAllAudioPlayback();
+    const targetPool =
+      scope === 'repeat'
+        ? repeatPoolRef.current.map((i) => ({ id: i.id, textAr: i.textAr }))
+        : srPoolRef.current.map((i) => ({ id: i.id, textAr: i.sentenceAr }));
+
+    const nextMastered = new Set(pronMasteredRef.current);
+    const nextPracticed = new Set(pronPracticedRef.current);
+    const nextRetry = { ...pronRetryRef.current };
+
+    for (const item of targetPool) {
+      const norm = normalizeListeningSessionKey(item.textAr);
+      nextMastered.delete(item.id);
+      nextPracticed.delete(item.id);
+      delete nextRetry[item.id];
+      if (norm) {
+        nextMastered.delete(norm);
+        nextPracticed.delete(norm);
+        delete nextRetry[norm];
+      }
+    }
+
+    pronMasteredRef.current = nextMastered;
+    pronPracticedRef.current = nextPracticed;
+    pronRetryRef.current = nextRetry;
+    setPronMasteredKeys(nextMastered);
+    setPronPracticedKeys(nextPracticed);
+    setPronRetryScores(nextRetry);
+
+    for (const key of Array.from(autoReplenishAttemptedRef.current)) {
+      if (key.startsWith(`${scope}:`)) {
+        autoReplenishAttemptedRef.current.delete(key);
+      }
+    }
+
+    if (scope === 'repeat') {
+      setRepeatEval(null);
+      setRepeatManualInput('');
+      setRepeatHistory([]);
+      setRepeatCompletedView(false);
+      selectDiverseRepeatItem({ excludeCurrent: true, allowAutoReplenish: false });
+      setGenNotice('تمت إعادة تعيين جلسة التكرار والنطق بنجاح — يمكنك الآن التدرب من جديد.');
+    } else {
+      setSrEval(null);
+      setSrManualInput('');
+      setSrHistory([]);
+      setSrCompletedView(false);
+      selectDiverseSrItem({ excludeCurrent: true, allowAutoReplenish: false });
+      setGenNotice('تمت إعادة تعيين جلسة قراءة الجمل بنجاح.');
+    }
   };
 
   // =========================================================================
   // 2. Smart Dictation State ("كلمة" vs "جملة")
   // =========================================================================
   const [dictationKind, setDictationKind] = useState<'word' | 'sentence'>('word');
-  const [dictationIndex, setDictationIndex] = useState(0);
+  const [activeDictationId, setActiveDictationId] = useState<string | null>(null);
+  const [dictationHistory, setDictationHistory] = useState<string[]>([]);
+  const [dictationCompletedView, setDictationCompletedView] = useState(false);
   const [dictationInput, setDictationInput] = useState('');
   const [dictationReveal, setDictationReveal] = useState(false);
   const [dictationResult, setDictationResult] = useState<DictationEvalResult | null>(null);
@@ -675,20 +985,73 @@ export function ListeningPronunciationView({
     return merged.length > 0 ? merged : DICTATION_ITEMS.filter((i) => i.kind === dictationKind);
   }, [cards, lessons, dictationKind, practiceLevel, extraDictationItems]);
 
+  const dictationPoolRef = useRef<DictationTargetItem[]>(dictationPool);
+  dictationPoolRef.current = dictationPool;
+
+  const dictationSessionStats = useMemo(
+    () =>
+      pickDiverseSessionItem({
+        pool: dictationPool,
+        getText: (i) => i.textAr,
+        masteredKeys: dictMasteredKeys,
+        practicedKeys: dictPracticedKeys,
+        retryScores: dictRetryScores,
+      }),
+    [dictationPool, dictMasteredKeys, dictPracticedKeys, dictRetryScores]
+  );
+
   const activeDictation =
-    dictationPool[dictationIndex % Math.max(1, dictationPool.length)] ?? DICTATION_ITEMS[0];
+    dictationPool.find((i) => i.id === activeDictationId) ??
+    dictationSessionStats.item ??
+    dictationPool[0] ??
+    DICTATION_ITEMS[0];
+
+  const selectDiverseDictationItem = (options?: {
+    excludeCurrent?: boolean;
+    allowAutoReplenish?: boolean;
+    overridePool?: DictationTargetItem[];
+  }) => {
+    const pool = options?.overridePool ?? dictationPoolRef.current;
+    const excludeIds =
+      options?.excludeCurrent && activeDictation?.id ? new Set([activeDictation.id]) : undefined;
+    const pick = pickDiverseSessionItem({
+      pool,
+      getText: (i) => i.textAr,
+      masteredKeys: dictMasteredRef.current,
+      practicedKeys: dictPracticedRef.current,
+      retryScores: dictRetryRef.current,
+      excludeIds,
+    });
+    if (pick.item) {
+      setDictationCompletedView(false);
+      setActiveDictationId(pick.item.id);
+      return;
+    }
+    if (options?.allowAutoReplenish) {
+      const attemptKey = `dictation:${practiceLevel}:${dictationKind}:${pool.length}`;
+      if (!autoReplenishAttemptedRef.current.has(attemptKey)) {
+        autoReplenishAttemptedRef.current.add(attemptKey);
+        void handleGenerateMore('dictation', { autoReplenish: true });
+        return;
+      }
+    }
+    setDictationCompletedView(true);
+  };
 
   useEffect(() => {
-    setDictationIndex(0);
     setDictationInput('');
     setDictationReveal(false);
     setDictationResult(null);
+    setDictationHistory([]);
+    selectDiverseDictationItem({ excludeCurrent: true, allowAutoReplenish: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [practiceLevel, dictationKind]);
 
   const handleCheckDictation = () => {
     const res = evaluateDictationInput(activeDictation.textAr, dictationInput);
     setDictationResult(res);
     setDictationReveal(true);
+    recordDictationOutcome(activeDictation.id, activeDictation.textAr, res.accuracyPercent);
   };
 
   const handleNextDictation = (delta = 1) => {
@@ -697,7 +1060,71 @@ export function ListeningPronunciationView({
     setDictationInput('');
     setDictationReveal(false);
     setDictationResult(null);
-    setDictationIndex((prev) => (prev + delta + dictationPool.length) % Math.max(1, dictationPool.length));
+
+    if (delta < 0) {
+      const poolIds = new Set(dictationPool.map((i) => i.id));
+      for (let idx = dictationHistory.length - 1; idx >= 0; idx--) {
+        const candidateId = dictationHistory[idx];
+        if (!poolIds.has(candidateId) || candidateId === activeDictation.id) continue;
+        const candidate = dictationPool.find((i) => i.id === candidateId);
+        if (candidate && !isItemInKeySet(candidate, (x) => x.textAr, dictMasteredRef.current)) {
+          setDictationHistory(dictationHistory.slice(0, idx));
+          setDictationCompletedView(false);
+          setActiveDictationId(candidate.id);
+          return;
+        }
+      }
+      selectDiverseDictationItem({ excludeCurrent: true, allowAutoReplenish: false });
+      return;
+    }
+
+    if (
+      activeDictation &&
+      !isItemInKeySet(activeDictation, (x) => x.textAr, dictMasteredRef.current)
+    ) {
+      setDictationHistory((prev) =>
+        prev[prev.length - 1] === activeDictation.id ? prev : [...prev.slice(-14), activeDictation.id]
+      );
+    }
+    if (activeDictation) {
+      markDictationPracticed(activeDictation.id, activeDictation.textAr);
+    }
+    selectDiverseDictationItem({ excludeCurrent: true, allowAutoReplenish: true });
+  };
+
+  const handleResetDictationSession = () => {
+    stopArabicSpeech();
+    setPlayingId(null);
+    const nextMastered = new Set(dictMasteredRef.current);
+    const nextPracticed = new Set(dictPracticedRef.current);
+    const nextRetry = { ...dictRetryRef.current };
+    for (const item of dictationPoolRef.current) {
+      const norm = normalizeListeningSessionKey(item.textAr);
+      nextMastered.delete(item.id);
+      nextPracticed.delete(item.id);
+      delete nextRetry[item.id];
+      if (norm) {
+        nextMastered.delete(norm);
+        nextPracticed.delete(norm);
+        delete nextRetry[norm];
+      }
+    }
+    dictMasteredRef.current = nextMastered;
+    dictPracticedRef.current = nextPracticed;
+    dictRetryRef.current = nextRetry;
+    setDictMasteredKeys(nextMastered);
+    setDictPracticedKeys(nextPracticed);
+    setDictRetryScores(nextRetry);
+    for (const key of Array.from(autoReplenishAttemptedRef.current)) {
+      if (key.startsWith('dictation:')) autoReplenishAttemptedRef.current.delete(key);
+    }
+    setDictationInput('');
+    setDictationReveal(false);
+    setDictationResult(null);
+    setDictationHistory([]);
+    setDictationCompletedView(false);
+    selectDiverseDictationItem({ excludeCurrent: true, allowAutoReplenish: false });
+    setGenNotice('تمت إعادة تعيين جلسة الإملاء الذكي بنجاح.');
   };
 
   // =========================================================================
@@ -794,7 +1221,8 @@ export function ListeningPronunciationView({
   // 4. "الاستماع وتقييم النطق" (Listen & Pronounce Check) State
   // =========================================================================
   const [drillSubTab, setDrillSubTab] = useState<'listen_choose' | 'sentence_reading'>('listen_choose');
-  const [lcIndex, setLcIndex] = useState(0);
+  const [activeLcId, setActiveLcId] = useState<string | null>(null);
+  const [lcCompletedView, setLcCompletedView] = useState(false);
   const [lcSelectedOpt, setLcSelectedOpt] = useState<number | null>(null);
   const [lcRevealAudioText, setLcRevealAudioText] = useState(false);
 
@@ -807,9 +1235,27 @@ export function ListeningPronunciationView({
     return merged.length > 0 ? merged : LISTEN_CHOOSE_ITEMS;
   }, [cards, practiceLevel, extraListenChooseItems]);
 
-  const activeLcItem = lcPool[lcIndex % lcPool.length] ?? LISTEN_CHOOSE_ITEMS[0];
+  const lcPoolRef = useRef<ListenChooseItem[]>(lcPool);
+  lcPoolRef.current = lcPool;
 
-  const [srIndex, setSrIndex] = useState(0);
+  const lcSessionStats = useMemo(
+    () =>
+      pickDiverseSessionItem({
+        pool: lcPool,
+        getText: (i) => i.audioTextAr,
+        masteredKeys: lcMasteredKeys,
+        practicedKeys: lcPracticedKeys,
+        retryScores: lcRetryScores,
+      }),
+    [lcPool, lcMasteredKeys, lcPracticedKeys, lcRetryScores]
+  );
+
+  const activeLcItem =
+    lcPool.find((i) => i.id === activeLcId) ?? lcSessionStats.item ?? lcPool[0] ?? LISTEN_CHOOSE_ITEMS[0];
+
+  const [activeSrId, setActiveSrId] = useState<string | null>(null);
+  const [srHistory, setSrHistory] = useState<string[]>([]);
+  const [srCompletedView, setSrCompletedView] = useState(false);
   const [srEval, setSrEval] = useState<PronunciationEvalResult | null>(null);
   const [srManualInput, setSrManualInput] = useState('');
   const srSpeech = useArabicSpeechRecognition({ continuous: false });
@@ -823,24 +1269,138 @@ export function ListeningPronunciationView({
     return merged.length > 0 ? merged : SENTENCE_READING_ITEMS;
   }, [cards, lessons, practiceLevel, extraSentenceReadingItems]);
 
-  const activeSrItem = srPool[srIndex % srPool.length] ?? SENTENCE_READING_ITEMS[0];
+  const srPoolRef = useRef<SentenceReadingItem[]>(srPool);
+  srPoolRef.current = srPool;
+
+  const srSessionStats = useMemo(
+    () =>
+      pickDiverseSessionItem({
+        pool: srPool,
+        getText: (i) => i.sentenceAr,
+        masteredKeys: pronMasteredKeys,
+        practicedKeys: pronPracticedKeys,
+        retryScores: pronRetryScores,
+      }),
+    [srPool, pronMasteredKeys, pronPracticedKeys, pronRetryScores]
+  );
+
+  const activeSrItem =
+    srPool.find((i) => i.id === activeSrId) ?? srSessionStats.item ?? srPool[0] ?? SENTENCE_READING_ITEMS[0];
   const activeSrRecordingKey = makeRecordingKey('sentence_reading', activeSrItem.id);
   const activeSrSavedRecording = savedRecordings[activeSrRecordingKey] ?? null;
 
+  const selectDiverseLcItem = (options?: {
+    excludeCurrent?: boolean;
+    allowAutoReplenish?: boolean;
+    overridePool?: ListenChooseItem[];
+  }) => {
+    const pool = options?.overridePool ?? lcPoolRef.current;
+    const excludeIds =
+      options?.excludeCurrent && activeLcItem?.id ? new Set([activeLcItem.id]) : undefined;
+    const pick = pickDiverseSessionItem({
+      pool,
+      getText: (i) => i.audioTextAr,
+      masteredKeys: lcMasteredRef.current,
+      practicedKeys: lcPracticedRef.current,
+      retryScores: lcRetryRef.current,
+      excludeIds,
+    });
+    if (pick.item) {
+      setLcCompletedView(false);
+      setActiveLcId(pick.item.id);
+      return;
+    }
+    if (options?.allowAutoReplenish) {
+      const attemptKey = `listen_choose:${practiceLevel}:${pool.length}`;
+      if (!autoReplenishAttemptedRef.current.has(attemptKey)) {
+        autoReplenishAttemptedRef.current.add(attemptKey);
+        void handleGenerateMore('listen_choose', { autoReplenish: true });
+        return;
+      }
+    }
+    setLcCompletedView(true);
+  };
+
+  const selectDiverseSrItem = (options?: {
+    excludeCurrent?: boolean;
+    allowAutoReplenish?: boolean;
+    overridePool?: SentenceReadingItem[];
+  }) => {
+    const pool = options?.overridePool ?? srPoolRef.current;
+    const excludeIds =
+      options?.excludeCurrent && activeSrItem?.id ? new Set([activeSrItem.id]) : undefined;
+    const pick = pickDiverseSessionItem({
+      pool,
+      getText: (i) => i.sentenceAr,
+      masteredKeys: pronMasteredRef.current,
+      practicedKeys: pronPracticedRef.current,
+      retryScores: pronRetryRef.current,
+      excludeIds,
+    });
+    if (pick.item) {
+      setSrCompletedView(false);
+      setActiveSrId(pick.item.id);
+      return;
+    }
+    if (options?.allowAutoReplenish) {
+      const attemptKey = `sentence_reading:${practiceLevel}:${pool.length}`;
+      if (!autoReplenishAttemptedRef.current.has(attemptKey)) {
+        autoReplenishAttemptedRef.current.add(attemptKey);
+        void handleGenerateMore('sentence_reading', { autoReplenish: true });
+        return;
+      }
+    }
+    setSrCompletedView(true);
+  };
+
   useEffect(() => {
-    setLcIndex(0);
     setLcSelectedOpt(null);
     setLcRevealAudioText(false);
-    setSrIndex(0);
     setSrEval(null);
     setSrManualInput('');
+    setSrHistory([]);
     srSpeech.reset();
     if (activeCaptureTargetRef.current?.mode === 'sentence_reading') {
       activeCaptureTargetRef.current = null;
       audioRecorder.abortRecording();
     }
+    selectDiverseLcItem({ excludeCurrent: true, allowAutoReplenish: true });
+    selectDiverseSrItem({ excludeCurrent: true, allowAutoReplenish: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [practiceLevel]);
+
+  const handleResetLcSession = () => {
+    stopArabicSpeech();
+    setPlayingId(null);
+    const nextMastered = new Set(lcMasteredRef.current);
+    const nextPracticed = new Set(lcPracticedRef.current);
+    const nextRetry = { ...lcRetryRef.current };
+    for (const item of lcPoolRef.current) {
+      const norm = normalizeListeningSessionKey(item.audioTextAr);
+      nextMastered.delete(item.id);
+      nextPracticed.delete(item.id);
+      delete nextRetry[item.id];
+      if (norm) {
+        nextMastered.delete(norm);
+        nextPracticed.delete(norm);
+        delete nextRetry[norm];
+      }
+    }
+    lcMasteredRef.current = nextMastered;
+    lcPracticedRef.current = nextPracticed;
+    lcRetryRef.current = nextRetry;
+    setLcMasteredKeys(nextMastered);
+    setLcPracticedKeys(nextPracticed);
+    setLcRetryScores(nextRetry);
+    for (const key of Array.from(autoReplenishAttemptedRef.current)) {
+      if (key.startsWith('listen_choose:')) autoReplenishAttemptedRef.current.delete(key);
+    }
+    setLcSelectedOpt(null);
+    setLcRevealAudioText(false);
+    setLcCompletedView(false);
+    selectDiverseLcItem({ excludeCurrent: true, allowAutoReplenish: false });
+    setGenNotice('تمت إعادة تعيين أسئلة الفهم والاستماع.');
+  };
 
   useEffect(() => {
     const captured = srSpeech.transcript.trim();
@@ -850,6 +1410,7 @@ export function ListeningPronunciationView({
         const evaluated = evaluatePronunciationAttempt(activeSrItem.sentenceAr, captured);
         setSrEval(evaluated);
         evalScore = evaluated.scorePercent;
+        recordPronunciationOutcome(activeSrItem.id, activeSrItem.sentenceAr, evalScore);
       }
 
       const pendingTarget = activeCaptureTargetRef.current;
@@ -871,7 +1432,7 @@ export function ListeningPronunciationView({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeMode, activeSrItem.sentenceAr, drillSubTab, srSpeech.isListening, srSpeech.transcript]);
+  }, [activeMode, activeSrItem.id, activeSrItem.sentenceAr, drillSubTab, srSpeech.isListening, srSpeech.transcript]);
 
   const handleStartSrRecording = () => {
     stopAllAudioPlayback();
@@ -900,6 +1461,9 @@ export function ListeningPronunciationView({
       const score = captured
         ? evaluatePronunciationAttempt(activeSrItem.sentenceAr, captured).scorePercent
         : undefined;
+      if (typeof score === 'number') {
+        recordPronunciationOutcome(activeSrItem.id, activeSrItem.sentenceAr, score);
+      }
       void persistCapturedRecording(pendingTarget, score, captured || undefined);
     } else if (audioRecorder.isRecordingAudio) {
       void persistCapturedRecording({
@@ -912,12 +1476,56 @@ export function ListeningPronunciationView({
     }
   };
 
+  const handleMoveSr = (delta: number) => {
+    stopAllAudioPlayback();
+    srSpeech.reset();
+    if (activeCaptureTargetRef.current?.mode === 'sentence_reading') {
+      activeCaptureTargetRef.current = null;
+      audioRecorder.abortRecording();
+    }
+    setSrEval(null);
+    setSrManualInput('');
+
+    if (delta < 0) {
+      const poolIds = new Set(srPool.map((i) => i.id));
+      for (let idx = srHistory.length - 1; idx >= 0; idx--) {
+        const candidateId = srHistory[idx];
+        if (!poolIds.has(candidateId) || candidateId === activeSrItem.id) continue;
+        const candidate = srPool.find((i) => i.id === candidateId);
+        if (candidate && !isItemInKeySet(candidate, (x) => x.sentenceAr, pronMasteredRef.current)) {
+          setSrHistory(srHistory.slice(0, idx));
+          setSrCompletedView(false);
+          setActiveSrId(candidate.id);
+          return;
+        }
+      }
+      selectDiverseSrItem({ excludeCurrent: true, allowAutoReplenish: false });
+      return;
+    }
+
+    if (
+      activeSrItem &&
+      !isItemInKeySet(activeSrItem, (x) => x.sentenceAr, pronMasteredRef.current)
+    ) {
+      setSrHistory((prev) =>
+        prev[prev.length - 1] === activeSrItem.id ? prev : [...prev.slice(-14), activeSrItem.id]
+      );
+    }
+    if (activeSrItem) {
+      markPronunciationPracticed(activeSrItem.id, activeSrItem.sentenceAr);
+    }
+    selectDiverseSrItem({ excludeCurrent: true, allowAutoReplenish: true });
+  };
+
   const handleGenerateMore = async (
-    targetMode: 'repeat' | 'dictation' | 'pairs' | 'listen_choose' | 'sentence_reading'
-  ) => {
-    if (generatingMoreFor) return;
+    targetMode: 'repeat' | 'dictation' | 'pairs' | 'listen_choose' | 'sentence_reading',
+    options?: { autoReplenish?: boolean }
+  ): Promise<boolean> => {
+    if (generatingMoreFor) return false;
     setGeneratingMoreFor(targetMode);
-    setGenNotice(null);
+    if (!options?.autoReplenish) {
+      setGenNotice(null);
+    }
 
     const vocabWords = cards
       .filter((c) => !c.level || c.level === practiceLevel)
@@ -929,14 +1537,14 @@ export function ListeningPronunciationView({
 
     const existingTexts =
       targetMode === 'repeat'
-        ? repeatPool.map((i) => i.textAr)
+        ? repeatPoolRef.current.map((i) => i.textAr)
         : targetMode === 'dictation'
-          ? dictationPool.map((i) => i.textAr)
+          ? dictationPoolRef.current.map((i) => i.textAr)
           : targetMode === 'pairs'
             ? allMergedPairs.map((p) => `${p.items[0].wordAr} / ${p.items[1].wordAr}`)
             : targetMode === 'listen_choose'
-              ? lcPool.map((i) => i.audioTextAr)
-              : srPool.map((i) => i.sentenceAr);
+              ? lcPoolRef.current.map((i) => i.audioTextAr)
+              : srPoolRef.current.map((i) => i.sentenceAr);
 
     try {
       const batch = await generateListeningPracticeBatchClient({
@@ -948,46 +1556,94 @@ export function ListeningPronunciationView({
       });
 
       if (targetMode === 'repeat') {
-        const added = batch?.repeatItems ?? [];
+        const rawAdded = batch?.repeatItems ?? [];
+        const added =
+          repeatSource === 'vocab'
+            ? rawAdded.map((item) => ({ ...item, fromUserVocab: true }))
+            : rawAdded;
         if (added.length > 0) {
-          const jumpIndex = repeatPool.length;
+          const updatedPool = [...repeatPoolRef.current, ...added];
           setExtraRepeatItems((prev) => [...prev, ...added]);
-          setRepeatIndex(jumpIndex);
           setRepeatEval(null);
-          setGenNotice(`تمت إضافة ${added.length} تمارين جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`);
-          return;
+          setRepeatManualInput('');
+          setRepeatCompletedView(false);
+          const matchingFilter =
+            repeatSource === 'words'
+              ? added.filter((i) => i.kind === 'word')
+              : repeatSource === 'sentences'
+                ? added.filter((i) => i.kind === 'sentence')
+                : added;
+          const pickFrom = matchingFilter.length > 0 ? matchingFilter : added;
+          const chosen = pickFrom[Math.floor(Math.random() * pickFrom.length)] ?? updatedPool[0];
+          if (chosen) setActiveRepeatId(chosen.id);
+          setGenNotice(
+            options?.autoReplenish
+              ? `أتممت العناصر السابقة (> 80%) — تم جلب ${added.length} تمارين جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}!`
+              : `تمت إضافة ${added.length} تمارين جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`
+          );
+          return true;
         }
-        // Fallback: pull remaining cards/other levels not yet in repeatPool
-        const existingSet = new Set(repeatPool.map((r) => stripTashkeel(r.textAr).trim()));
-        const fallbackFromCards = buildAutoRepeatItemsFromSources(
+        // Fallback: pull remaining cards/other levels not yet in repeatPool or mastered
+        const existingSet = new Set(repeatPoolRef.current.map((r) => stripTashkeel(r.textAr).trim()));
+        const fallbackRaw = buildAutoRepeatItemsFromSources(
           cards,
           lessons,
           practiceLevel === 'intermediate' ? 'advanced' : 'intermediate',
           existingSet
-        )
+        ).filter((i) => !isItemInKeySet(i, (x) => x.textAr, pronMasteredRef.current));
+        const fallbackFiltered =
+          repeatSource === 'words'
+            ? fallbackRaw.filter((i) => i.kind === 'word')
+            : repeatSource === 'sentences'
+              ? fallbackRaw.filter((i) => i.kind === 'sentence')
+              : fallbackRaw;
+        const fallbackFromCards = (fallbackFiltered.length > 0 ? fallbackFiltered : fallbackRaw)
           .slice(0, 4)
-          .map((item) => ({ ...item, level: practiceLevel, sourceLabel: 'تمرين إضافي · Extra Mix' }));
+          .map((item) => ({
+            ...item,
+            level: practiceLevel,
+            fromUserVocab: repeatSource === 'vocab' ? true : item.fromUserVocab,
+            sourceLabel: 'تمرين إضافي · Extra Mix',
+          }));
         if (fallbackFromCards.length > 0) {
-          const jumpIndex = repeatPool.length;
           setExtraRepeatItems((prev) => [...prev, ...fallbackFromCards]);
-          setRepeatIndex(jumpIndex);
-          setGenNotice(`تمت إضافة ${fallbackFromCards.length} تمارين من مفرداتك ودروسك.`);
-        } else {
-          setGenNotice('استخدم مفردات إضافية من الدروس أو أعد المحاولة بعد قليل لتوليد المزيد.');
+          setRepeatEval(null);
+          setRepeatManualInput('');
+          setRepeatCompletedView(false);
+          const chosen =
+            fallbackFromCards[Math.floor(Math.random() * fallbackFromCards.length)] ??
+            fallbackFromCards[0];
+          if (chosen) setActiveRepeatId(chosen.id);
+          setGenNotice(`تمت إضافة ${fallbackFromCards.length} تمارين إضافية من مفرداتك ودروسك.`);
+          return true;
         }
+        if (options?.autoReplenish) {
+          setRepeatCompletedView(true);
+        }
+        setGenNotice(
+          options?.autoReplenish
+            ? 'أتممت جميع العناصر المتاحة بنسبة تتجاوز 80%! يمكنك إعادة تعيين الجلسة أو التبديل لمستوى آخر.'
+            : 'استخدم مفردات إضافية من الدروس أو أعد المحاولة بعد قليل لتوليد المزيد.'
+        );
+        return false;
       } else if (targetMode === 'dictation') {
         const added = batch?.dictationItems ?? [];
         if (added.length > 0) {
-          const jumpIndex = dictationPool.length;
           setExtraDictationItems((prev) => [...prev, ...added]);
-          setDictationIndex(jumpIndex);
           setDictationInput('');
           setDictationReveal(false);
           setDictationResult(null);
-          setGenNotice(`تمت إضافة ${added.length} جمل/كلمات إملاء لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`);
-          return;
+          setDictationCompletedView(false);
+          const chosen = added[Math.floor(Math.random() * added.length)] ?? added[0];
+          if (chosen) setActiveDictationId(chosen.id);
+          setGenNotice(
+            options?.autoReplenish
+              ? `أتممت جمل الإملاء السابقة — تم جلب ${added.length} تمارين جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}!`
+              : `تمت إضافة ${added.length} جمل/كلمات إملاء لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`
+          );
+          return true;
         }
-        const existingSet = new Set(dictationPool.map((d) => stripTashkeel(d.textAr).trim()));
+        const existingSet = new Set(dictationPoolRef.current.map((d) => stripTashkeel(d.textAr).trim()));
         const fallbackExtra = buildAutoDictationItemsFromSources(
           cards,
           lessons,
@@ -995,85 +1651,148 @@ export function ListeningPronunciationView({
           dictationKind,
           existingSet
         )
+          .filter((i) => !isItemInKeySet(i, (x) => x.textAr, dictMasteredRef.current))
           .slice(0, 4)
           .map((item) => ({ ...item, level: practiceLevel, sourceLabel: 'تمرين إضافي · Extra Mix' }));
         if (fallbackExtra.length > 0) {
-          const jumpIndex = dictationPool.length;
           setExtraDictationItems((prev) => [...prev, ...fallbackExtra]);
-          setDictationIndex(jumpIndex);
           setDictationInput('');
           setDictationReveal(false);
           setDictationResult(null);
+          setDictationCompletedView(false);
+          const chosen = fallbackExtra[Math.floor(Math.random() * fallbackExtra.length)] ?? fallbackExtra[0];
+          if (chosen) setActiveDictationId(chosen.id);
           setGenNotice(`تمت إضافة ${fallbackExtra.length} تمارين إملاء من بطاقاتك ودروسك.`);
-        } else {
-          setGenNotice('الذكاء الاصطناعي في استراحة مؤقتة — يمكنك التنقل بين بطاقاتك ودروسك الحالية.');
+          return true;
         }
+        if (options?.autoReplenish) {
+          setDictationCompletedView(true);
+        }
+        setGenNotice(
+          options?.autoReplenish
+            ? 'أتممت جميع تمارين الإملاء المتاحة! يمكنك إعادة تعيين الجلسة أو التبديل بين كلمة وجملة.'
+            : 'الذكاء الاصطناعي في استراحة مؤقتة — يمكنك التنقل بين بطاقاتك ودروسك الحالية.'
+        );
+        return false;
       } else if (targetMode === 'pairs') {
         const added = batch?.soundPairs ?? [];
         if (added.length > 0) {
           setExtraSoundPairs((prev) => [...added, ...prev]);
           setGenNotice(`تمت إضافة ${added.length} أزواج متشابهة جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`);
-        } else {
-          setGenNotice('يمكنك إضافة كلمات متشابهة إلى بطاقاتك لتظهر تلقائياً هنا، أو أعد المحاولة بعد قليل.');
+          return true;
         }
+        setGenNotice('يمكنك إضافة كلمات متشابهة إلى بطاقاتك لتظهر تلقائياً هنا، أو أعد المحاولة بعد قليل.');
+        return false;
       } else if (targetMode === 'listen_choose') {
         const added = batch?.listenChooseItems ?? [];
         if (added.length > 0) {
-          const jumpIndex = lcPool.length;
           setExtraListenChooseItems((prev) => [...prev, ...added]);
-          setLcIndex(jumpIndex);
           setLcSelectedOpt(null);
           setLcRevealAudioText(false);
-          setGenNotice(`تمت إضافة ${added.length} أسئلة استماع جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`);
-          return;
+          setLcCompletedView(false);
+          const chosen = added[Math.floor(Math.random() * added.length)] ?? added[0];
+          if (chosen) setActiveLcId(chosen.id);
+          setGenNotice(
+            options?.autoReplenish
+              ? `أحسنت! تم جلب ${added.length} أسئلة استماع جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`
+              : `تمت إضافة ${added.length} أسئلة استماع جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`
+          );
+          return true;
         }
-        const existingSet = new Set(lcPool.map((i) => stripTashkeel(i.audioTextAr).trim()));
+        const existingSet = new Set(lcPoolRef.current.map((i) => stripTashkeel(i.audioTextAr).trim()));
         const fallbackLc = buildAutoListenChooseFromCards(
           cards,
           practiceLevel,
           existingSet
-        ).slice(0, 4);
+        )
+          .filter((i) => !isItemInKeySet(i, (x) => x.audioTextAr, lcMasteredRef.current))
+          .slice(0, 4);
         if (fallbackLc.length > 0) {
-          const jumpIndex = lcPool.length;
           setExtraListenChooseItems((prev) => [...prev, ...fallbackLc]);
-          setLcIndex(jumpIndex);
           setLcSelectedOpt(null);
+          setLcCompletedView(false);
+          const chosen = fallbackLc[Math.floor(Math.random() * fallbackLc.length)] ?? fallbackLc[0];
+          if (chosen) setActiveLcId(chosen.id);
           setGenNotice(`تمت إضافة ${fallbackLc.length} أسئلة من بطاقات مفرداتك.`);
-        } else {
-          setGenNotice('تم استعراض جميع العناصر المتاحة حالياً — أعد المحاولة بعد قليل لتوليد المزيد.');
+          return true;
         }
+        if (options?.autoReplenish) {
+          setLcCompletedView(true);
+        }
+        setGenNotice('تم استعراض جميع العناصر المتاحة حالياً — يمكنك إعادة تعيين الجلسة أو المحاولة بعد قليل.');
+        return false;
       } else if (targetMode === 'sentence_reading') {
         const added = batch?.sentenceReadingItems ?? [];
         if (added.length > 0) {
-          const jumpIndex = srPool.length;
           setExtraSentenceReadingItems((prev) => [...prev, ...added]);
-          setSrIndex(jumpIndex);
           setSrEval(null);
           setSrManualInput('');
-          setGenNotice(`تمت إضافة ${added.length} جمل قراءة جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`);
-          return;
+          setSrCompletedView(false);
+          const chosen = added[Math.floor(Math.random() * added.length)] ?? added[0];
+          if (chosen) setActiveSrId(chosen.id);
+          setGenNotice(
+            options?.autoReplenish
+              ? `أتممت الجمل السابقة (> 80%) — تم جلب ${added.length} جمل قراءة جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}!`
+              : `تمت إضافة ${added.length} جمل قراءة جديدة لمستوى ${LEVEL_LABELS[practiceLevel].ar}.`
+          );
+          return true;
         }
-        const existingSet = new Set(srPool.map((i) => stripTashkeel(i.sentenceAr).trim()));
+        const existingSet = new Set(srPoolRef.current.map((i) => stripTashkeel(i.sentenceAr).trim()));
         const fallbackSr = buildAutoSentenceReadingFromSources(
           cards,
           lessons,
           practiceLevel === 'intermediate' ? 'advanced' : 'intermediate',
           existingSet
         )
+          .filter((i) => !isItemInKeySet(i, (x) => x.sentenceAr, pronMasteredRef.current))
           .slice(0, 4)
           .map((i) => ({ ...i, level: practiceLevel }));
         if (fallbackSr.length > 0) {
-          const jumpIndex = srPool.length;
           setExtraSentenceReadingItems((prev) => [...prev, ...fallbackSr]);
-          setSrIndex(jumpIndex);
           setSrEval(null);
+          setSrManualInput('');
+          setSrCompletedView(false);
+          const chosen = fallbackSr[Math.floor(Math.random() * fallbackSr.length)] ?? fallbackSr[0];
+          if (chosen) setActiveSrId(chosen.id);
           setGenNotice(`تمت إضافة ${fallbackSr.length} جمل إضافية من الدروس والمفردات.`);
-        } else {
-          setGenNotice('الخدمة مشغولة مؤقتاً — يمكنك قراءة الجمل المتوفرة أو التبديل بين المستويات.');
+          return true;
         }
+        if (options?.autoReplenish) {
+          setSrCompletedView(true);
+        }
+        setGenNotice(
+          options?.autoReplenish
+            ? 'أتممت جميع الجمل المتاحة بنسبة تتجاوز 80%! يمكنك إعادة تعيين الجلسة أو تغيير المستوى.'
+            : 'الخدمة مشغولة مؤقتاً — يمكنك قراءة الجمل المتوفرة أو التبديل بين المستويات.'
+        );
+        return false;
       }
+      return false;
     } finally {
       setGeneratingMoreFor(null);
+    }
+  };
+
+  const diversifyModeEntry = (nextMode: StudioMode) => {
+    if (nextMode === 'repeat') {
+      setRepeatEval(null);
+      setRepeatManualInput('');
+      selectDiverseRepeatItem({ excludeCurrent: true, allowAutoReplenish: false });
+    } else if (nextMode === 'dictation') {
+      setDictationInput('');
+      setDictationReveal(false);
+      setDictationResult(null);
+      selectDiverseDictationItem({ excludeCurrent: true, allowAutoReplenish: false });
+    } else if (nextMode === 'drills') {
+      if (drillSubTab === 'listen_choose') {
+        setLcSelectedOpt(null);
+        setLcRevealAudioText(false);
+        selectDiverseLcItem({ excludeCurrent: true, allowAutoReplenish: false });
+      } else {
+        setSrEval(null);
+        setSrManualInput('');
+        selectDiverseSrItem({ excludeCurrent: true, allowAutoReplenish: false });
+      }
     }
   };
 
@@ -1193,7 +1912,7 @@ export function ListeningPronunciationView({
       {/* Studio Banner */}
       <section className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-2 max-w-2xl">
+          <div className="space-y-2 max-w-2xl min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
               <Headphones className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
               <span>Listening &amp; Pronunciation Studio</span>
@@ -1203,20 +1922,20 @@ export function ListeningPronunciationView({
               </span>
             </div>
 
-            <div className="flex flex-wrap items-baseline gap-3">
+            <div className="flex flex-wrap items-baseline gap-2.5 sm:gap-3 min-w-0">
               <h1
                 dir="rtl"
                 lang="ar"
-                className="font-arabic-cairo text-2xl sm:text-3xl font-bold text-[#FACC15]"
+                className="font-arabic-cairo text-[clamp(1.375rem,3vw,2rem)] font-bold text-[#FACC15] leading-[1.35]"
               >
                 الاستماع والنطق
               </h1>
-              <span className="font-display text-lg sm:text-xl font-semibold text-white">
+              <span className="font-display text-[clamp(1.05rem,2vw,1.35rem)] font-semibold text-white">
                 Listening, Dictation &amp; Speaking
               </span>
             </div>
 
-            <p className="text-sm text-[#DCE5D3] leading-relaxed">
+            <p className="text-xs sm:text-sm text-[#DCE5D3] leading-relaxed">
               Train your ear and pronunciation through spoken repetition, smart sound-contrast
               dictation, minimal pairs, listening drills, and encouraging free Arabic speaking.
             </p>
@@ -1346,6 +2065,7 @@ export function ListeningPronunciationView({
                 onClick={() => {
                   stopAllAudioPlayback();
                   setActiveMode(tab.id);
+                  diversifyModeEntry(tab.id);
                 }}
                 className={`group min-w-0 flex-[1_1_148px] sm:flex-[1_1_180px] lg:flex-[1_1_175px] max-w-full min-[360px]:max-w-[calc(50%-0.25rem)] sm:max-w-[250px] lg:max-w-[235px] xl:max-w-none min-h-[64px] rounded-xl border px-3 sm:px-3.5 py-2.5 text-left transition-all cursor-pointer touch-manipulation flex flex-col justify-between gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
                   isActive
@@ -1568,7 +2288,7 @@ export function ListeningPronunciationView({
               <h2
                 dir="rtl"
                 lang="ar"
-                className="font-arabic-cairo text-xl font-bold text-[#2D3B22]"
+                className="font-arabic-cairo text-[clamp(1.125rem,2.3vw,1.35rem)] font-bold text-[#2D3B22]"
               >
                 التكرار وتقييم النطق
               </h2>
@@ -1617,343 +2337,440 @@ export function ListeningPronunciationView({
             </div>
           </div>
 
-          {/* Prompt Card */}
-          <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-7 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6552]">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-arabic-cairo font-semibold text-[#2D3B22]">
-                  {activeRepeatItem.kind === 'word' ? 'كلمة مستهدفة' : 'جملة مستهدفة'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">
-                  {(repeatIndex % Math.max(1, repeatPool.length)) + 1} / {repeatPool.length}
-                </span>
-                {(activeRepeatItem.sourceLabel || activeRepeatItem.fromUserVocab) && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="rounded-md border border-[#E8C97A] bg-[#FEF9EC] px-2 py-0.5 text-[11px] text-[#7A540E] font-semibold">
-                      {activeRepeatItem.sourceLabel || 'Saved Vocab'}
-                    </span>
-                  </>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setRepeatShowTranslit((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
-              >
-                {repeatShowTranslit ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                <span>{repeatShowTranslit ? 'Hide transliteration' : 'Show transliteration'}</span>
-              </button>
-            </div>
-
-            <div className="text-center space-y-2 py-2">
-              <p
-                dir="rtl"
-                lang="ar"
-                className={`font-arabic-scheherazade font-bold text-[#1F2718] leading-[1.9] ${
-                  activeRepeatItem.kind === 'word' ? 'text-4xl sm:text-5xl' : 'text-3xl sm:text-4xl'
-                }`}
-              >
-                {applySmartPartialTashkeel(activeRepeatItem.textAr)}
-              </p>
-              {repeatShowTranslit && (
-                <p className="font-mono text-xs text-[#9A6F14]">{activeRepeatItem.transliteration}</p>
-              )}
-              <p className="text-sm font-medium text-[#3F4A37]">{activeRepeatItem.english}</p>
-            </div>
-
-            {(activeRepeatItem.focusSoundAr || activeRepeatItem.focusSoundEn) && (
-              <div className="rounded-xl border border-[#E8C97A]/70 bg-[#FEF9EC] px-4 py-2.5 text-xs text-[#5E4410] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold">
-                  {activeRepeatItem.focusSoundAr}
-                </span>
-                <span className="text-[11px] opacity-85">{activeRepeatItem.focusSoundEn}</span>
-              </div>
-            )}
-
-            {/* Audio & Recording Controls */}
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              <div className="inline-flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    playClip(`rep-normal-${activeRepeatItem.id}`, activeRepeatItem.speechTextAr || activeRepeatItem.textAr, {
-                      rate: activeRate,
-                      mode: activeRepeatItem.kind === 'word' ? 'word' : 'sentence',
-                      vocalizedText: activeRepeatItem.textAr,
-                    })
-                  }
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
-                    playingId === `rep-normal-${activeRepeatItem.id}`
-                      ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                      : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-                  }`}
-                >
-                  <Volume2 className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-arabic-cairo">استماع</span>
-                </button>
-                <SpeechSpeedControl
-                  rate={activeRate}
-                  onChange={handleStudioSpeedChange}
-                  variant="compact"
-                />
-              </div>
-
-              {repeatSpeech.isListening || audioRecorder.isRecordingAudio ? (
-                <button
-                  type="button"
-                  onClick={handleStopRepeatRecording}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C2410C] px-5 py-2 text-xs font-bold text-white hover:bg-[#9A3412] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation shadow-sm"
-                >
-                  <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  <span className="font-arabic-cairo">إيقاف التسجيل</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleStartRepeatRecording}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation shadow-sm"
-                >
-                  <Mic className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-arabic-cairo">سجّل نطقك · Record</span>
-                </button>
-              )}
-
-              {activeRepeatSavedRecording && !(repeatSpeech.isListening || audioRecorder.isRecordingAudio) && (
-                <button
-                  type="button"
-                  onClick={() => playSavedUserAudio(activeRepeatSavedRecording)}
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
-                    playingUserKey === activeRepeatRecordingKey && !compareState
-                      ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
-                      : 'border-[#2D3B22]/35 bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-                  }`}
-                >
-                  {playingUserKey === activeRepeatRecordingKey && !compareState ? (
-                    <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5 fill-current text-[#D4A338]" aria-hidden="true" />
-                  )}
-                  <span className="font-arabic-cairo">
-                    {playingUserKey === activeRepeatRecordingKey && !compareState
-                      ? 'إيقاف تسجيلي'
-                      : 'تشغيل تسجيلي · Replay'}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {/* Live Recording Status */}
-            {(repeatSpeech.isListening || audioRecorder.isRecordingAudio) && (
-              <div className="rounded-xl border border-[#2D3B22]/25 bg-white px-4 py-3 text-center space-y-1">
-                <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#2D3B22]">
-                  <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse" aria-hidden="true" />
-                  <span>
-                    {repeatSpeech.isListening
-                      ? 'Listening & recording... تحدّث الآن بوضوح'
-                      : `Recording your voice (${formatTimestamp(audioRecorder.recordingSeconds)})... تحدّث الآن`}
-                  </span>
-                </div>
-                {repeatSpeech.combinedTranscript && (
-                  <p dir="rtl" lang="ar" className="font-arabic-cairo text-base text-[#1F2718]">
-                    {repeatSpeech.combinedTranscript}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Speech Recognition Unavailable / Denied Guidance + Manual Fallback */}
-            {(!repeatSpeech.isSupported || repeatSpeech.errorMessage || audioRecorder.recorderError) && (
-              <div
-                role="alert"
-                className="rounded-2xl border border-[#E8C97A] bg-[#FEF9EC] p-4 space-y-3"
-              >
-                <div className="flex items-start gap-2.5 text-xs text-[#6E4F0E]">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-[#C2410C] mt-0.5" aria-hidden="true" />
+          {/* Prompt Card or Session Completion Card */}
+          {(repeatCompletedView || (generatingMoreFor === 'repeat' && repeatSessionStats.allMastered)) ? (
+            <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-6 sm:p-8 text-center space-y-4">
+              {generatingMoreFor === 'repeat' ? (
+                <>
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF5E8] text-[#2D3B22]">
+                    <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+                  </div>
                   <div className="space-y-1">
-                    <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#1F2718]">
-                      {repeatSpeech.errorMessage?.ar ||
-                        audioRecorder.recorderError ||
-                        (audioRecorder.isAudioRecordingSupported
-                          ? 'التعرّف الصوتي النصي غير متاح هنا، لكن يمكنك تسجيل صوتك والاستماع إليه ومقارنته بالنموذج.'
-                          : 'التعرّف الصوتي التلقائي غير متاح في هذا المتصفح حالياً.')}
-                    </p>
-                    <p>
-                      {repeatSpeech.errorMessage?.en ||
-                        audioRecorder.recorderError ||
-                        (audioRecorder.isAudioRecordingSupported
-                          ? 'Automatic speech-to-text is unavailable in this browser, but audio recording & AI model comparison still work above.'
-                          : 'Automatic speech recognition is unavailable in this browser. Use Chrome, Edge, or Safari with microphone access allowed, or test below.')}
+                    <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-lg font-bold text-[#2D3B22]">
+                      جاري جلب تمارين نطق جديدة لمستوى {LEVEL_LABELS[practiceLevel].ar}...
+                    </h3>
+                    <p className="text-xs text-[#5A6552]">
+                      You completed all previous items above 80% — generating fresh targets now.
                     </p>
                   </div>
+                </>
+              ) : (
+                <>
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]">
+                    <Award className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-lg font-bold text-[#2D3B22]">
+                      أحسنت! أتممت جميع عناصر هذه الجلسة بنسبة تتجاوز 80%
+                    </h3>
+                    <p className="text-xs text-[#5A6552]">
+                      Every item in this set scored above 80% and will not repeat during this session.
+                    </p>
+                    <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-semibold text-[#244316] pt-1">
+                      المتقن في هذه القائمة: {repeatSessionStats.masteredInPoolCount} / {repeatPool.length}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      disabled={generatingMoreFor === 'repeat'}
+                      onClick={() => void handleGenerateMore('repeat')}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      <span className="font-arabic-cairo">توليد تمارين جديدة · Generate More</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleResetPronunciationSession('repeat')}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-bold text-[#2D3B22] hover:border-[#2D3B22] transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      <span className="font-arabic-cairo">إعادة تعيين الجلسة · Reset Session</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-7 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6552]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-arabic-cairo font-semibold text-[#2D3B22]">
+                    {activeRepeatItem.kind === 'word' ? 'كلمة مستهدفة' : 'جملة مستهدفة'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums">
+                    متبقٍ: <strong className="text-[#2D3B22]">{repeatSessionStats.eligibleCount}</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums text-[#244316]">
+                    متقن (&gt;80%): <strong>{repeatSessionStats.masteredInPoolCount}</strong>/{repeatPool.length}
+                  </span>
+                  {repeatSessionStats.retryCount > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums text-[#9A6F14]">
+                        مراجعة (≤80%): <strong>{repeatSessionStats.retryCount}</strong>
+                      </span>
+                    </>
+                  )}
+                  {(activeRepeatItem.sourceLabel || activeRepeatItem.fromUserVocab) && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="rounded-md border border-[#E8C97A] bg-[#FEF9EC] px-2 py-0.5 text-[11px] text-[#7A540E] font-semibold">
+                        {activeRepeatItem.sourceLabel || 'Saved Vocab'}
+                      </span>
+                    </>
+                  )}
                 </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    dir="rtl"
-                    lang="ar"
-                    value={repeatManualInput}
-                    onChange={(e) => setRepeatManualInput(e.target.value)}
-                    placeholder="خيار بديل: اكتب ما نطقته للتحقق..."
-                    className="flex-1 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-sm text-[#1F2718] focus:border-[#2D3B22] focus:outline-none"
-                  />
+
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (repeatManualInput.trim()) {
-                        setRepeatEval(
-                          evaluatePronunciationAttempt(activeRepeatItem.textAr, repeatManualInput)
-                        );
-                      }
-                    }}
-                    className="min-h-[42px] rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => handleResetPronunciationSession('repeat')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
+                    title="إعادة العناصر المتقنة إلى قائمة التدريب من جديد"
                   >
-                    تحقّق · Check
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="font-arabic-cairo">إعادة تعيين الجلسة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRepeatShowTranslit((v) => !v)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
+                  >
+                    {repeatShowTranslit ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    <span>{repeatShowTranslit ? 'Hide transliteration' : 'Show transliteration'}</span>
                   </button>
                 </div>
               </div>
-            )}
 
-            {/* Evaluation Breakdown */}
-            {repeatEval && (
-              <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`flex h-12 w-12 items-center justify-center rounded-2xl font-mono text-base font-bold tabular-nums ${
-                        repeatEval.scorePercent >= 85
-                          ? 'bg-[#EEF5E8] text-[#244316] border border-[#C6D9B7]'
-                          : repeatEval.scorePercent >= 60
-                            ? 'bg-[#FEF9EC] text-[#7A540E] border border-[#E8C97A]'
-                            : 'bg-[#FEF2E8] text-[#9A3412] border border-orange-300'
-                      }`}
-                    >
-                      {repeatEval.scorePercent}%
-                    </div>
-                    <div>
-                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#1F2718]">
-                        {repeatEval.summaryAr}
-                      </p>
-                      <p className="text-xs text-[#5A6552]">{repeatEval.summaryEn}</p>
-                    </div>
+              <div className="text-center space-y-2 py-2">
+                <p
+                  dir="rtl"
+                  lang="ar"
+                  className={`font-arabic-scheherazade font-bold text-[#1F2718] leading-[1.9] ${
+                    activeRepeatItem.kind === 'word' ? 'text-4xl sm:text-5xl' : 'text-3xl sm:text-4xl'
+                  }`}
+                >
+                  {applySmartPartialTashkeel(activeRepeatItem.textAr)}
+                </p>
+                {repeatShowTranslit && (
+                  <p className="font-mono text-xs text-[#9A6F14]">{activeRepeatItem.transliteration}</p>
+                )}
+                <p className="text-sm font-medium text-[#3F4A37]">{activeRepeatItem.english}</p>
+              </div>
+
+              {(activeRepeatItem.focusSoundAr || activeRepeatItem.focusSoundEn) && (
+                <div className="rounded-xl border border-[#E8C97A]/70 bg-[#FEF9EC] px-4 py-2.5 text-xs text-[#5E4410] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold">
+                    {activeRepeatItem.focusSoundAr}
+                  </span>
+                  <span className="text-[11px] opacity-85">{activeRepeatItem.focusSoundEn}</span>
+                </div>
+              )}
+
+              {/* Audio & Recording Controls */}
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      playClip(`rep-normal-${activeRepeatItem.id}`, activeRepeatItem.speechTextAr || activeRepeatItem.textAr, {
+                        rate: activeRate,
+                        mode: activeRepeatItem.kind === 'word' ? 'word' : 'sentence',
+                        vocalizedText: activeRepeatItem.textAr,
+                      })
+                    }
+                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
+                      playingId === `rep-normal-${activeRepeatItem.id}`
+                        ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
+                        : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
+                    }`}
+                  >
+                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    <span className="font-arabic-cairo">استماع</span>
+                  </button>
+                  <SpeechSpeedControl
+                    rate={activeRate}
+                    onChange={handleStudioSpeedChange}
+                    variant="compact"
+                  />
+                </div>
+
+                {repeatSpeech.isListening || audioRecorder.isRecordingAudio ? (
+                  <button
+                    type="button"
+                    onClick={handleStopRepeatRecording}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C2410C] px-5 py-2 text-xs font-bold text-white hover:bg-[#9A3412] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation shadow-sm"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    <span className="font-arabic-cairo">إيقاف التسجيل</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleStartRepeatRecording}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation shadow-sm"
+                  >
+                    <Mic className="h-4 w-4" aria-hidden="true" />
+                    <span className="font-arabic-cairo">سجّل نطقك · Record</span>
+                  </button>
+                )}
+
+                {activeRepeatSavedRecording && !(repeatSpeech.isListening || audioRecorder.isRecordingAudio) && (
+                  <button
+                    type="button"
+                    onClick={() => playSavedUserAudio(activeRepeatSavedRecording)}
+                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
+                      playingUserKey === activeRepeatRecordingKey && !compareState
+                        ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                        : 'border-[#2D3B22]/35 bg-white text-[#2D3B22] hover:border-[#2D3B22]'
+                    }`}
+                  >
+                    {playingUserKey === activeRepeatRecordingKey && !compareState ? (
+                      <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5 fill-current text-[#D4A338]" aria-hidden="true" />
+                    )}
+                    <span className="font-arabic-cairo">
+                      {playingUserKey === activeRepeatRecordingKey && !compareState
+                        ? 'إيقاف تسجيلي'
+                        : 'تشغيل تسجيلي · Replay'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Live Recording Status */}
+              {(repeatSpeech.isListening || audioRecorder.isRecordingAudio) && (
+                <div className="rounded-xl border border-[#2D3B22]/25 bg-white px-4 py-3 text-center space-y-1">
+                  <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#2D3B22]">
+                    <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse" aria-hidden="true" />
+                    <span>
+                      {repeatSpeech.isListening
+                        ? 'Listening & recording... تحدّث الآن بوضوح'
+                        : `Recording your voice (${formatTimestamp(audioRecorder.recordingSeconds)})... تحدّث الآن`}
+                    </span>
                   </div>
-
-                  {repeatEval.spokenTextAr && (
-                    <div className="text-right">
-                      <span className="text-[11px] text-[#6B7861]">ما التُقط · Heard:</span>
-                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-semibold text-[#2D3B22]">
-                        {repeatEval.spokenTextAr}
-                      </p>
-                    </div>
+                  {repeatSpeech.combinedTranscript && (
+                    <p dir="rtl" lang="ar" className="font-arabic-cairo text-base text-[#1F2718]">
+                      {repeatSpeech.combinedTranscript}
+                    </p>
                   )}
                 </div>
+              )}
 
-                {/* Word-by-word highlight */}
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[#5A6552]">
-                    تحليل الكلمات والأصوات · Word &amp; Sound Breakdown:
-                  </p>
-                  <div dir="rtl" className="flex flex-wrap gap-2">
-                    {repeatEval.tokens.map((tok, idx) => (
-                      <div
-                        key={`${tok.targetWordAr}-${idx}`}
-                        className={`rounded-xl border px-3 py-2 text-sm space-y-0.5 ${
-                          tok.status === 'matched'
-                            ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
-                            : tok.status === 'near'
-                              ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A540E]'
-                              : 'border-orange-300 bg-[#FEF2E8] text-[#9A3412]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 font-arabic-scheherazade text-lg font-bold">
-                          {tok.status === 'matched' ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          ) : tok.status === 'near' ? (
-                            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <XCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          )}
-                          <span>{tok.targetWordAr}</span>
-                        </div>
-                        {tok.status !== 'matched' && (tok.hintAr || tok.spokenWordAr) && (
-                          <p className="font-arabic-cairo text-[11px] leading-snug">
-                            {tok.hintAr || `نُطقت: ${tok.spokenWordAr}`}
-                          </p>
-                        )}
-                      </div>
-                    ))}
+              {/* Speech Recognition Unavailable / Denied Guidance + Manual Fallback */}
+              {(!repeatSpeech.isSupported || repeatSpeech.errorMessage || audioRecorder.recorderError) && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-[#E8C97A] bg-[#FEF9EC] p-4 space-y-3"
+                >
+                  <div className="flex items-start gap-2.5 text-xs text-[#6E4F0E]">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-[#C2410C] mt-0.5" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#1F2718]">
+                        {repeatSpeech.errorMessage?.ar ||
+                          audioRecorder.recorderError ||
+                          (audioRecorder.isAudioRecordingSupported
+                            ? 'التعرّف الصوتي النصي غير متاح هنا، لكن يمكنك تسجيل صوتك والاستماع إليه ومقارنته بالنموذج.'
+                            : 'التعرّف الصوتي التلقائي غير متاح في هذا المتصفح حالياً.')}
+                      </p>
+                      <p>
+                        {repeatSpeech.errorMessage?.en ||
+                          audioRecorder.recorderError ||
+                          (audioRecorder.isAudioRecordingSupported
+                            ? 'Automatic speech-to-text is unavailable in this browser, but audio recording & AI model comparison still work above.'
+                            : 'Automatic speech recognition is unavailable in this browser. Use Chrome, Edge, or Safari with microphone access allowed, or test below.')}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      dir="rtl"
+                      lang="ar"
+                      value={repeatManualInput}
+                      onChange={(e) => setRepeatManualInput(e.target.value)}
+                      placeholder="خيار بديل: اكتب ما نطقته للتحقق..."
+                      className="flex-1 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-sm text-[#1F2718] focus:border-[#2D3B22] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (repeatManualInput.trim()) {
+                          const evaluated = evaluatePronunciationAttempt(
+                            activeRepeatItem.textAr,
+                            repeatManualInput
+                          );
+                          setRepeatEval(evaluated);
+                          recordPronunciationOutcome(
+                            activeRepeatItem.id,
+                            activeRepeatItem.textAr,
+                            evaluated.scorePercent
+                          );
+                        }
+                      }}
+                      className="min-h-[42px] rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      تحقّق · Check
+                    </button>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Replay My Recording & Side-by-Side Comparison with AI Model */}
-            {activeRepeatSavedRecording && !(repeatSpeech.isListening || audioRecorder.isRecordingAudio) && (
-              <PronunciationComparePanel
-                recording={activeRepeatSavedRecording}
-                activeRateLabel={activeRateLabel}
-                speechRate={activeRate}
-                onChangeSpeechRate={handleStudioSpeedChange}
-                isPlayingModel={
-                  playingId === `rep-normal-${activeRepeatItem.id}` &&
-                  compareState?.key !== activeRepeatRecordingKey
-                }
-                isPlayingUserRecording={
-                  playingUserKey === activeRepeatRecordingKey &&
-                  compareState?.key !== activeRepeatRecordingKey
-                }
-                compareStage={
-                  compareState?.key === activeRepeatRecordingKey ? compareState.stage : 'idle'
-                }
-                onPlayModel={() =>
-                  playClip(
-                    `rep-normal-${activeRepeatItem.id}`,
-                    activeRepeatItem.speechTextAr || activeRepeatItem.textAr,
-                    {
-                      rate: activeRate,
-                      mode: activeRepeatItem.kind === 'word' ? 'word' : 'sentence',
-                      vocalizedText: activeRepeatItem.textAr,
-                    }
-                  )
-                }
-                onPlayUserRecording={() => playSavedUserAudio(activeRepeatSavedRecording)}
-                onCompareBoth={() =>
-                  compareRecordingWithModel({
-                    recording: activeRepeatSavedRecording,
-                    modelClipId: `rep-normal-${activeRepeatItem.id}`,
-                    modelTextAr: activeRepeatItem.textAr,
-                    modelSpeechTextAr: activeRepeatItem.speechTextAr,
-                    modelMode: activeRepeatItem.kind === 'word' ? 'word' : 'sentence',
-                  })
-                }
-                onStopAll={stopAllAudioPlayback}
-                onDeleteRecording={() => void handleDeleteSavedRecording(activeRepeatRecordingKey)}
-              />
-            )}
-          </div>
+              {/* Evaluation Breakdown */}
+              {repeatEval && (
+                <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`flex h-12 w-12 items-center justify-center rounded-2xl font-mono text-base font-bold tabular-nums ${
+                          repeatEval.scorePercent >= 85
+                            ? 'bg-[#EEF5E8] text-[#244316] border border-[#C6D9B7]'
+                            : repeatEval.scorePercent >= 60
+                              ? 'bg-[#FEF9EC] text-[#7A540E] border border-[#E8C97A]'
+                              : 'bg-[#FEF2E8] text-[#9A3412] border border-orange-300'
+                        }`}
+                      >
+                        {repeatEval.scorePercent}%
+                      </div>
+                      <div className="space-y-0.5">
+                        <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#1F2718]">
+                          {repeatEval.summaryAr}
+                        </p>
+                        <p className="text-xs text-[#5A6552]">{repeatEval.summaryEn}</p>
+                        <p dir="rtl" lang="ar" className={`font-arabic-cairo text-[11px] font-semibold ${
+                          repeatEval.scorePercent > 80 ? 'text-[#244316]' : 'text-[#9A6F14]'
+                        }`}>
+                          {repeatEval.scorePercent > 80
+                            ? repeatSessionStats.eligibleCount === 0
+                              ? 'تجاوزت 80%! أتممت العناصر الحالية — اضغط «التالي» لجلب تمارين جديدة أو إعادة تعيين الجلسة.'
+                              : 'تجاوزت 80% — لن يتكرر هذا العنصر في هذه الجلسة.'
+                            : 'الدرجة ≤ 80% — سيعود هذا العنصر للمراجعة لاحقاً في الجلسة حتى تتقنه.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {repeatEval.spokenTextAr && (
+                      <div className="text-right">
+                        <span className="text-[11px] text-[#6B7861]">ما التُقط · Heard:</span>
+                        <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-semibold text-[#2D3B22]">
+                          {repeatEval.spokenTextAr}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Word-by-word highlight */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-[#5A6552]">
+                      تحليل الكلمات والأصوات · Word &amp; Sound Breakdown:
+                    </p>
+                    <div dir="rtl" className="flex flex-wrap gap-2">
+                      {repeatEval.tokens.map((tok, idx) => (
+                        <div
+                          key={`${tok.targetWordAr}-${idx}`}
+                          className={`rounded-xl border px-3 py-2 text-sm space-y-0.5 ${
+                            tok.status === 'matched'
+                              ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                              : tok.status === 'near'
+                                ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A540E]'
+                                : 'border-orange-300 bg-[#FEF2E8] text-[#9A3412]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 font-arabic-scheherazade text-lg font-bold">
+                            {tok.status === 'matched' ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : tok.status === 'near' ? (
+                              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <XCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{tok.targetWordAr}</span>
+                          </div>
+                          {tok.status !== 'matched' && (tok.hintAr || tok.spokenWordAr) && (
+                            <p className="font-arabic-cairo text-[11px] leading-snug">
+                              {tok.hintAr || `نُطقت: ${tok.spokenWordAr}`}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Replay My Recording & Side-by-Side Comparison with AI Model */}
+              {activeRepeatSavedRecording && !(repeatSpeech.isListening || audioRecorder.isRecordingAudio) && (
+                <PronunciationComparePanel
+                  recording={activeRepeatSavedRecording}
+                  activeRateLabel={activeRateLabel}
+                  speechRate={activeRate}
+                  onChangeSpeechRate={handleStudioSpeedChange}
+                  isPlayingModel={
+                    playingId === `rep-normal-${activeRepeatItem.id}` &&
+                    compareState?.key !== activeRepeatRecordingKey
+                  }
+                  isPlayingUserRecording={
+                    playingUserKey === activeRepeatRecordingKey &&
+                    compareState?.key !== activeRepeatRecordingKey
+                  }
+                  compareStage={
+                    compareState?.key === activeRepeatRecordingKey ? compareState.stage : 'idle'
+                  }
+                  onPlayModel={() =>
+                    playClip(
+                      `rep-normal-${activeRepeatItem.id}`,
+                      activeRepeatItem.speechTextAr || activeRepeatItem.textAr,
+                      {
+                        rate: activeRate,
+                        mode: activeRepeatItem.kind === 'word' ? 'word' : 'sentence',
+                        vocalizedText: activeRepeatItem.textAr,
+                      }
+                    )
+                  }
+                  onPlayUserRecording={() => playSavedUserAudio(activeRepeatSavedRecording)}
+                  onCompareBoth={() =>
+                    compareRecordingWithModel({
+                      recording: activeRepeatSavedRecording,
+                      modelClipId: `rep-normal-${activeRepeatItem.id}`,
+                      modelTextAr: activeRepeatItem.textAr,
+                      modelSpeechTextAr: activeRepeatItem.speechTextAr,
+                      modelMode: activeRepeatItem.kind === 'word' ? 'word' : 'sentence',
+                    })
+                  }
+                  onStopAll={stopAllAudioPlayback}
+                  onDeleteRecording={() => void handleDeleteSavedRecording(activeRepeatRecordingKey)}
+                />
+              )}
+            </div>
+          )}
 
           {/* Item Navigation */}
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => handleMoveRepeat(-1)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span>Previous · السابق</span>
-            </button>
+          {!repeatCompletedView && (
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => handleMoveRepeat(-1)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Previous · السابق</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => handleMoveRepeat(1)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
-            >
-              <span>Next Target · التالي</span>
-              <ArrowRight className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => handleMoveRepeat(1)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
+              >
+                <span>Next Target · التالي</span>
+                <ArrowRight className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -1967,7 +2784,7 @@ export function ListeningPronunciationView({
               <h2
                 dir="rtl"
                 lang="ar"
-                className="font-arabic-cairo text-xl font-bold text-[#2D3B22]"
+                className="font-arabic-cairo text-[clamp(1.125rem,2.3vw,1.35rem)] font-bold text-[#2D3B22]"
               >
                 الإملاء الذكي
               </h2>
@@ -2019,273 +2836,359 @@ export function ListeningPronunciationView({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-7 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6552]">
-              <div className="flex flex-wrap items-center gap-2">
-                <span>
-                  {dictationKind === 'word' ? 'Word Dictation · إملاء كلمة' : 'Sentence Dictation · إملاء جملة'}
-                  {' · '}
-                  <span className="font-mono tabular-nums">
-                    {(dictationIndex % Math.max(1, dictationPool.length)) + 1} / {dictationPool.length}
-                  </span>
-                </span>
-                {(activeDictation.sourceLabel || activeDictation.fromUserVocab) && (
-                  <span className="rounded-md border border-[#E8C97A] bg-[#FEF9EC] px-2 py-0.5 text-[11px] font-semibold text-[#7A540E]">
-                    {activeDictation.sourceLabel || 'من مفرداتك'}
-                  </span>
-                )}
-              </div>
-              <span className="text-[#9A6F14] font-medium">
-                Hint: {activeDictation.englishHint}
-              </span>
-            </div>
-
-            {/* Audio prompt without revealing text before submission */}
-            <div className="rounded-2xl border border-dashed border-[#DCE5D3] bg-white p-5 text-center space-y-4">
-              {!dictationReveal ? (
-                <div className="space-y-1">
-                  <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#2D3B22]">
-                    استمع جيداً واكتب ما تسمعه دون النظر للنص
-                  </p>
-                  <p className="text-xs text-[#6B7861]">
-                    Target text stays hidden until you submit your spelling.
-                  </p>
-                </div>
+          {(dictationCompletedView || (generatingMoreFor === 'dictation' && dictationSessionStats.allMastered)) ? (
+            <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-6 sm:p-8 text-center space-y-4">
+              {generatingMoreFor === 'dictation' ? (
+                <>
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF5E8] text-[#2D3B22]">
+                    <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-lg font-bold text-[#2D3B22]">
+                      جاري جلب تمارين إملاء جديدة لمستوى {LEVEL_LABELS[practiceLevel].ar}...
+                    </h3>
+                    <p className="text-xs text-[#5A6552]">Generating fresh dictation prompts now.</p>
+                  </div>
+                </>
               ) : (
-                <div className="space-y-1">
-                  <span className="text-[11px] font-semibold text-[#5A6552]">النص الصحيح · Reference:</span>
-                  <p
+                <>
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]">
+                    <Award className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-lg font-bold text-[#2D3B22]">
+                      أحسنت! أتممت جميع تمارين الإملاء الحالية بنسبة تتجاوز 80%
+                    </h3>
+                    <p className="text-xs text-[#5A6552]">
+                      Mastered dictation prompts will not repeat during this session.
+                    </p>
+                    <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-semibold text-[#244316] pt-1">
+                      المتقن: {dictationSessionStats.masteredInPoolCount} / {dictationPool.length}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      disabled={generatingMoreFor === 'dictation'}
+                      onClick={() => void handleGenerateMore('dictation')}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      <span className="font-arabic-cairo">توليد تمارين جديدة · Generate More</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetDictationSession}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-bold text-[#2D3B22] hover:border-[#2D3B22] transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      <span className="font-arabic-cairo">إعادة تعيين الجلسة · Reset Session</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-7 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6552]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {dictationKind === 'word' ? 'Word Dictation · إملاء كلمة' : 'Sentence Dictation · إملاء جملة'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums">
+                    متبقٍ: <strong className="text-[#2D3B22]">{dictationSessionStats.eligibleCount}</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums text-[#244316]">
+                    متقن (&gt;80%): <strong>{dictationSessionStats.masteredInPoolCount}</strong>/{dictationPool.length}
+                  </span>
+                  {dictationSessionStats.retryCount > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums text-[#9A6F14]">
+                        مراجعة (≤80%): <strong>{dictationSessionStats.retryCount}</strong>
+                      </span>
+                    </>
+                  )}
+                  {(activeDictation.sourceLabel || activeDictation.fromUserVocab) && (
+                    <span className="rounded-md border border-[#E8C97A] bg-[#FEF9EC] px-2 py-0.5 text-[11px] font-semibold text-[#7A540E]">
+                      {activeDictation.sourceLabel || 'من مفرداتك'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleResetDictationSession}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
+                    title="إعادة تعيين جلسة الإملاء الذكي"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="font-arabic-cairo">إعادة تعيين الجلسة</span>
+                  </button>
+                  <span className="text-[#9A6F14] font-medium">
+                    Hint: {activeDictation.englishHint}
+                  </span>
+                </div>
+              </div>
+
+              {/* Audio prompt without revealing text before submission */}
+              <div className="rounded-2xl border border-dashed border-[#DCE5D3] bg-white p-5 text-center space-y-4">
+                {!dictationReveal ? (
+                  <div className="space-y-1">
+                    <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#2D3B22]">
+                      استمع جيداً واكتب ما تسمعه دون النظر للنص
+                    </p>
+                    <p className="text-xs text-[#6B7861]">
+                      Target text stays hidden until you submit your spelling.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-semibold text-[#5A6552]">النص الصحيح · Reference:</span>
+                    <p
+                      dir="rtl"
+                      lang="ar"
+                      className="font-arabic-scheherazade text-3xl sm:text-4xl font-bold text-[#1F2718]"
+                    >
+                      {applySmartPartialTashkeel(activeDictation.textAr)}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      playClip(
+                        `dic-normal-${activeDictation.id}`,
+                        activeDictation.speechTextAr || activeDictation.textAr,
+                        {
+                          rate: activeRate,
+                          mode: dictationKind === 'word' ? 'word' : 'sentence',
+                          vocalizedText: activeDictation.textAr,
+                        }
+                      )
+                    }
+                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
+                      playingId === `dic-normal-${activeDictation.id}`
+                        ? 'bg-[#D4A338] text-[#1F2718]'
+                        : 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
+                    }`}
+                  >
+                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    <span className="font-arabic-cairo">تشغيل الصوت</span>
+                  </button>
+                  <SpeechSpeedControl
+                    rate={activeRate}
+                    onChange={handleStudioSpeedChange}
+                    variant="compact"
+                  />
+                </div>
+              </div>
+
+              {/* Typed Input */}
+              <div className="space-y-3">
+                <label htmlFor="dictation-input" className="block text-xs font-semibold text-[#2D3B22]">
+                  اكتب ما سمعته بالعربية · Type what you heard in Arabic:
+                </label>
+                {dictationKind === 'word' ? (
+                  <input
+                    id="dictation-input"
+                    type="text"
                     dir="rtl"
                     lang="ar"
-                    className="font-arabic-scheherazade text-3xl sm:text-4xl font-bold text-[#1F2718]"
-                  >
-                    {applySmartPartialTashkeel(activeDictation.textAr)}
-                  </p>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    playClip(
-                      `dic-normal-${activeDictation.id}`,
-                      activeDictation.speechTextAr || activeDictation.textAr,
-                      {
-                        rate: activeRate,
-                        mode: dictationKind === 'word' ? 'word' : 'sentence',
-                        vocalizedText: activeDictation.textAr,
+                    value={dictationInput}
+                    onChange={(e) => setDictationInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleCheckDictation();
                       }
-                    )
-                  }
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
-                    playingId === `dic-normal-${activeDictation.id}`
-                      ? 'bg-[#D4A338] text-[#1F2718]'
-                      : 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
-                  }`}
-                >
-                  <Volume2 className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-arabic-cairo">تشغيل الصوت</span>
-                </button>
-                <SpeechSpeedControl
-                  rate={activeRate}
-                  onChange={handleStudioSpeedChange}
-                  variant="compact"
-                />
-              </div>
-            </div>
-
-            {/* Typed Input */}
-            <div className="space-y-3">
-              <label htmlFor="dictation-input" className="block text-xs font-semibold text-[#2D3B22]">
-                اكتب ما سمعته بالعربية · Type what you heard in Arabic:
-              </label>
-              {dictationKind === 'word' ? (
-                <input
-                  id="dictation-input"
-                  type="text"
-                  dir="rtl"
-                  lang="ar"
-                  value={dictationInput}
-                  onChange={(e) => setDictationInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleCheckDictation();
-                    }
-                  }}
-                  placeholder="اكتب الكلمة هنا..."
-                  className="w-full rounded-2xl border border-[#DCE5D3] bg-white px-4 py-3.5 font-arabic-scheherazade text-2xl text-[#1F2718] focus:border-[#2D3B22] focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15"
-                />
-              ) : (
-                <textarea
-                  id="dictation-input"
-                  rows={2}
-                  dir="rtl"
-                  lang="ar"
-                  value={dictationInput}
-                  onChange={(e) => setDictationInput(e.target.value)}
-                  placeholder="اكتب الجملة هنا..."
-                  className="w-full rounded-2xl border border-[#DCE5D3] bg-white px-4 py-3 font-arabic-scheherazade text-2xl text-[#1F2718] focus:border-[#2D3B22] focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15"
-                />
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDictationReveal((v) => !v)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
-                >
-                  {dictationReveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  <span>{dictationReveal ? 'إخفاء النص' : 'إظهار النص المساعد'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCheckDictation}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-arabic-cairo">تحقّق من الإملاء · Check</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Smart Dictation Diff Feedback */}
-            {dictationResult && (
-              <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`flex h-12 w-12 items-center justify-center rounded-2xl font-mono text-base font-bold tabular-nums ${
-                        dictationResult.isExact
-                          ? 'bg-[#EEF5E8] text-[#244316] border border-[#C6D9B7]'
-                          : dictationResult.accuracyPercent >= 75
-                            ? 'bg-[#FEF9EC] text-[#7A540E] border border-[#E8C97A]'
-                            : 'bg-[#FEF2E8] text-[#9A3412] border border-orange-300'
-                      }`}
-                    >
-                      {dictationResult.accuracyPercent}%
-                    </div>
-                    <div>
-                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#1F2718]">
-                        {dictationResult.summaryAr}
-                      </p>
-                      <p className="text-xs text-[#5A6552]">{dictationResult.summaryEn}</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Letter-level diff */}
-                {dictationResult.typedDiff.length > 0 && (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] p-3.5 space-y-1.5">
-                      <span className="text-[11px] font-semibold text-[#5A6552]">
-                        كتابـتك (مقارنة الحروف) · Your Letters:
-                      </span>
-                      <div dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl leading-relaxed flex flex-wrap gap-0.5">
-                        {dictationResult.typedDiff.map((item, idx) => (
-                          <span
-                            key={`td-${idx}`}
-                            className={`rounded px-1 ${
-                              item.status === 'match'
-                                ? 'text-[#244316]'
-                                : item.status === 'missing'
-                                  ? 'bg-[#FEF9EC] text-[#9A6F14] underline decoration-dashed'
-                                  : 'bg-[#FEF2E8] text-[#C2410C] font-bold'
-                            }`}
-                            title={
-                              item.status === 'missing'
-                                ? 'Missing letter'
-                                : item.expectedChar
-                                  ? `Expected ${item.expectedChar}`
-                                  : undefined
-                            }
-                          >
-                            {item.char === ' ' ? '\u00A0' : item.char}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] p-3.5 space-y-1.5">
-                      <span className="text-[11px] font-semibold text-[#5A6552]">
-                        الإملاء الصحيح · Expected Spelling:
-                      </span>
-                      <div dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl leading-relaxed flex flex-wrap gap-0.5">
-                        {dictationResult.targetChars.map((item, idx) => (
-                          <span
-                            key={`tc-${idx}`}
-                            className={`rounded px-1 ${
-                              item.matched
-                                ? 'text-[#244316]'
-                                : 'bg-[#EEF5E8] text-[#2D3B22] font-bold ring-1 ring-[#D4A338]'
-                            }`}
-                          >
-                            {item.char === ' ' ? '\u00A0' : item.char}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
+                    }}
+                    placeholder="اكتب الكلمة هنا..."
+                    className="w-full rounded-2xl border border-[#DCE5D3] bg-white px-4 py-3.5 font-arabic-scheherazade text-2xl text-[#1F2718] focus:border-[#2D3B22] focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15"
+                  />
+                ) : (
+                  <textarea
+                    id="dictation-input"
+                    rows={2}
+                    dir="rtl"
+                    lang="ar"
+                    value={dictationInput}
+                    onChange={(e) => setDictationInput(e.target.value)}
+                    placeholder="اكتب الجملة هنا..."
+                    className="w-full rounded-2xl border border-[#DCE5D3] bg-white px-4 py-3 font-arabic-scheherazade text-2xl text-[#1F2718] focus:border-[#2D3B22] focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15"
+                  />
                 )}
 
-                {/* Detected Arabic Sound-Pair Insights */}
-                {dictationResult.findings.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-xs font-bold text-[#2D3B22]">
-                      ملاحظات الأصوات والحروف المتشابهة · Sound Contrast Notes:
-                    </p>
-                    <div className="space-y-2">
-                      {dictationResult.findings.map((f) => (
-                        <div
-                          key={f.key}
-                          className="rounded-xl border border-[#E8C97A] bg-[#FEF9EC] px-3.5 py-2.5 text-xs space-y-0.5"
-                        >
-                          <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#6E4F0E]">
-                            {f.titleAr}
-                          </p>
-                          <p dir="rtl" lang="ar" className="font-arabic-cairo text-[#3F4A37]">
-                            {f.detailAr}
-                          </p>
-                          <p className="text-[11px] text-[#6B7861]">
-                            {f.titleEn} — {f.detailEn}
-                          </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDictationReveal((v) => !v)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
+                  >
+                    {dictationReveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    <span>{dictationReveal ? 'إخفاء النص' : 'إظهار النص المساعد'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCheckDictation}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    <span className="font-arabic-cairo">تحقّق من الإملاء · Check</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Smart Dictation Diff Feedback */}
+              {dictationResult && (
+                <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`flex h-12 w-12 items-center justify-center rounded-2xl font-mono text-base font-bold tabular-nums ${
+                          dictationResult.isExact
+                            ? 'bg-[#EEF5E8] text-[#244316] border border-[#C6D9B7]'
+                            : dictationResult.accuracyPercent >= 75
+                              ? 'bg-[#FEF9EC] text-[#7A540E] border border-[#E8C97A]'
+                              : 'bg-[#FEF2E8] text-[#9A3412] border border-orange-300'
+                        }`}
+                      >
+                        {dictationResult.accuracyPercent}%
+                      </div>
+                      <div className="space-y-0.5">
+                        <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#1F2718]">
+                          {dictationResult.summaryAr}
+                        </p>
+                        <p className="text-xs text-[#5A6552]">{dictationResult.summaryEn}</p>
+                        <p dir="rtl" lang="ar" className={`font-arabic-cairo text-[11px] font-semibold ${
+                          dictationResult.accuracyPercent > 80 ? 'text-[#244316]' : 'text-[#9A6F14]'
+                        }`}>
+                          {dictationResult.accuracyPercent > 80
+                            ? 'تجاوزت 80% — لن يتكرر هذا العنصر في جلسة الإملاء الحالية.'
+                            : 'الدرجة ≤ 80% — سيبقى هذا العنصر ضمن المراجعة في الجلسة.'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Letter-level diff */}
+                  {dictationResult.typedDiff.length > 0 && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] p-3.5 space-y-1.5">
+                        <span className="text-[11px] font-semibold text-[#5A6552]">
+                          كتابـتك (مقارنة الحروف) · Your Letters:
+                        </span>
+                        <div dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl leading-relaxed flex flex-wrap gap-0.5">
+                          {dictationResult.typedDiff.map((item, idx) => (
+                            <span
+                              key={`td-${idx}`}
+                              className={`rounded px-1 ${
+                                item.status === 'match'
+                                  ? 'text-[#244316]'
+                                  : item.status === 'missing'
+                                    ? 'bg-[#FEF9EC] text-[#9A6F14] underline decoration-dashed'
+                                    : 'bg-[#FEF2E8] text-[#C2410C] font-bold'
+                              }`}
+                              title={
+                                item.status === 'missing'
+                                  ? 'Missing letter'
+                                  : item.expectedChar
+                                    ? `Expected ${item.expectedChar}`
+                                    : undefined
+                              }
+                            >
+                              {item.char === ' ' ? '\u00A0' : item.char}
+                            </span>
+                          ))}
                         </div>
-                      ))}
+                      </div>
+
+                      <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] p-3.5 space-y-1.5">
+                        <span className="text-[11px] font-semibold text-[#5A6552]">
+                          الإملاء الصحيح · Expected Spelling:
+                        </span>
+                        <div dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl leading-relaxed flex flex-wrap gap-0.5">
+                          {dictationResult.targetChars.map((item, idx) => (
+                            <span
+                              key={`tc-${idx}`}
+                              className={`rounded px-1 ${
+                                item.matched
+                                  ? 'text-[#244316]'
+                                  : 'bg-[#EEF5E8] text-[#2D3B22] font-bold ring-1 ring-[#D4A338]'
+                              }`}
+                            >
+                              {item.char === ' ' ? '\u00A0' : item.char}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
                     </div>
+                  )}
+
+                  {/* Detected Arabic Sound-Pair Insights */}
+                  {dictationResult.findings.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-[#2D3B22]">
+                        ملاحظات الأصوات والحروف المتشابهة · Sound Contrast Notes:
+                      </p>
+                      <div className="space-y-2">
+                        {dictationResult.findings.map((f) => (
+                          <div
+                            key={f.key}
+                            className="rounded-xl border border-[#E8C97A] bg-[#FEF9EC] px-3.5 py-2.5 text-xs space-y-0.5"
+                          >
+                            <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#6E4F0E]">
+                              {f.titleAr}
+                            </p>
+                            <p dir="rtl" lang="ar" className="font-arabic-cairo text-[#3F4A37]">
+                              {f.detailAr}
+                            </p>
+                            <p className="text-[11px] text-[#6B7861]">
+                              {f.titleEn} — {f.detailEn}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3.5 py-2.5 text-xs text-[#3F4A37]">
+                    <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold text-[#2D3B22]">
+                      {activeDictation.focusNoteAr}
+                    </span>
+                    <span className="mx-1.5 text-[#9A6F14]">·</span>
+                    <span>{activeDictation.focusNoteEn}</span>
                   </div>
-                )}
-
-                <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3.5 py-2.5 text-xs text-[#3F4A37]">
-                  <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold text-[#2D3B22]">
-                    {activeDictation.focusNoteAr}
-                  </span>
-                  <span className="mx-1.5 text-[#9A6F14]">·</span>
-                  <span>{activeDictation.focusNoteEn}</span>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => handleNextDictation(-1)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span>Previous · السابق</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleNextDictation(1)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
-            >
-              <span>Next Prompt · التالي</span>
-              <ArrowRight className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
-            </button>
-          </div>
+          {!dictationCompletedView && (
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => handleNextDictation(-1)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Previous · السابق</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNextDictation(1)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
+              >
+                <span>Next Prompt · التالي</span>
+                <ArrowRight className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -2299,7 +3202,7 @@ export function ListeningPronunciationView({
               <h2
                 dir="rtl"
                 lang="ar"
-                className="font-arabic-cairo text-xl font-bold text-[#2D3B22]"
+                className="font-arabic-cairo text-[clamp(1.125rem,2.3vw,1.35rem)] font-bold text-[#2D3B22]"
               >
                 المتشابهات الصوتية
               </h2>
@@ -2636,7 +3539,7 @@ export function ListeningPronunciationView({
                 <h2
                   dir="rtl"
                   lang="ar"
-                  className="font-arabic-cairo text-xl font-bold text-[#2D3B22]"
+                  className="font-arabic-cairo text-[clamp(1.125rem,2.3vw,1.35rem)] font-bold text-[#2D3B22]"
                 >
                   الاستماع وتقييم النطق
                 </h2>
@@ -2655,7 +3558,13 @@ export function ListeningPronunciationView({
               <div className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] p-1">
                 <button
                   type="button"
-                  onClick={() => setDrillSubTab('listen_choose')}
+                  onClick={() => {
+                    stopAllAudioPlayback();
+                    setDrillSubTab('listen_choose');
+                    setLcSelectedOpt(null);
+                    setLcRevealAudioText(false);
+                    selectDiverseLcItem({ excludeCurrent: true, allowAutoReplenish: false });
+                  }}
                   className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     drillSubTab === 'listen_choose'
                       ? 'bg-[#2D3B22] text-[#FACC15]'
@@ -2666,7 +3575,13 @@ export function ListeningPronunciationView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDrillSubTab('sentence_reading')}
+                  onClick={() => {
+                    stopAllAudioPlayback();
+                    setDrillSubTab('sentence_reading');
+                    setSrEval(null);
+                    setSrManualInput('');
+                    selectDiverseSrItem({ excludeCurrent: true, allowAutoReplenish: false });
+                  }}
                   className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     drillSubTab === 'sentence_reading'
                       ? 'bg-[#2D3B22] text-[#FACC15]'
@@ -2703,377 +3618,551 @@ export function ListeningPronunciationView({
           </div>
 
           {drillSubTab === 'listen_choose' ? (
-            <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-7 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6552]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-arabic-cairo font-semibold text-[#2D3B22]">
-                    {activeLcItem.promptTypeAr}
-                  </span>
-                  <span>· {activeLcItem.promptTypeEn}</span>
-                  {(activeLcItem.sourceLabel || activeLcItem.fromUserVocab) && (
-                    <span className="rounded-md border border-[#E8C97A] bg-[#FEF9EC] px-2 py-0.5 text-[11px] font-semibold text-[#7A540E]">
-                      {activeLcItem.sourceLabel || 'من بطاقاتك'}
-                    </span>
-                  )}
-                </div>
-                <span className="font-mono tabular-nums">
-                  {(lcIndex % lcPool.length) + 1} / {lcPool.length}
-                </span>
-              </div>
-
-              <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 text-center space-y-4">
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      playClip(`lc-n-${activeLcItem.id}`, activeLcItem.speechTextAr || activeLcItem.audioTextAr, {
-                        rate: activeRate,
-                        mode: 'sentence',
-                        vocalizedText: activeLcItem.audioTextAr,
-                      })
-                    }
-                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold transition-colors cursor-pointer ${
-                      playingId === `lc-n-${activeLcItem.id}`
-                        ? 'bg-[#D4A338] text-[#1F2718]'
-                        : 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
-                    }`}
-                  >
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
-                    <span className="font-arabic-cairo">استمع للعبارة</span>
-                  </button>
-                  <SpeechSpeedControl
-                    rate={activeRate}
-                    onChange={handleStudioSpeedChange}
-                    variant="compact"
-                  />
-                </div>
-
-                {(lcSelectedOpt !== null || lcRevealAudioText) ? (
-                  <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl sm:text-3xl font-bold text-[#1F2718]">
-                    {applySmartPartialTashkeel(activeLcItem.audioTextAr)}
-                  </p>
+            (lcCompletedView || (generatingMoreFor === 'listen_choose' && lcSessionStats.allMastered)) ? (
+              <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-6 sm:p-8 text-center space-y-4">
+                {generatingMoreFor === 'listen_choose' ? (
+                  <>
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF5E8] text-[#2D3B22]">
+                      <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-lg font-bold text-[#2D3B22]">
+                        جاري جلب أسئلة استماع جديدة لمستوى {LEVEL_LABELS[practiceLevel].ar}...
+                      </h3>
+                      <p className="text-xs text-[#5A6552]">Generating fresh listening prompts now.</p>
+                    </div>
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setLcRevealAudioText(true)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    <span>إظهار النص المساعد · Reveal text</span>
-                  </button>
+                  <>
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]">
+                      <Award className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-lg font-bold text-[#2D3B22]">
+                        أحسنت! أجبت على جميع أسئلة الاستماع الحالية بنجاح
+                      </h3>
+                      <p className="text-xs text-[#5A6552]">
+                        Completed items will not repeat in this session.
+                      </p>
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-semibold text-[#244316] pt-1">
+                        المتقن: {lcSessionStats.masteredInPoolCount} / {lcPool.length}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        disabled={generatingMoreFor === 'listen_choose'}
+                        onClick={() => void handleGenerateMore('listen_choose')}
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors cursor-pointer"
+                      >
+                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        <span className="font-arabic-cairo">توليد أسئلة جديدة · Generate More</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetLcSession}
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-bold text-[#2D3B22] hover:border-[#2D3B22] transition-colors cursor-pointer"
+                      >
+                        <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                        <span className="font-arabic-cairo">إعادة تعيين الجلسة · Reset Session</span>
+                      </button>
+                    </div>
+                  </>
                 )}
               </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                {activeLcItem.options.map((opt, idx) => {
-                  const answered = lcSelectedOpt !== null;
-                  const isSelected = lcSelectedOpt === idx;
-                  const isCorrect = idx === activeLcItem.correctIndex;
-                  let cls = 'border-[#DCE5D3] bg-white hover:border-[#D4A338] text-[#1F2718]';
-                  if (answered) {
-                    if (isCorrect) {
-                      cls = 'border-[#3E7A25] bg-[#EEF5E8] text-[#244316]';
-                    } else if (isSelected && !isCorrect) {
-                      cls = 'border-[#C2410C] bg-[#FEF2E8] text-[#9A3412]';
-                    } else {
-                      cls = 'border-[#DCE5D3] bg-white/70 text-[#5A6552] opacity-80';
-                    }
-                  }
-                  return (
+            ) : (
+              <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-7 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6552]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-arabic-cairo font-semibold text-[#2D3B22]">
+                      {activeLcItem.promptTypeAr}
+                    </span>
+                    <span>· {activeLcItem.promptTypeEn}</span>
+                    {(activeLcItem.sourceLabel || activeLcItem.fromUserVocab) && (
+                      <span className="rounded-md border border-[#E8C97A] bg-[#FEF9EC] px-2 py-0.5 text-[11px] font-semibold text-[#7A540E]">
+                        {activeLcItem.sourceLabel || 'من بطاقاتك'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums">
+                      متبقٍ: <strong className="text-[#2D3B22]">{lcSessionStats.eligibleCount}</strong> · متقن:{' '}
+                      <strong className="text-[#244316]">{lcSessionStats.masteredInPoolCount}</strong>/{lcPool.length}
+                    </span>
                     <button
-                      key={`lc-opt-${idx}`}
                       type="button"
-                      disabled={answered}
-                      onClick={() => setLcSelectedOpt(idx)}
-                      className={`rounded-2xl border p-4 text-left transition-colors space-y-1 cursor-pointer disabled:cursor-default ${cls}`}
+                      onClick={handleResetLcSession}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
                     >
-                      {opt.textAr && (
-                        <p dir="rtl" lang="ar" className="font-arabic-cairo text-base font-bold">
-                          {opt.textAr}
-                        </p>
-                      )}
-                      <p className="text-xs sm:text-sm font-medium">{opt.textEn}</p>
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="font-arabic-cairo">إعادة تعيين</span>
                     </button>
-                  );
-                })}
-              </div>
+                  </div>
+                </div>
 
-              {lcSelectedOpt !== null && (
-                <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#2D3B22]">
-                      {activeLcItem.explanationAr}
+                <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 text-center space-y-4">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        playClip(`lc-n-${activeLcItem.id}`, activeLcItem.speechTextAr || activeLcItem.audioTextAr, {
+                          rate: activeRate,
+                          mode: 'sentence',
+                          vocalizedText: activeLcItem.audioTextAr,
+                        })
+                      }
+                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold transition-colors cursor-pointer ${
+                        playingId === `lc-n-${activeLcItem.id}`
+                          ? 'bg-[#D4A338] text-[#1F2718]'
+                          : 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
+                      }`}
+                    >
+                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      <span className="font-arabic-cairo">استمع للعبارة</span>
+                    </button>
+                    <SpeechSpeedControl
+                      rate={activeRate}
+                      onChange={handleStudioSpeedChange}
+                      variant="compact"
+                    />
+                  </div>
+
+                  {(lcSelectedOpt !== null || lcRevealAudioText) ? (
+                    <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl sm:text-3xl font-bold text-[#1F2718]">
+                      {applySmartPartialTashkeel(activeLcItem.audioTextAr)}
                     </p>
-                    <p className="text-xs text-[#5A6552]">{activeLcItem.explanationEn}</p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setLcRevealAudioText(true)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>إظهار النص المساعد · Reveal text</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {activeLcItem.options.map((opt, idx) => {
+                    const answered = lcSelectedOpt !== null;
+                    const isSelected = lcSelectedOpt === idx;
+                    const isCorrect = idx === activeLcItem.correctIndex;
+                    let cls = 'border-[#DCE5D3] bg-white hover:border-[#D4A338] text-[#1F2718]';
+                    if (answered) {
+                      if (isCorrect) {
+                        cls = 'border-[#3E7A25] bg-[#EEF5E8] text-[#244316]';
+                      } else if (isSelected && !isCorrect) {
+                        cls = 'border-[#C2410C] bg-[#FEF2E8] text-[#9A3412]';
+                      } else {
+                        cls = 'border-[#DCE5D3] bg-white/70 text-[#5A6552] opacity-80';
+                      }
+                    }
+                    return (
+                      <button
+                        key={`lc-opt-${idx}`}
+                        type="button"
+                        disabled={answered}
+                        onClick={() => {
+                          setLcSelectedOpt(idx);
+                          recordLcOutcome(
+                            activeLcItem.id,
+                            activeLcItem.audioTextAr,
+                            idx === activeLcItem.correctIndex
+                          );
+                        }}
+                        className={`rounded-2xl border p-4 text-left transition-colors space-y-1 cursor-pointer disabled:cursor-default ${cls}`}
+                      >
+                        {opt.textAr && (
+                          <p dir="rtl" lang="ar" className="font-arabic-cairo text-base font-bold">
+                            {opt.textAr}
+                          </p>
+                        )}
+                        <p className="text-xs sm:text-sm font-medium">{opt.textEn}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {lcSelectedOpt !== null && (
+                  <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#2D3B22]">
+                        {activeLcItem.explanationAr}
+                      </p>
+                      <p className="text-xs text-[#5A6552]">{activeLcItem.explanationEn}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopArabicSpeech();
+                        setPlayingId(null);
+                        setLcSelectedOpt(null);
+                        setLcRevealAudioText(false);
+                        markLcPracticed(activeLcItem.id, activeLcItem.audioTextAr);
+                        selectDiverseLcItem({ excludeCurrent: true, allowAutoReplenish: true });
+                      }}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>Next · التالي</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )
+          ) : (
+            /* Sentence Reading Evaluation */
+            (srCompletedView || (generatingMoreFor === 'sentence_reading' && srSessionStats.allMastered)) ? (
+              <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-6 sm:p-8 text-center space-y-4">
+                {generatingMoreFor === 'sentence_reading' ? (
+                  <>
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF5E8] text-[#2D3B22]">
+                      <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-lg font-bold text-[#2D3B22]">
+                        جاري جلب جمل قراءة جديدة لمستوى {LEVEL_LABELS[practiceLevel].ar}...
+                      </h3>
+                      <p className="text-xs text-[#5A6552]">
+                        All previous sentences scored above 80% — generating fresh reading targets.
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]">
+                      <Award className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-lg font-bold text-[#2D3B22]">
+                        أحسنت! قرأت جميع الجمل الحالية بنسبة تتجاوز 80%
+                      </h3>
+                      <p className="text-xs text-[#5A6552]">
+                        Sentences scored above 80% will not repeat during this session.
+                      </p>
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-semibold text-[#244316] pt-1">
+                        المتقن: {srSessionStats.masteredInPoolCount} / {srPool.length}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                      <button
+                        type="button"
+                        disabled={generatingMoreFor === 'sentence_reading'}
+                        onClick={() => void handleGenerateMore('sentence_reading')}
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors cursor-pointer"
+                      >
+                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        <span className="font-arabic-cairo">توليد جمل جديدة · Generate More</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleResetPronunciationSession('sentence_reading')}
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-bold text-[#2D3B22] hover:border-[#2D3B22] transition-colors cursor-pointer"
+                      >
+                        <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                        <span className="font-arabic-cairo">إعادة تعيين الجلسة · Reset Session</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-7 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6552]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                      Sentence Reading Fluency · قراءة الجمل —{' '}
+                      <strong className="font-arabic-cairo text-[#2D3B22]">
+                        {LEVEL_LABELS[practiceLevel].ar}
+                      </strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums">
+                      متبقٍ: <strong className="text-[#2D3B22]">{srSessionStats.eligibleCount}</strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums text-[#244316]">
+                      متقن (&gt;80%): <strong>{srSessionStats.masteredInPoolCount}</strong>/{srPool.length}
+                    </span>
+                    {srSessionStats.retryCount > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span dir="rtl" lang="ar" className="font-arabic-cairo tabular-nums text-[#9A6F14]">
+                          مراجعة (≤80%): <strong>{srSessionStats.retryCount}</strong>
+                        </span>
+                      </>
+                    )}
+                    {(activeSrItem.sourceLabel || activeSrItem.fromUserVocab) && (
+                      <span className="rounded-md border border-[#E8C97A] bg-[#FEF9EC] px-2 py-0.5 text-[11px] font-semibold text-[#7A540E]">
+                        {activeSrItem.sourceLabel || 'من مفرداتك'}
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      stopArabicSpeech();
-                      setPlayingId(null);
-                      setLcSelectedOpt(null);
-                      setLcRevealAudioText(false);
-                      setLcIndex((prev) => (prev + 1) % lcPool.length);
-                    }}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => handleResetPronunciationSession('sentence_reading')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
                   >
-                    <span>Next · التالي</span>
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="font-arabic-cairo">إعادة تعيين الجلسة</span>
                   </button>
                 </div>
-              )}
-            </div>
-          ) : (
-            /* Sentence Reading Evaluation */
-            <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-7 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6552]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span>
-                    Sentence Reading Fluency · قراءة الجمل —{' '}
-                    <strong className="font-arabic-cairo text-[#2D3B22]">
-                      {LEVEL_LABELS[practiceLevel].ar}
-                    </strong>
+
+                <div className="text-center space-y-2 py-2">
+                  <p
+                    dir="rtl"
+                    lang="ar"
+                    className="font-arabic-scheherazade text-3xl sm:text-4xl font-bold text-[#1F2718] leading-[1.9]"
+                  >
+                    {applySmartPartialTashkeel(activeSrItem.sentenceAr)}
+                  </p>
+                  <p className="font-mono text-xs text-[#9A6F14]">{activeSrItem.transliteration}</p>
+                  <p className="text-sm text-[#3F4A37]">{activeSrItem.english}</p>
+                </div>
+
+                <div className="rounded-xl border border-[#E8C97A]/70 bg-[#FEF9EC] px-4 py-2.5 text-xs text-[#5E4410] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold">
+                    {activeSrItem.rhythmTipAr}
                   </span>
-                  {(activeSrItem.sourceLabel || activeSrItem.fromUserVocab) && (
-                    <span className="rounded-md border border-[#E8C97A] bg-[#FEF9EC] px-2 py-0.5 text-[11px] font-semibold text-[#7A540E]">
-                      {activeSrItem.sourceLabel || 'من مفرداتك'}
-                    </span>
+                  <span className="text-[11px] opacity-85">{activeSrItem.rhythmTipEn}</span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <div className="inline-flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        playClip(`sr-n-${activeSrItem.id}`, activeSrItem.sentenceAr, {
+                          rate: activeRate,
+                          mode: 'sentence',
+                          vocalizedText: activeSrItem.sentenceAr,
+                        })
+                      }
+                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer ${
+                        playingId === `sr-n-${activeSrItem.id}`
+                          ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
+                          : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
+                      }`}
+                    >
+                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      <span className="font-arabic-cairo">نموذج القراءة</span>
+                    </button>
+                    <SpeechSpeedControl
+                      rate={activeRate}
+                      onChange={handleStudioSpeedChange}
+                      variant="compact"
+                    />
+                  </div>
+
+                  {srSpeech.isListening || audioRecorder.isRecordingAudio ? (
+                    <button
+                      type="button"
+                      onClick={handleStopSrRecording}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C2410C] px-5 py-2 text-xs font-bold text-white hover:bg-[#9A3412] cursor-pointer"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                      <span className="font-arabic-cairo">إيقاف التقييم</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleStartSrRecording}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] cursor-pointer"
+                    >
+                      <Mic className="h-4 w-4" aria-hidden="true" />
+                      <span className="font-arabic-cairo">اقرأ الجملة وسجّل</span>
+                    </button>
+                  )}
+
+                  {activeSrSavedRecording && !(srSpeech.isListening || audioRecorder.isRecordingAudio) && (
+                    <button
+                      type="button"
+                      onClick={() => playSavedUserAudio(activeSrSavedRecording)}
+                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                        playingUserKey === activeSrRecordingKey && !compareState
+                          ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                          : 'border-[#2D3B22]/35 bg-white text-[#2D3B22] hover:border-[#2D3B22]'
+                      }`}
+                    >
+                      {playingUserKey === activeSrRecordingKey && !compareState ? (
+                        <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5 fill-current text-[#D4A338]" aria-hidden="true" />
+                      )}
+                      <span className="font-arabic-cairo">
+                        {playingUserKey === activeSrRecordingKey && !compareState
+                          ? 'إيقاف تسجيلي'
+                          : 'تشغيل تسجيلي · Replay'}
+                      </span>
+                    </button>
                   )}
                 </div>
-                <span className="font-mono tabular-nums">
-                  {(srIndex % srPool.length) + 1} / {srPool.length}
-                </span>
-              </div>
 
-              <div className="text-center space-y-2 py-2">
-                <p
-                  dir="rtl"
-                  lang="ar"
-                  className="font-arabic-scheherazade text-3xl sm:text-4xl font-bold text-[#1F2718] leading-[1.9]"
-                >
-                  {applySmartPartialTashkeel(activeSrItem.sentenceAr)}
-                </p>
-                <p className="font-mono text-xs text-[#9A6F14]">{activeSrItem.transliteration}</p>
-                <p className="text-sm text-[#3F4A37]">{activeSrItem.english}</p>
-              </div>
+                {(srSpeech.isListening || audioRecorder.isRecordingAudio) && (
+                  <div className="rounded-xl border border-[#2D3B22]/25 bg-white px-4 py-3 text-center space-y-1">
+                    <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#2D3B22]">
+                      <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse" aria-hidden="true" />
+                      <span>
+                        {srSpeech.isListening
+                          ? 'Listening & recording... اقرأ الجملة الآن بوضوح'
+                          : `Recording your reading (${formatTimestamp(audioRecorder.recordingSeconds)})...`}
+                      </span>
+                    </div>
+                    {srSpeech.combinedTranscript && (
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-base text-[#1F2718]">
+                        {srSpeech.combinedTranscript}
+                      </p>
+                    )}
+                  </div>
+                )}
 
-              <div className="rounded-xl border border-[#E8C97A]/70 bg-[#FEF9EC] px-4 py-2.5 text-xs text-[#5E4410] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold">
-                  {activeSrItem.rhythmTipAr}
-                </span>
-                <span className="text-[11px] opacity-85">{activeSrItem.rhythmTipEn}</span>
-              </div>
+                {(!srSpeech.isSupported || srSpeech.errorMessage) && (
+                  <div role="alert" className="rounded-2xl border border-[#E8C97A] bg-[#FEF9EC] p-4 space-y-2.5">
+                    <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#6E4F0E]">
+                      {srSpeech.errorMessage?.ar || 'التعرّف الصوتي غير متاح هنا — يمكنك تسجيل صوتك للمقارنة أو كتابة قراءتك للتحقق.'}
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        dir="rtl"
+                        lang="ar"
+                        value={srManualInput}
+                        onChange={(e) => setSrManualInput(e.target.value)}
+                        placeholder="اكتب الجملة هنا..."
+                        className="flex-1 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-sm text-[#1F2718]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (srManualInput.trim()) {
+                            const evaluated = evaluatePronunciationAttempt(
+                              activeSrItem.sentenceAr,
+                              srManualInput
+                            );
+                            setSrEval(evaluated);
+                            recordPronunciationOutcome(
+                              activeSrItem.id,
+                              activeSrItem.sentenceAr,
+                              evaluated.scorePercent
+                            );
+                          }
+                        }}
+                        className="min-h-[40px] rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        تقييم · Evaluate
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <div className="inline-flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
+                {srEval && (
+                  <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-3">
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={`rounded-xl border px-3 py-1.5 font-mono text-base font-bold tabular-nums ${
+                          srEval.scorePercent >= 85
+                            ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                            : srEval.scorePercent >= 60
+                              ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A540E]'
+                              : 'border-orange-300 bg-[#FEF2E8] text-[#9A3412]'
+                        }`}
+                      >
+                        {srEval.scorePercent}%
+                      </span>
+                      <div className="space-y-0.5">
+                        <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#1F2718]">
+                          {srEval.summaryAr}
+                        </p>
+                        <p className="text-xs text-[#5A6552]">{srEval.summaryEn}</p>
+                        <p dir="rtl" lang="ar" className={`font-arabic-cairo text-[11px] font-semibold ${
+                          srEval.scorePercent > 80 ? 'text-[#244316]' : 'text-[#9A6F14]'
+                        }`}>
+                          {srEval.scorePercent > 80
+                            ? srSessionStats.eligibleCount === 0
+                              ? 'تجاوزت 80%! أتممت الجمل الحالية — اضغط «الجملة التالية» لجلب جمل جديدة أو إعادة التعيين.'
+                              : 'تجاوزت 80% — لن تتكرر هذه الجملة في الجلسة الحالية.'
+                            : 'الدرجة ≤ 80% — ستعود هذه الجملة للمراجعة لاحقاً في الجلسة.'}
+                        </p>
+                      </div>
+                    </div>
+                    <div dir="rtl" className="flex flex-wrap gap-2">
+                      {srEval.tokens.map((tok, i) => (
+                        <span
+                          key={`${tok.targetWordAr}-${i}`}
+                          className={`rounded-lg border px-2.5 py-1 font-arabic-scheherazade text-lg font-semibold ${
+                            tok.status === 'matched'
+                              ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                              : tok.status === 'near'
+                                ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A540E]'
+                                : 'border-orange-300 bg-[#FEF2E8] text-[#9A3412]'
+                          }`}
+                        >
+                          {tok.targetWordAr}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {activeSrSavedRecording && !(srSpeech.isListening || audioRecorder.isRecordingAudio) && (
+                  <PronunciationComparePanel
+                    recording={activeSrSavedRecording}
+                    activeRateLabel={activeRateLabel}
+                    speechRate={activeRate}
+                    onChangeSpeechRate={handleStudioSpeedChange}
+                    isPlayingModel={
+                      playingId === `sr-n-${activeSrItem.id}` &&
+                      compareState?.key !== activeSrRecordingKey
+                    }
+                    isPlayingUserRecording={
+                      playingUserKey === activeSrRecordingKey &&
+                      compareState?.key !== activeSrRecordingKey
+                    }
+                    compareStage={
+                      compareState?.key === activeSrRecordingKey ? compareState.stage : 'idle'
+                    }
+                    onPlayModel={() =>
                       playClip(`sr-n-${activeSrItem.id}`, activeSrItem.sentenceAr, {
                         rate: activeRate,
                         mode: 'sentence',
                         vocalizedText: activeSrItem.sentenceAr,
                       })
                     }
-                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer ${
-                      playingId === `sr-n-${activeSrItem.id}`
-                        ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                        : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-                    }`}
-                  >
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
-                    <span className="font-arabic-cairo">نموذج القراءة</span>
-                  </button>
-                  <SpeechSpeedControl
-                    rate={activeRate}
-                    onChange={handleStudioSpeedChange}
-                    variant="compact"
-                  />
-                </div>
-
-                {srSpeech.isListening || audioRecorder.isRecordingAudio ? (
-                  <button
-                    type="button"
-                    onClick={handleStopSrRecording}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C2410C] px-5 py-2 text-xs font-bold text-white hover:bg-[#9A3412] cursor-pointer"
-                  >
-                    <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                    <span className="font-arabic-cairo">إيقاف التقييم</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleStartSrRecording}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] cursor-pointer"
-                  >
-                    <Mic className="h-4 w-4" aria-hidden="true" />
-                    <span className="font-arabic-cairo">اقرأ الجملة وسجّل</span>
-                  </button>
-                )}
-
-                {activeSrSavedRecording && !(srSpeech.isListening || audioRecorder.isRecordingAudio) && (
-                  <button
-                    type="button"
-                    onClick={() => playSavedUserAudio(activeSrSavedRecording)}
-                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
-                      playingUserKey === activeSrRecordingKey && !compareState
-                        ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
-                        : 'border-[#2D3B22]/35 bg-white text-[#2D3B22] hover:border-[#2D3B22]'
-                    }`}
-                  >
-                    {playingUserKey === activeSrRecordingKey && !compareState ? (
-                      <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                    ) : (
-                      <Play className="h-3.5 w-3.5 fill-current text-[#D4A338]" aria-hidden="true" />
-                    )}
-                    <span className="font-arabic-cairo">
-                      {playingUserKey === activeSrRecordingKey && !compareState
-                        ? 'إيقاف تسجيلي'
-                        : 'تشغيل تسجيلي · Replay'}
-                    </span>
-                  </button>
-                )}
-              </div>
-
-              {(srSpeech.isListening || audioRecorder.isRecordingAudio) && (
-                <div className="rounded-xl border border-[#2D3B22]/25 bg-white px-4 py-3 text-center space-y-1">
-                  <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#2D3B22]">
-                    <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse" aria-hidden="true" />
-                    <span>
-                      {srSpeech.isListening
-                        ? 'Listening & recording... اقرأ الجملة الآن بوضوح'
-                        : `Recording your reading (${formatTimestamp(audioRecorder.recordingSeconds)})...`}
-                    </span>
-                  </div>
-                  {srSpeech.combinedTranscript && (
-                    <p dir="rtl" lang="ar" className="font-arabic-cairo text-base text-[#1F2718]">
-                      {srSpeech.combinedTranscript}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {(!srSpeech.isSupported || srSpeech.errorMessage) && (
-                <div role="alert" className="rounded-2xl border border-[#E8C97A] bg-[#FEF9EC] p-4 space-y-2.5">
-                  <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#6E4F0E]">
-                    {srSpeech.errorMessage?.ar || 'التعرّف الصوتي غير متاح هنا — يمكنك تسجيل صوتك للمقارنة أو كتابة قراءتك للتحقق.'}
-                  </p>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      dir="rtl"
-                      lang="ar"
-                      value={srManualInput}
-                      onChange={(e) => setSrManualInput(e.target.value)}
-                      placeholder="اكتب الجملة هنا..."
-                      className="flex-1 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-sm text-[#1F2718]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (srManualInput.trim()) {
-                          setSrEval(evaluatePronunciationAttempt(activeSrItem.sentenceAr, srManualInput));
-                        }
-                      }}
-                      className="min-h-[40px] rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-                    >
-                      تقييم · Evaluate
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {srEval && (
-                <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-3">
-                  <div className="flex items-center gap-3">
-                    <span className="rounded-xl border border-[#C6D9B7] bg-[#EEF5E8] px-3 py-1.5 font-mono text-base font-bold text-[#244316] tabular-nums">
-                      {srEval.scorePercent}%
-                    </span>
-                    <div>
-                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#1F2718]">
-                        {srEval.summaryAr}
-                      </p>
-                      <p className="text-xs text-[#5A6552]">{srEval.summaryEn}</p>
-                    </div>
-                  </div>
-                  <div dir="rtl" className="flex flex-wrap gap-2">
-                    {srEval.tokens.map((tok, i) => (
-                      <span
-                        key={`${tok.targetWordAr}-${i}`}
-                        className={`rounded-lg border px-2.5 py-1 font-arabic-scheherazade text-lg font-semibold ${
-                          tok.status === 'matched'
-                            ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
-                            : tok.status === 'near'
-                              ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A540E]'
-                              : 'border-orange-300 bg-[#FEF2E8] text-[#9A3412]'
-                        }`}
-                      >
-                        {tok.targetWordAr}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {activeSrSavedRecording && !(srSpeech.isListening || audioRecorder.isRecordingAudio) && (
-                <PronunciationComparePanel
-                  recording={activeSrSavedRecording}
-                  activeRateLabel={activeRateLabel}
-                  speechRate={activeRate}
-                  onChangeSpeechRate={handleStudioSpeedChange}
-                  isPlayingModel={
-                    playingId === `sr-n-${activeSrItem.id}` &&
-                    compareState?.key !== activeSrRecordingKey
-                  }
-                  isPlayingUserRecording={
-                    playingUserKey === activeSrRecordingKey &&
-                    compareState?.key !== activeSrRecordingKey
-                  }
-                  compareStage={
-                    compareState?.key === activeSrRecordingKey ? compareState.stage : 'idle'
-                  }
-                  onPlayModel={() =>
-                    playClip(`sr-n-${activeSrItem.id}`, activeSrItem.sentenceAr, {
-                      rate: activeRate,
-                      mode: 'sentence',
-                      vocalizedText: activeSrItem.sentenceAr,
-                    })
-                  }
-                  onPlayUserRecording={() => playSavedUserAudio(activeSrSavedRecording)}
-                  onCompareBoth={() =>
-                    compareRecordingWithModel({
-                      recording: activeSrSavedRecording,
-                      modelClipId: `sr-n-${activeSrItem.id}`,
-                      modelTextAr: activeSrItem.sentenceAr,
-                      modelMode: 'sentence',
-                    })
-                  }
-                  onStopAll={stopAllAudioPlayback}
-                  onDeleteRecording={() => void handleDeleteSavedRecording(activeSrRecordingKey)}
-                />
-              )}
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopAllAudioPlayback();
-                    srSpeech.reset();
-                    if (activeCaptureTargetRef.current?.mode === 'sentence_reading') {
-                      activeCaptureTargetRef.current = null;
-                      audioRecorder.abortRecording();
+                    onPlayUserRecording={() => playSavedUserAudio(activeSrSavedRecording)}
+                    onCompareBoth={() =>
+                      compareRecordingWithModel({
+                        recording: activeSrSavedRecording,
+                        modelClipId: `sr-n-${activeSrItem.id}`,
+                        modelTextAr: activeSrItem.sentenceAr,
+                        modelMode: 'sentence',
+                      })
                     }
-                    setSrEval(null);
-                    setSrManualInput('');
-                    setSrIndex((prev) => (prev + 1) % srPool.length);
-                  }}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
-                >
-                  <span>Next Sentence · الجملة التالية</span>
-                  <ArrowRight className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
-                </button>
+                    onStopAll={stopAllAudioPlayback}
+                    onDeleteRecording={() => void handleDeleteSavedRecording(activeSrRecordingKey)}
+                  />
+                )}
+
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleMoveSr(-1)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    <span>Previous · السابق</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMoveSr(1)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
+                  >
+                    <span>Next Sentence · الجملة التالية</span>
+                    <ArrowRight className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-            </div>
+            )
           )}
         </section>
       )}
@@ -3084,13 +4173,13 @@ export function ListeningPronunciationView({
       {activeMode === 'free' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div>
+            <div className="min-w-0">
               <h2
                 dir="rtl"
                 lang="ar"
-                className="font-arabic-cairo text-xl font-bold text-[#2D3B22]"
+                className="font-arabic-cairo text-[clamp(1.125rem,2.3vw,1.35rem)] font-bold text-[#2D3B22]"
               >
-                تكلّم / قل شيئاً
+                تكلم / قل شيئاً
               </h2>
               <p className="text-xs text-[#5A6552] mt-0.5">
                 Speak freely in Arabic about any story, news, or daily thought — get gentle, practical feedback without nitpicking.
@@ -3111,7 +4200,7 @@ export function ListeningPronunciationView({
               <span>How to Speak</span>
               <span aria-hidden="true">·</span>
               <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                كيف تتحدّث؟
+                كيف تتحدث؟
               </span>
             </button>
           </div>
@@ -3285,7 +4374,7 @@ export function ListeningPronunciationView({
                   className="inline-flex min-h-[52px] items-center gap-3 rounded-2xl bg-[#2D3B22] px-7 py-3.5 text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors shadow-md cursor-pointer touch-manipulation"
                 >
                   <Mic className="h-5 w-5" aria-hidden="true" />
-                  <span className="font-arabic-cairo text-base">تكلّم / قل شيئاً</span>
+                  <span className="font-arabic-cairo text-base">تكلم / قل شيئاً</span>
                   <span className="text-xs font-normal text-[#DCE5D3]">Start Speaking</span>
                 </button>
               ) : (

@@ -70,8 +70,8 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             <div className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl border border-[#DCE5D3] bg-white p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22] leading-tight">
-                    تثبيت تطبيق قَلَم
+                  <p dir="rtl" lang="ar" className="font-arabic-cairo text-xl font-bold text-[#2D3B22] leading-tight">
+                    تثبيت تطبيق قلم
                   </p>
                   <h3 id="ios-install-title" className="font-display text-lg font-bold text-[#1F2718]">
                     Install on iPhone / iPad
@@ -112,7 +112,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
               </ol>
 
               <p dir="rtl" lang="ar" className="font-arabic-cairo rounded-xl bg-[#FAFBF8] border border-[#DCE5D3] px-3.5 py-2.5 text-xs text-[#3F4A37] leading-relaxed">
-                اضغط على زر المشاركة في Safari ثم اختر <strong className="text-[#2D3B22]">إضافة إلى الشاشة الرئيسية</strong> لفتح قَلَم كتطبيق مستقل.
+                اضغط على زر المشاركة في Safari ثم اختر <strong className="text-[#2D3B22]">إضافة إلى الشاشة الرئيسية</strong> لفتح قلم كتطبيق مستقل.
               </p>
 
               <button
@@ -120,7 +120,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
                 onClick={() => setShowIOSGuide(false)}
                 className="w-full min-h-[44px] rounded-xl bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] py-2.5 text-sm font-semibold text-white hover:brightness-110 transition-all cursor-pointer"
               >
-                Got it · حسنًا
+                Got it · حسناً
               </button>
             </div>
           </div>

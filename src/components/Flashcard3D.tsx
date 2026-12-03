@@ -66,6 +66,7 @@ export function Flashcard3D({
   const [internalFlipped, setInternalFlipped] = useState(false);
   const [speakingKey, setSpeakingKey] = useState<'word' | number | null>(null);
   const [speakingPhase, setSpeakingPhase] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [isDeleting, setIsDeleting] = useState(false);
   const touchStartRef = useRef<{ x: number; y: number; ignored: boolean } | null>(null);
   const suppressNextClickRef = useRef(false);
 
@@ -75,6 +76,7 @@ export function Flashcard3D({
   useEffect(() => {
     setSpeakingKey(null);
     setSpeakingPhase('idle');
+    setIsDeleting(false);
   }, [card.id]);
 
   useEffect(() => {
@@ -210,9 +212,15 @@ export function Flashcard3D({
     }
   };
 
-  const handleRemove = (e: MouseEvent) => {
+  const handleRemove = async (e: MouseEvent) => {
     e.stopPropagation();
-    onDelete?.(card.id);
+    if (isDeleting || !onDelete) return;
+    setIsDeleting(true);
+    try {
+      await Promise.resolve(onDelete(card.id));
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handlePrevClick = (e: MouseEvent) => {
@@ -611,12 +619,17 @@ export function Flashcard3D({
               </span>
               <button
                 type="button"
-                onClick={handleRemove}
+                disabled={isDeleting}
+                onClick={(e) => void handleRemove(e)}
                 aria-label={`Remove ${card.wordWithTashkeel} from vocabulary`}
-                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-[#6B7861] hover:bg-[#FEF2E8] hover:text-[#C2410C] transition-colors cursor-pointer touch-manipulation whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-[#6B7861] hover:bg-[#FEF2E8] hover:text-[#C2410C] disabled:opacity-55 transition-colors cursor-pointer touch-manipulation whitespace-nowrap shrink-0"
               >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Remove</span>
+                {isDeleting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{isDeleting ? 'Removing...' : 'Remove'}</span>
               </button>
             </div>
           )}

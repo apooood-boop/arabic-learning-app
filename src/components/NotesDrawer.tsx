@@ -129,9 +129,13 @@ export function NotesDrawer({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
 
   const savedTimerRef = useRef<number | null>(null);
   const wasOpenRef = useRef(false);
+  const dragStartYRef = useRef<number | null>(null);
+  const dragStartTimeRef = useRef<number>(0);
 
   useEffect(() => {
     return () => {
@@ -217,6 +221,9 @@ export function NotesDrawer({
       setSuccessMessage(null);
       setError(null);
       setConfirmDeleteId(null);
+      setDragOffsetY(0);
+      setIsDraggingSheet(false);
+      dragStartYRef.current = null;
     }
     wasOpenRef.current = isOpen;
   }, [isOpen, activeContext, sortedNotes]);
@@ -357,7 +364,6 @@ export function NotesDrawer({
     setDeletingId(noteId);
     setError(null);
     try {
-      const remainingNotes = sortedNotes.filter((n) => n.id !== noteId);
       const result = await onDeleteNote(noteId);
       if (result && !result.ok) {
         setError(
@@ -366,6 +372,7 @@ export function NotesDrawer({
         return;
       }
 
+      const remainingNotes = sortedNotes.filter((n) => n.id !== noteId);
       if (editingId === noteId) {
         setEditingId(null);
         setTitle('');
@@ -393,9 +400,50 @@ export function NotesDrawer({
     }
   };
 
+  const handleSheetTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (e.touches.length !== 1) return;
+    if ((e.target as HTMLElement | null)?.closest('button, input, textarea, a')) return;
+    dragStartYRef.current = e.touches[0].clientY;
+    dragStartTimeRef.current = Date.now();
+  };
+
+  const handleSheetTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    if (dragStartYRef.current === null || e.touches.length !== 1) return;
+    const delta = e.touches[0].clientY - dragStartYRef.current;
+    if (delta > 6) {
+      setIsDraggingSheet(true);
+      setDragOffsetY(Math.min(delta, 420));
+    } else if (isDraggingSheet) {
+      setDragOffsetY(0);
+    }
+  };
+
+  const handleSheetTouchEnd = () => {
+    if (dragStartYRef.current === null) return;
+    const elapsed = Math.max(1, Date.now() - dragStartTimeRef.current);
+    const velocity = dragOffsetY / elapsed;
+    const shouldClose = dragOffsetY > 90 || (dragOffsetY > 40 && velocity > 0.45);
+    dragStartYRef.current = null;
+    setIsDraggingSheet(false);
+    setDragOffsetY(0);
+    if (shouldClose) {
+      onClose();
+    }
+  };
+
+  const handleMobileBackToList = () => {
+    setError(null);
+    setConfirmDeleteId(null);
+    setEditingId(null);
+    if (sortedNotes.length > 0) {
+      setPaneMode('read');
+    }
+    setMobileView('list');
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#182111]/55 backdrop-blur-[2px] md:p-6"
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#182111]/55 backdrop-blur-[2px] p-3 pt-10 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-5 md:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="notes-drawer-title"
@@ -403,9 +451,37 @@ export function NotesDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <section className="flex h-[94dvh] md:h-[min(86dvh,780px)] w-full max-w-5xl flex-col overflow-hidden rounded-t-3xl md:rounded-2xl border border-[#2D3B22]/25 bg-[#FAFBF8] shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:pt-0 md:pb-0">
+      <section
+        style={
+          dragOffsetY > 0 || isDraggingSheet
+            ? {
+                transform: `translateY(${dragOffsetY}px)`,
+                transition: isDraggingSheet ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }
+            : undefined
+        }
+        className="flex h-[min(84dvh,680px)] md:h-[min(86dvh,780px)] w-full max-w-5xl flex-col overflow-hidden rounded-3xl md:rounded-2xl border border-[#2D3B22]/25 bg-[#FAFBF8] shadow-2xl transition-transform duration-200"
+      >
+        {/* Mobile Swipe-Down Handle */}
+        <div
+          onTouchStart={handleSheetTouchStart}
+          onTouchMove={handleSheetTouchMove}
+          onTouchEnd={handleSheetTouchEnd}
+          onTouchCancel={handleSheetTouchEnd}
+          className="md:hidden flex flex-col items-center justify-center bg-[#24301B] pt-2.5 pb-1 cursor-grab active:cursor-grabbing touch-none shrink-0"
+          aria-hidden="true"
+        >
+          <span className="h-1.5 w-11 rounded-full bg-[#DCE5D3]/50" />
+        </div>
+
         {/* Top Olive Bar */}
-        <header className="flex items-center justify-between gap-3 bg-gradient-to-r from-[#24301B] via-[#2D3B22] to-[#3B4D2B] px-4 sm:px-6 py-3.5 text-[#FAFBF8] shrink-0">
+        <header
+          onTouchStart={handleSheetTouchStart}
+          onTouchMove={handleSheetTouchMove}
+          onTouchEnd={handleSheetTouchEnd}
+          onTouchCancel={handleSheetTouchEnd}
+          className="flex items-center justify-between gap-3 bg-gradient-to-r from-[#24301B] via-[#2D3B22] to-[#3B4D2B] px-4 sm:px-6 py-3 md:py-3.5 text-[#FAFBF8] shrink-0 touch-pan-x"
+        >
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#16200F]/80 border border-[#FACC15]/30 text-[#FACC15]">
               <NotebookPen className="h-5 w-5" aria-hidden="true" />
@@ -457,11 +533,11 @@ export function NotesDrawer({
 
         {/* Master-Detail Split Body */}
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[minmax(280px,340px)_1fr]">
-          {/* LEFT PANE: Persistent List on Desktop, Fullscreen List on Mobile */}
+          {/* LEFT PANE: Persistent List on Desktop, Smooth Mobile List View */}
           <aside
             aria-label="Saved study notes list"
             className={`min-h-0 flex-col border-b md:border-b-0 md:border-r border-[#DCE5D3] bg-[#F4F7EF] ${
-              mobileView === 'list' ? 'flex' : 'hidden md:flex'
+              mobileView === 'list' ? 'flex max-md:animate-card-prev' : 'hidden md:flex'
             }`}
           >
             {/* List Controls */}
@@ -621,7 +697,7 @@ export function NotesDrawer({
           <main
             aria-label="Note details and editor"
             className={`min-h-0 flex-col bg-[#FAFBF8] ${
-              mobileView === 'detail' ? 'flex' : 'hidden md:flex'
+              mobileView === 'detail' ? 'flex max-md:animate-card-next' : 'hidden md:flex'
             }`}
           >
             {/* Status Banners */}
@@ -640,13 +716,23 @@ export function NotesDrawer({
                 {error && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2 rounded-xl border border-orange-300 bg-[#FEF2E8] px-3.5 py-2 text-xs font-medium text-[#9A3412]"
+                    className="flex items-start justify-between gap-2 rounded-xl border border-orange-300 bg-[#FEF2E8] px-3.5 py-2 text-xs font-medium text-[#9A3412]"
                   >
-                    <AlertCircle
-                      className="mt-0.5 h-4 w-4 shrink-0 text-[#C2410C]"
-                      aria-hidden="true"
-                    />
-                    <span>{error}</span>
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertCircle
+                        className="mt-0.5 h-4 w-4 shrink-0 text-[#C2410C]"
+                        aria-hidden="true"
+                      />
+                      <span dir="auto" className="leading-relaxed">{error}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setError(null)}
+                      aria-label="Dismiss error"
+                      className="rounded-md p-0.5 text-[#9A3412] hover:bg-orange-200/50 cursor-pointer shrink-0"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                   </div>
                 )}
               </div>
@@ -940,6 +1026,39 @@ export function NotesDrawer({
             )}
           </main>
         </div>
+
+        {/* One-Handed Mobile Bottom Action Bar */}
+        <footer className="md:hidden flex items-center justify-between gap-2.5 border-t border-[#DCE5D3] bg-white/95 backdrop-blur-xs px-3.5 py-2.5 shrink-0">
+          {mobileView === 'detail' ? (
+            <button
+              type="button"
+              onClick={handleMobileBackToList}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#DCE5D3] bg-[#F4F7EF] px-4 py-2 text-xs font-bold text-[#2D3B22] active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer touch-manipulation"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="font-arabic-cairo">العودة للقائمة</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleStartNewNote}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer touch-manipulation shadow-xs"
+            >
+              <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="font-arabic-cairo">ملاحظة جديدة</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close My Notes"
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-2 text-xs font-bold text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
+          >
+            <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="font-arabic-cairo">إغلاق</span>
+          </button>
+        </footer>
       </section>
     </div>
   );

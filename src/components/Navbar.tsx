@@ -37,9 +37,9 @@ const NAVBAR_LEVEL_META: Array<{
   en: string;
   descAr: string;
 }> = [
-  { level: 'beginner', ar: 'مبتدئ', en: 'Beginner', descAr: 'نصوصٌ مبسّطةٌ ومفرداتٌ يوميّةٌ' },
-  { level: 'intermediate', ar: 'متوسط', en: 'Intermediate', descAr: 'نصوصٌ ثقافيّةٌ وتراكيبُ متوسّطةٌ' },
-  { level: 'advanced', ar: 'متقدم', en: 'Advanced', descAr: 'نصوصٌ أدبيّةٌ وبلاغيّةٌ معمّقةٌ' },
+  { level: 'beginner', ar: 'مبتدئ', en: 'Beginner', descAr: 'نصوص مبسطة ومفردات يومية' },
+  { level: 'intermediate', ar: 'متوسط', en: 'Intermediate', descAr: 'نصوص ثقافية وتراكيب متوسطة' },
+  { level: 'advanced', ar: 'متقدم', en: 'Advanced', descAr: 'نصوص أدبية وبلاغية معمقة' },
 ];
 
 interface NavbarProps {
@@ -301,7 +301,7 @@ export function Navbar({
               lang="ar"
               className="hidden sm:inline font-arabic-scheherazade text-2xl font-bold text-[#E8B948] leading-none"
             >
-              قَلَم
+              قلم
             </span>
             <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-white">
               Qalam
@@ -575,7 +575,7 @@ export function Navbar({
                           {isGoalReached ? (
                             <span className="inline-flex items-center gap-1 font-semibold text-[#2D3B22]">
                               <CheckCircle2 className="h-3 w-3 text-[#D4A338]" aria-hidden="true" />
-                              <span>أحسنتَ! أنجزتَ هدفكَ اليوميَّ</span>
+                              <span>أحسنت! أنجزت هدفك اليومي</span>
                             </span>
                           ) : (
                             <span>
@@ -964,7 +964,7 @@ export function Navbar({
               lang="ar"
               className="font-arabic-scheherazade text-xl sm:text-2xl font-bold text-[#FACC15] leading-none"
             >
-              قَلَم
+              قلم
             </span>
             <span className="hidden sm:inline font-display text-lg font-bold tracking-tight text-white">
               Qalam
@@ -1176,7 +1176,7 @@ export function Navbar({
             <div className="flex items-center justify-between border-b border-white/10 pb-2 px-1">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#FEF08A]">
                 <LayoutGrid className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span className="font-arabic-cairo">التنقّل السريع</span>
+                <span className="font-arabic-cairo">التنقل السريع</span>
                 <span className="text-[#DCE5D3]/75 font-sans">· Quick Menu</span>
               </div>
               <button

@@ -836,8 +836,8 @@ export function QuizMode({
         </div>
 
         <div className="space-y-1.5">
-          <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22]">
-            أَحْسَنْتَ! اِنْتَهَتِ الجَوْلَةُ
+          <p dir="rtl" lang="ar" className="font-arabic-cairo text-xl font-bold text-[#2D3B22]">
+            أحسنت! انتهت الجولة
           </p>
           <h2 className="font-display text-2xl font-bold text-[#1F2718]">
             Quiz Mode Complete
@@ -945,8 +945,8 @@ export function QuizMode({
             <Flame className="h-6 w-6 text-[#D4A338]" aria-hidden="true" />
           </div>
           <div className="space-y-2">
-            <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22]">
-              لا تُوجَدُ كَلِمَاتٌ صَعْبَةٌ حَالِيًّا
+            <p dir="rtl" lang="ar" className="font-arabic-cairo text-xl font-bold text-[#2D3B22]">
+              لا توجد كلمات صعبة حالياً
             </p>
             <h2 className="font-display text-xl font-bold text-[#1F2718]">
               No Words Marked as Difficult Yet
@@ -1531,7 +1531,7 @@ export function QuizMode({
                 <>
                   <CheckCircle2 className="h-4 w-4 text-[#2D3B22] shrink-0" aria-hidden="true" />
                   <span>
-                    Correct! · إِجَابَةٌ صَحِيحَةٌ
+                    Correct! · إجابة صحيحة
                     {currentQuestion.kind === 'fill_blank' && (
                       <span dir="rtl" lang="ar" className="font-arabic-scheherazade text-base mr-1.5 ml-1.5">
                         ({currentQuestion.fillBlank.expectedArabic})
@@ -1832,8 +1832,8 @@ export function SpeedMatchGame({
             <Zap className="h-6 w-6 text-[#D4A338]" aria-hidden="true" />
           </div>
           <div className="space-y-1">
-            <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22]">
-              سُرْعَةٌ رَائِعَةٌ!
+            <p dir="rtl" lang="ar" className="font-arabic-cairo text-xl font-bold text-[#2D3B22]">
+              سرعة رائعة!
             </p>
             <h2 className="font-display text-2xl font-bold text-[#1F2718]">
               All Pairs Matched

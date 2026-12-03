@@ -364,93 +364,108 @@ export function PracticeMode({
           </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-4 border-b border-[#DCE5D3] pb-5">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="flex items-baseline gap-2.5">
-                <h1 className="font-display text-3xl font-bold tracking-tight text-[#1F2718]">
-                  Practice Arena
-                </h1>
-                <span dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22]">
-                  أَلْعَابُ التَّعَلُّمِ
-                </span>
-              </div>
-              <p className="text-xs text-[#5A6552] mt-1">
-                {scope === 'hard'
-                  ? 'Focused review of words you marked as Difficult / Hard while studying.'
-                  : 'Smart Spaced Repetition (SRS) prioritizes Hard cards first, paired with Quizzes and Speed Match.'}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {onOpenNotes && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenNotes({
-                      type: 'vocab',
-                      label:
-                        gameMode === 'classic' && currentCard
-                          ? `كلمة: ${stripTashkeel(currentCard.wordWithTashkeel)}`
-                          : 'التدريب · Practice Arena',
-                      refId: gameMode === 'classic' && currentCard ? currentCard.id : undefined,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#FBF3DC]/70 shadow-2xs transition-colors cursor-pointer"
-                >
-                  <NotebookPen className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                  <span className="font-arabic-cairo">ملاحظاتي</span>
-                  <span>· Notes</span>
-                  {notesCount > 0 && (
-                    <span className="font-mono text-[11px] tabular-nums text-[#9A6F14]">
-                      ({notesCount})
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {(gameMode === 'classic' || gameMode === 'quiz') && (
-                <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1 shadow-2xs">
-                  <button
-                    type="button"
-                    onClick={() => resetSession('all')}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      scope === 'all'
-                        ? 'bg-[#2D3B22] text-white'
-                        : 'text-[#5A6552] hover:text-[#1F2718]'
-                    }`}
-                  >
-                    All Cards ({cards.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => resetSession('hard')}
-                    className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      scope === 'hard'
-                        ? 'bg-[#C2410C] text-white'
-                        : 'text-[#5A6552] hover:text-[#1F2718]'
-                    }`}
-                  >
-                    <Flame
-                      className={`h-3 w-3 ${scope === 'hard' ? 'text-white' : 'text-[#C2410C]'}`}
-                      aria-hidden="true"
-                    />
-                    <span>Difficult / Hard ({hardCount})</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={dueOrHardCount === 0}
-                    onClick={() => resetSession('needs_review')}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-45 whitespace-nowrap cursor-pointer ${
-                      scope === 'needs_review'
-                        ? 'bg-[#D4A338] text-[#1F2718]'
-                        : 'text-[#5A6552] hover:text-[#1F2718]'
-                    }`}
-                  >
-                    Due / Review ({dueOrHardCount})
-                  </button>
+        <div className="space-y-4">
+          <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-2 max-w-2xl min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
+                  <Layers className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                  <span>Practice Studio</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums text-[#DCE5D3]">
+                    {cards.length} Cards
+                  </span>
                 </div>
-              )}
+
+                <div className="flex flex-wrap items-baseline gap-2.5 sm:gap-3 min-w-0">
+                  <h1
+                    dir="rtl"
+                    lang="ar"
+                    className="font-arabic-cairo text-[clamp(1.375rem,3vw,2rem)] font-bold text-[#FACC15] leading-[1.35]"
+                  >
+                    ألعاب التعلم
+                  </h1>
+                  <span className="font-display text-[clamp(1.05rem,2vw,1.35rem)] font-semibold text-white">
+                    Practice Arena
+                  </span>
+                </div>
+
+                <p className="text-xs sm:text-sm text-[#DCE5D3] leading-relaxed">
+                  {scope === 'hard'
+                    ? 'Focused review of words you marked as Difficult / Hard while studying.'
+                    : 'Smart Spaced Repetition (SRS) prioritizes Hard cards first, paired with Quizzes and Speed Match.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {onOpenNotes && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenNotes({
+                        type: 'vocab',
+                        label:
+                          gameMode === 'classic' && currentCard
+                            ? `كلمة: ${stripTashkeel(currentCard.wordWithTashkeel)}`
+                            : 'التدريب · Practice Arena',
+                        refId: gameMode === 'classic' && currentCard ? currentCard.id : undefined,
+                      })
+                    }
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
+                  >
+                    <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                    <span className="font-arabic-cairo">ملاحظاتي</span>
+                    {notesCount > 0 && (
+                      <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
+                        ({notesCount})
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {(gameMode === 'classic' || gameMode === 'quiz') && (
+                  <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/15 bg-[#16200F]/80 p-1">
+                    <button
+                      type="button"
+                      onClick={() => resetSession('all')}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        scope === 'all'
+                          ? 'bg-[#FACC15] text-[#1F2718] font-bold'
+                          : 'text-[#DCE5D3] hover:text-white'
+                      }`}
+                    >
+                      All Cards ({cards.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => resetSession('hard')}
+                      className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        scope === 'hard'
+                          ? 'bg-[#C2410C] text-white'
+                          : 'text-[#DCE5D3] hover:text-white'
+                      }`}
+                    >
+                      <Flame
+                        className={`h-3 w-3 ${scope === 'hard' ? 'text-white' : 'text-[#FACC15]'}`}
+                        aria-hidden="true"
+                      />
+                      <span>Difficult / Hard ({hardCount})</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={dueOrHardCount === 0}
+                      onClick={() => resetSession('needs_review')}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-45 whitespace-nowrap cursor-pointer ${
+                        scope === 'needs_review'
+                          ? 'bg-[#FACC15] text-[#1F2718] font-bold'
+                          : 'text-[#DCE5D3] hover:text-white'
+                      }`}
+                    >
+                      Due / Review ({dueOrHardCount})
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -541,9 +556,9 @@ export function PracticeMode({
                 <p
                   dir="rtl"
                   lang="ar"
-                  className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22]"
+                  className="font-arabic-cairo text-xl font-bold text-[#2D3B22]"
                 >
-                  لا تُوجَدُ كَلِمَاتٌ صَعْبَةٌ حَالِيًّا
+                  لا توجد كلمات صعبة حالياً
                 </p>
                 <h2 className="font-display text-2xl font-bold text-[#1F2718]">
                   No Words Marked as Difficult Yet

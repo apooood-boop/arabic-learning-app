@@ -39,6 +39,29 @@ export interface VocabCloudSyncResult {
   error?: string;
 }
 
+function isSupabaseNetworkError(err: unknown): boolean {
+  if (!err) return false;
+  const msg =
+    typeof err === 'string'
+      ? err
+      : typeof err === 'object' && 'message' in err
+        ? String((err as { message?: unknown }).message || '')
+        : String(err);
+  const details =
+    typeof err === 'object' && err && 'details' in err
+      ? String((err as { details?: unknown }).details || '')
+      : '';
+  const combined = `${msg} ${details}`.toLowerCase();
+  return (
+    combined.includes('failed to fetch') ||
+    combined.includes('networkerror') ||
+    combined.includes('load failed') ||
+    combined.includes('network request failed') ||
+    combined.includes('err_name_not_resolved') ||
+    combined.includes('err_connection')
+  );
+}
+
 type CloudUserRef = Pick<AuthUser, 'id' | 'name' | 'email' | 'role' | 'isGuest'> | string | null;
 
 async function resolveCloudProfileUserId(
@@ -143,7 +166,8 @@ async function resolveCloudProfileUserId(
         return { userId: ensured.id };
       }
       if (ensureError) {
-        console.error(`[Qalam Supabase] Failed to ensure profile row for ${contextLabel}:`, ensureError);
+        const logFn = isSupabaseNetworkError(ensureError) ? console.warn : console.error;
+        logFn(`[Qalam Supabase] Failed to ensure profile row for ${contextLabel}:`, ensureError);
       }
     }
   } catch (err) {
@@ -391,7 +415,8 @@ export async function fetchVocabCardsFromCloud(
       .order('created_at', { ascending: false });
 
     if (error) {
-      console.error('[Qalam Supabase] Failed to fetch vocabulary_cards:', error);
+      const logFn = isSupabaseNetworkError(error) ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to fetch vocabulary_cards:', error);
       return null;
     }
     if (!Array.isArray(data)) return null;
@@ -424,7 +449,8 @@ export async function fetchVocabCardsFromCloud(
       };
     });
   } catch (err) {
-    console.error('[Qalam Supabase] Exception fetching vocabulary_cards:', err);
+    const logFn = isSupabaseNetworkError(err) ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception fetching vocabulary_cards:', err);
     return null;
   }
 }
@@ -510,7 +536,9 @@ export async function upsertVocabCardsToCloudWithResult(
     }
 
     if (error) {
-      console.error('[Qalam Supabase] Error saving vocab cards to vocabulary_cards:', {
+      const isNetErr = isSupabaseNetworkError(error);
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Error saving vocab cards to vocabulary_cards:', {
         code: error.code,
         message: error.message,
         details: error.details,
@@ -522,17 +550,25 @@ export async function upsertVocabCardsToCloudWithResult(
         ok: false,
         syncedCount: 0,
         userId: resolved.userId,
-        error: error.message || 'Failed to sync flashcards to Supabase.',
+        error: isNetErr
+          ? 'Could not reach Supabase right now (network/CORS or paused project). Flashcards are saved locally.'
+          : error.message || 'Failed to sync flashcards to Supabase.',
       };
     }
     return { ok: true, syncedCount: rows.length, userId: resolved.userId };
   } catch (err) {
-    console.error('[Qalam Supabase] Exception saving vocab cards to vocabulary_cards:', err);
+    const isNetErr = isSupabaseNetworkError(err);
+    const logFn = isNetErr ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception saving vocab cards to vocabulary_cards:', err);
     return {
       ok: false,
       syncedCount: 0,
       userId: resolved.userId,
-      error: err instanceof Error ? err.message : 'Unexpected error syncing flashcards to Supabase.',
+      error: isNetErr
+        ? 'Could not reach Supabase right now (network/CORS or paused project). Flashcards are saved locally.'
+        : err instanceof Error
+          ? err.message
+          : 'Unexpected error syncing flashcards to Supabase.',
     };
   }
 }
@@ -548,13 +584,29 @@ export async function upsertVocabCardsToCloud(
 export async function deleteVocabCardFromCloud(
   user: Pick<AuthUser, 'id' | 'name' | 'email' | 'role' | 'isGuest'> | string,
   cardId: string
-): Promise<boolean> {
+): Promise<VocabCloudSyncResult> {
   const client = getSupabaseClient();
   const userId = typeof user === 'string' ? user : user?.id;
-  if (!client || !userId || userId === 'guest-demo') return false;
+  if (!client || !userId || userId === 'guest-demo') {
+    return {
+      ok: false,
+      syncedCount: 0,
+      error: 'Cloud deletion skipped (offline or guest mode).',
+    };
+  }
 
   const resolved = await resolveCloudProfileUserId(client, user, 'vocabulary_cards');
-  if (!resolved.userId) return false;
+  if (!resolved.userId) {
+    console.error(
+      '[Qalam Supabase] Cannot delete vocabulary_card:',
+      resolved.error || 'No authenticated user.'
+    );
+    return {
+      ok: false,
+      syncedCount: 0,
+      error: resolved.error || 'No authenticated user found.',
+    };
+  }
 
   try {
     const { error } = await client
@@ -564,13 +616,61 @@ export async function deleteVocabCardFromCloud(
       .eq('user_id', resolved.userId);
 
     if (error) {
-      console.error('[Qalam Supabase] Failed to delete vocabulary_card:', error);
-      return false;
+      const isNetErr = isSupabaseNetworkError(error);
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to delete vocabulary_card:', error);
+      return {
+        ok: false,
+        syncedCount: 0,
+        error: isNetErr
+          ? 'Could not reach Supabase right now (network/CORS or paused project). · تعذر الوصول إلى قاعدة البيانات لحذف البطاقة.'
+          : error.message || 'Failed to delete flashcard from Supabase. · تعذر حذف البطاقة من قاعدة البيانات.',
+      };
     }
-    return true;
+
+    const { data: remaining, error: verifyError } = await client
+      .from(TABLE_VOCAB_CARDS)
+      .select('id')
+      .eq('id', cardId)
+      .eq('user_id', resolved.userId)
+      .maybeSingle();
+
+    if (verifyError) {
+      const isNetErr = isSupabaseNetworkError(verifyError);
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to verify vocabulary_card deletion:', verifyError);
+      return {
+        ok: false,
+        syncedCount: 0,
+        error: isNetErr
+          ? 'Could not verify flashcard deletion in Supabase (network error). · تعذر التحقق من حذف البطاقة.'
+          : verifyError.message || 'Failed to verify flashcard deletion in Supabase.',
+      };
+    }
+
+    if (remaining?.id) {
+      return {
+        ok: false,
+        syncedCount: 0,
+        error:
+          'Flashcard could not be deleted from Supabase (permission mismatch). · تعذر حذف البطاقة نهائياً من قاعدة البيانات.',
+      };
+    }
+
+    return { ok: true, syncedCount: 1, userId: resolved.userId };
   } catch (err) {
-    console.error('[Qalam Supabase] Exception deleting vocabulary_card:', err);
-    return false;
+    const isNetErr = isSupabaseNetworkError(err);
+    const logFn = isNetErr ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception deleting vocabulary_card:', err);
+    return {
+      ok: false,
+      syncedCount: 0,
+      error: isNetErr
+        ? 'Could not reach Supabase right now (network/CORS or paused project). · تعذر الوصول إلى قاعدة البيانات لحذف البطاقة.'
+        : err instanceof Error
+          ? err.message
+          : 'Unexpected error deleting flashcard.',
+    };
   }
 }
 
@@ -596,7 +696,8 @@ export async function fetchStudyNotesFromCloud(
       .order('updated_at', { ascending: false });
 
     if (error) {
-      console.error('[Qalam Supabase] Failed to fetch study_notes:', error);
+      const logFn = isSupabaseNetworkError(error) ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to fetch study_notes:', error);
       return null;
     }
     if (!Array.isArray(data)) return null;
@@ -610,7 +711,8 @@ export async function fetchStudyNotesFromCloud(
       updatedAt: Number(row.updated_at) || Date.now(),
     }));
   } catch (err) {
-    console.error('[Qalam Supabase] Exception fetching study_notes:', err);
+    const logFn = isSupabaseNetworkError(err) ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception fetching study_notes:', err);
     return null;
   }
 }
@@ -661,7 +763,9 @@ export async function upsertStudyNoteToCloud(
       .maybeSingle();
 
     if (error) {
-      console.error('[Qalam Supabase] Failed to save study note to study_notes:', {
+      const isNetErr = isSupabaseNetworkError(error);
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to save study note to study_notes:', {
         code: error.code,
         message: error.message,
         details: error.details,
@@ -671,16 +775,24 @@ export async function upsertStudyNoteToCloud(
       });
       return {
         ok: false,
-        error: error.message || 'Failed to save study note to Supabase.',
+        error: isNetErr
+          ? 'Could not reach Supabase right now (network/CORS or paused project). Note saved locally.'
+          : error.message || 'Failed to save study note to Supabase.',
       };
     }
 
     return { ok: true, userId: data?.user_id || resolved.userId };
   } catch (err) {
-    console.error('[Qalam Supabase] Exception saving study note to study_notes:', err);
+    const isNetErr = isSupabaseNetworkError(err);
+    const logFn = isNetErr ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception saving study note to study_notes:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Unexpected error saving study note to Supabase.',
+      error: isNetErr
+        ? 'Could not reach Supabase right now (network/CORS or paused project). Note saved locally.'
+        : err instanceof Error
+          ? err.message
+          : 'Unexpected error saving study note to Supabase.',
     };
   }
 }
@@ -715,7 +827,8 @@ export async function upsertStudyNotesToCloud(
   try {
     const { error } = await client.from(TABLE_STUDY_NOTES).upsert(rows, { onConflict: 'id' });
     if (error) {
-      console.error('[Qalam Supabase] Error syncing study_notes to cloud:', {
+      const logFn = isSupabaseNetworkError(error) ? console.warn : console.error;
+      logFn('[Qalam Supabase] Error syncing study_notes to cloud:', {
         code: error.code,
         message: error.message,
         details: error.details,
@@ -725,7 +838,8 @@ export async function upsertStudyNotesToCloud(
     }
     return true;
   } catch (err) {
-    console.error('[Qalam Supabase] Exception syncing study_notes to cloud:', err);
+    const logFn = isSupabaseNetworkError(err) ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception syncing study_notes to cloud:', err);
     return false;
   }
 }
@@ -754,15 +868,56 @@ export async function deleteStudyNoteFromCloud(
       .eq('user_id', resolved.userId);
 
     if (error) {
-      console.error('[Qalam Supabase] Failed to delete note from study_notes:', error);
-      return { ok: false, error: error.message || 'Failed to delete note from Supabase.' };
+      const isNetErr = isSupabaseNetworkError(error);
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to delete note from study_notes:', error);
+      return {
+        ok: false,
+        error: isNetErr
+          ? 'Could not reach Supabase right now (network/CORS or paused project). · تعذر الوصول إلى قاعدة البيانات لحذف الملاحظة.'
+          : error.message || 'Failed to delete note from Supabase. · تعذر حذف الملاحظة من قاعدة البيانات.',
+      };
     }
+
+    const { data: remaining, error: verifyError } = await client
+      .from(TABLE_STUDY_NOTES)
+      .select('id')
+      .eq('id', noteId)
+      .eq('user_id', resolved.userId)
+      .maybeSingle();
+
+    if (verifyError) {
+      const isNetErr = isSupabaseNetworkError(verifyError);
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to verify study_notes deletion:', verifyError);
+      return {
+        ok: false,
+        error: isNetErr
+          ? 'Could not verify note deletion in Supabase (network error). · تعذر التحقق من حذف الملاحظة.'
+          : verifyError.message || 'Failed to verify note deletion in Supabase.',
+      };
+    }
+
+    if (remaining?.id) {
+      return {
+        ok: false,
+        error:
+          'Note could not be deleted from Supabase (permission mismatch). · تعذر حذف الملاحظة نهائياً من قاعدة البيانات.',
+      };
+    }
+
     return { ok: true, userId: resolved.userId };
   } catch (err) {
-    console.error('[Qalam Supabase] Exception deleting note from study_notes:', err);
+    const isNetErr = isSupabaseNetworkError(err);
+    const logFn = isNetErr ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception deleting note from study_notes:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Unexpected error deleting note.',
+      error: isNetErr
+        ? 'Could not reach Supabase right now (network/CORS or paused project). · تعذر الوصول إلى قاعدة البيانات لحذف الملاحظة.'
+        : err instanceof Error
+          ? err.message
+          : 'Unexpected error deleting note.',
     };
   }
 }
@@ -1173,7 +1328,8 @@ export async function fetchLessonsFromCloudDetailed(
     const { data, error } = await query;
 
     if (error) {
-      console.error('[Qalam Supabase] Failed to fetch lessons from lessons table:', {
+      const logFn = isSupabaseNetworkError(error) ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to fetch lessons from lessons table:', {
         code: error.code,
         message: error.message,
         details: error.details,
@@ -1183,7 +1339,9 @@ export async function fetchLessonsFromCloudDetailed(
         ok: false,
         lessons: [],
         resolvedUserId,
-        error: error.message || 'Failed to load lessons from Supabase.',
+        error: isSupabaseNetworkError(error)
+          ? 'Could not reach Supabase right now (network error). Using local lessons.'
+          : error.message || 'Failed to load lessons from Supabase.',
       };
     }
 
@@ -1194,12 +1352,17 @@ export async function fetchLessonsFromCloudDetailed(
     const mapped = data.map((row) => mapCloudRowToLesson(row as Record<string, unknown>));
     return { ok: true, lessons: mapped, resolvedUserId };
   } catch (err) {
-    console.error('[Qalam Supabase] Exception fetching lessons from lessons table:', err);
+    const logFn = isSupabaseNetworkError(err) ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception fetching lessons from lessons table:', err);
     return {
       ok: false,
       lessons: [],
       resolvedUserId,
-      error: err instanceof Error ? err.message : 'Unexpected error fetching lessons.',
+      error: isSupabaseNetworkError(err)
+        ? 'Could not reach Supabase right now (network error). Using local lessons.'
+        : err instanceof Error
+          ? err.message
+          : 'Unexpected error fetching lessons.',
     };
   }
 }
@@ -1314,8 +1477,13 @@ export async function upsertLessonsBatchToCloud(
       ({ data, error } = await attemptUpsert(useNumericCreatedAt, forceUuidIds));
     }
 
-    // Fallback when RLS (42501) blocks direct anon write: try server service-role proxy, then anonymous Supabase Auth
-    if (error && error.code === '42501') {
+    // Retry with author_id = null if profiles FK constraint (23503) rejects an uncreated profile ID
+    if (error && error.code === '23503') {
+      ({ data, error } = await attemptUpsert(useNumericCreatedAt, forceUuidIds, null));
+    }
+
+    // Fallback when RLS (42501) or browser network/CORS blocks direct write: try server service-role proxy, then anonymous Supabase Auth
+    if (error && (error.code === '42501' || isSupabaseNetworkError(error))) {
       try {
         const proxyRows = buildRows(useNumericCreatedAt, forceUuidIds);
         const proxyResp = await fetch('/api/lessons/cloud-upsert', {
@@ -1344,35 +1512,41 @@ export async function upsertLessonsBatchToCloud(
         // Server proxy unavailable or unconfigured; continue to auth fallback
       }
 
-      try {
-        const {
-          data: { session },
-        } = await client.auth.getSession();
-        if (!session) {
-          const { data: anonData, error: anonError } = await client.auth.signInAnonymously();
-          if (!anonError && anonData?.user?.id) {
-            ({ data, error } = await attemptUpsert(useNumericCreatedAt, forceUuidIds));
-            if (error && error.code === '42501') {
-              ({ data, error } = await attemptUpsert(
-                useNumericCreatedAt,
-                forceUuidIds,
-                anonData.user.id
-              ));
+      if (error.code === '42501') {
+        try {
+          const {
+            data: { session },
+          } = await client.auth.getSession();
+          if (!session) {
+            const { data: anonData, error: anonError } = await client.auth.signInAnonymously();
+            if (!anonError && anonData?.user?.id) {
+              ({ data, error } = await attemptUpsert(useNumericCreatedAt, forceUuidIds));
+              if (error && (error.code === '42501' || error.code === '23503')) {
+                ({ data, error } = await attemptUpsert(
+                  useNumericCreatedAt,
+                  forceUuidIds,
+                  anonData.user.id
+                ));
+              }
             }
           }
+        } catch {
+          // Anonymous auth not enabled on Supabase project
         }
-      } catch {
-        // Anonymous auth not enabled on Supabase project
       }
     }
 
     if (error) {
       const isRlsBlocked = error.code === '42501';
+      const isNetErr = isSupabaseNetworkError(error);
       const friendlyError = isRlsBlocked
         ? 'Supabase RLS policy blocked writing to "lessons" (code 42501). Run the lessons RLS SQL policy in Supabase SQL Editor (Admin → Diagnostics → Supabase SQL Schema → Copy lessons RLS Fix).'
-        : error.message || 'Failed to save lesson to Supabase.';
+        : isNetErr
+          ? 'Could not reach Supabase right now (network/CORS or paused project). Lessons are kept locally.'
+          : error.message || 'Failed to save lesson to Supabase.';
 
-      console.error('[Qalam Supabase] Failed to save lesson(s) to lessons table:', {
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to save lesson(s) to lessons table:', {
         code: error.code,
         message: error.message,
         details: error.details,
@@ -1399,12 +1573,18 @@ export async function upsertLessonsBatchToCloud(
       userId: resolvedUserId || undefined,
     };
   } catch (err) {
-    console.error('[Qalam Supabase] Exception saving lesson(s) to lessons table:', err);
+    const isNetErr = isSupabaseNetworkError(err);
+    const logFn = isNetErr ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception saving lesson(s) to lessons table:', err);
     return {
       ok: false,
       syncedCount: 0,
       userId: resolvedUserId || undefined,
-      error: err instanceof Error ? err.message : 'Unexpected error saving lessons to Supabase.',
+      error: isNetErr
+        ? 'Could not reach Supabase right now (network/CORS or paused project). Lessons are kept locally.'
+        : err instanceof Error
+          ? err.message
+          : 'Unexpected error saving lessons to Supabase.',
     };
   }
 }
@@ -1447,7 +1627,7 @@ async function deleteLessonByValidUuid(
     .eq('id', validUuid)
     .select('id');
 
-  if (error && error.code === '42501') {
+  if (error && (error.code === '42501' || isSupabaseNetworkError(error))) {
     try {
       const proxyResp = await fetch('/api/lessons/cloud-delete', {
         method: 'POST',
@@ -1471,22 +1651,24 @@ async function deleteLessonByValidUuid(
       // Continue to anonymous auth check
     }
 
-    try {
-      const {
-        data: { session },
-      } = await client.auth.getSession();
-      if (!session) {
-        const { data: anonData, error: anonError } = await client.auth.signInAnonymously();
-        if (!anonError && anonData?.user?.id) {
-          ({ data, error } = await client
-            .from(TABLE_LESSONS)
-            .delete()
-            .eq('id', validUuid)
-            .select('id'));
+    if (error.code === '42501') {
+      try {
+        const {
+          data: { session },
+        } = await client.auth.getSession();
+        if (!session) {
+          const { data: anonData, error: anonError } = await client.auth.signInAnonymously();
+          if (!anonError && anonData?.user?.id) {
+            ({ data, error } = await client
+              .from(TABLE_LESSONS)
+              .delete()
+              .eq('id', validUuid)
+              .select('id'));
+          }
         }
+      } catch {
+        // Ignore
       }
-    } catch {
-      // Ignore
     }
   }
 
@@ -1523,7 +1705,9 @@ export async function deleteLessonFromCloudWithResult(
 
       const { deletedCount, error } = await deleteLessonByValidUuid(client, deterministicUuid);
       if (error) {
-        console.error('[Qalam Supabase] Failed to delete deterministic UUID lesson row:', {
+        const isNetErr = isSupabaseNetworkError(error);
+        const logFn = isNetErr ? console.warn : console.error;
+        logFn('[Qalam Supabase] Failed to delete deterministic UUID lesson row:', {
           code: error.code,
           message: error.message,
           details: error.details,
@@ -1536,7 +1720,9 @@ export async function deleteLessonFromCloudWithResult(
           error:
             error.code === '42501'
               ? 'Supabase RLS policy blocked deleting from "lessons" (42501). Run the lessons RLS SQL policy in Admin → Diagnostics → Supabase SQL Schema.'
-              : error.message || 'Failed to delete lesson from Supabase.',
+              : isNetErr
+                ? 'Could not reach Supabase right now (network/CORS or paused project). Lesson removed locally.'
+                : error.message || 'Failed to delete lesson from Supabase.',
         };
       }
 
@@ -1549,7 +1735,9 @@ export async function deleteLessonFromCloudWithResult(
 
     const { deletedCount, error } = await deleteLessonByValidUuid(client, trimmedId);
     if (error) {
-      console.error('[Qalam Supabase] Failed to delete lesson from lessons table:', {
+      const isNetErr = isSupabaseNetworkError(error);
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to delete lesson from lessons table:', {
         code: error.code,
         message: error.message,
         details: error.details,
@@ -1561,16 +1749,24 @@ export async function deleteLessonFromCloudWithResult(
         error:
           error.code === '42501'
             ? 'Supabase RLS policy blocked deleting from "lessons" (42501). Run the lessons RLS SQL policy in Admin → Diagnostics → Supabase SQL Schema.'
-            : error.message || 'Failed to delete lesson from Supabase.',
+            : isNetErr
+              ? 'Could not reach Supabase right now (network/CORS or paused project). Lesson removed locally.'
+              : error.message || 'Failed to delete lesson from Supabase.',
       };
     }
 
     return { ok: true, deletedFromCloud: deletedCount > 0 };
   } catch (err) {
-    console.error('[Qalam Supabase] Exception deleting lesson from lessons table:', err);
+    const isNetErr = isSupabaseNetworkError(err);
+    const logFn = isNetErr ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception deleting lesson from lessons table:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Unexpected error deleting lesson.',
+      error: isNetErr
+        ? 'Could not reach Supabase right now (network/CORS or paused project). Lesson removed locally.'
+        : err instanceof Error
+          ? err.message
+          : 'Unexpected error deleting lesson.',
     };
   }
 }

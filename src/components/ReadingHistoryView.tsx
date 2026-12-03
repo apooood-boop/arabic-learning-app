@@ -320,21 +320,21 @@ function SwipeableHistoryItem({
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
-            {hasDistinctEn && (
-              <h2 className="font-display text-lg font-bold text-[#1F2718] group-hover:text-[#9A6F14] transition-colors">
-                {item.titleEn}
-              </h2>
-            )}
+          <div className="grid grid-cols-1 gap-2 lg:grid-cols-12 lg:items-baseline lg:gap-4">
             <h3
               dir="rtl"
               lang="ar"
-              className={`font-arabic-scheherazade text-2xl font-bold text-[#2D3B22] ${
-                hasDistinctEn ? 'text-right' : 'text-right w-full'
+              className={`font-arabic-scheherazade text-[clamp(1.2rem,2.3vw,1.5rem)] font-bold text-[#2D3B22] leading-[1.6] break-words ${
+                hasDistinctEn ? 'order-1 lg:order-2 lg:col-span-5 text-right' : 'lg:col-span-12 text-right'
               }`}
             >
               {applySmartPartialTashkeel(item.titleAr)}
             </h3>
+            {hasDistinctEn && (
+              <h2 className="order-2 lg:order-1 lg:col-span-7 font-display text-[clamp(1.02rem,1.8vw,1.15rem)] font-bold text-[#1F2718] leading-snug group-hover:text-[#9A6F14] transition-colors min-w-0">
+                {item.titleEn}
+              </h2>
+            )}
           </div>
 
           {/* Engagement details */}
@@ -474,46 +474,62 @@ export function ReadingHistoryView({
 
   return (
     <section className="space-y-7 animate-fade-slide-up">
-      {/* Header Row */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-b border-[#DCE5D3] pb-5">
-        <div className="space-y-1.5">
-          <div className="flex items-baseline gap-3">
-            <h1 className="font-display text-3xl font-bold tracking-tight text-[#1F2718]">
-              Reading History
-            </h1>
-            <span
-              dir="rtl"
-              lang="ar"
-              className="font-arabic-scheherazade text-3xl font-bold text-[#2D3B22] leading-normal"
-            >
-              سِجِلِّ القِرَاءَةِ
-            </span>
-          </div>
-          <p className="text-xs text-[#5A6552]">
-            Track reading engagement, word lookups, reading speed (WPM), audio playback, and comprehension quiz scores.
-          </p>
-        </div>
+      {/* Studio Banner */}
+      <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-2 max-w-2xl min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
+              <History className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+              <span>Reading Progress &amp; Speed</span>
+              {history.length > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums text-[#DCE5D3]">
+                    {history.length} {history.length === 1 ? 'lesson' : 'lessons'}
+                  </span>
+                </>
+              )}
+            </div>
 
-        {history.length > 0 && (
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={onClearHistory}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-xs font-semibold text-[#5A6552] hover:bg-[#FEF2E8] hover:text-[#C2410C] transition-colors cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Reset History</span>
-            </button>
-            <button
-              type="button"
-              onClick={onGoToLessons}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-4.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#3E522D] shadow-xs transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <BookOpen className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
-              <span>Browse Lessons</span>
-            </button>
+            <div className="flex flex-wrap items-baseline gap-2.5 sm:gap-3 min-w-0">
+              <h1
+                dir="rtl"
+                lang="ar"
+                className="font-arabic-cairo text-[clamp(1.375rem,3vw,2rem)] font-bold text-[#FACC15] leading-[1.35]"
+              >
+                سجل القراءة
+              </h1>
+              <span className="font-display text-[clamp(1.05rem,2vw,1.35rem)] font-semibold text-white">
+                Reading History
+              </span>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#DCE5D3] leading-relaxed">
+              Track reading engagement, word lookups, reading speed (WPM), audio playback, and comprehension quiz scores.
+            </p>
           </div>
-        )}
+
+          {history.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={onClearHistory}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-[#FEF08A]" aria-hidden="true" />
+                <span>Reset History</span>
+              </button>
+              <button
+                type="button"
+                onClick={onGoToLessons}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#FACC15] px-4 py-2 text-xs font-bold text-[#1F2718] hover:brightness-105 shadow-xs transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <BookOpen className="h-4 w-4" aria-hidden="true" />
+                <span>Browse Lessons</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Summary KPI Cards */}

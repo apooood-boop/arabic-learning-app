@@ -4,7 +4,9 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 const SUPABASE_URL = (
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) ||
   ''
-).trim();
+)
+  .trim()
+  .replace(/\/+$/, '');
 
 const SUPABASE_ANON_KEY = (
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) ||
@@ -93,21 +95,6 @@ export function getSupabaseConfigStatus(): SupabaseConfigStatus {
   }
 }
 
-function readActiveUserIdHeader(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem('qalam_active_user_v1');
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { id?: string; isGuest?: boolean };
-    if (parsed && !parsed.isGuest && typeof parsed.id === 'string' && parsed.id.trim()) {
-      return parsed.id.trim();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Detects whether the current URL contains Supabase Auth callback parameters
  * (email verification, password recovery, PKCE code, or auth error params).
@@ -161,19 +148,6 @@ export function getSupabaseClient(): SupabaseClient | null {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
-      },
-      global: {
-        fetch: (input, init) => {
-          const activeId = readActiveUserIdHeader();
-          if (!activeId) {
-            return fetch(input, init);
-          }
-          const headers = new Headers(init?.headers);
-          if (!headers.has('x-user-id')) {
-            headers.set('x-user-id', activeId);
-          }
-          return fetch(input, { ...init, headers });
-        },
       },
     });
 

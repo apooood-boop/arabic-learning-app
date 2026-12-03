@@ -9,6 +9,7 @@ import {
   Clock,
   Flame,
   GraduationCap,
+  History,
   Layers,
   LogIn,
   NotebookPen,
@@ -84,6 +85,7 @@ import {
   canUserViewPublishedLesson,
   deleteLessonFromCloudWithResult,
   deleteStudyNoteFromCloud,
+  deleteVocabCardFromCloud,
   fetchLessonsFromCloudDetailed,
   fetchStudyNotesFromCloud,
   fetchUserProgressFromCloud,
@@ -94,7 +96,7 @@ import {
   upsertStudyNotesToCloud,
   upsertStudyNoteToCloud,
   upsertUserProgressToCloud,
-  upsertVocabCardsToCloud,
+  upsertVocabCardsToCloudWithResult,
 } from './utils/supabaseSync';
 import {
   applySmartPartialTashkeel,
@@ -343,9 +345,75 @@ function migrateLegacyGuestStorage() {
 
 migrateLegacyGuestStorage();
 
+const DELETED_VOCAB_IDS_PREFIX = 'qalam_deleted_vocab_ids_v1';
+const DELETED_NOTE_IDS_PREFIX = 'qalam_deleted_note_ids_v1';
+const SYNCED_VOCAB_IDS_PREFIX = 'qalam_synced_vocab_ids_v1';
+const SYNCED_NOTE_IDS_PREFIX = 'qalam_synced_note_ids_v1';
+const STARTER_VOCAB_IDS = new Set(STARTER_VOCAB_CARDS.map((card) => card.id));
+
+function readIdSetFromStorage(prefix: string, scope: string): Set<string> {
+  if (typeof window === 'undefined' || !scope) return new Set();
+  try {
+    const raw = window.localStorage.getItem(`${prefix}::${scope}`);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((item): item is string => typeof item === 'string' && item.length > 0))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function writeIdSetToStorage(prefix: string, scope: string, ids: Iterable<string>) {
+  if (typeof window === 'undefined' || !scope) return;
+  try {
+    const unique = Array.from(new Set(ids)).slice(-1000);
+    window.localStorage.setItem(`${prefix}::${scope}`, JSON.stringify(unique));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function addIdToStorageSet(prefix: string, scope: string, id: string) {
+  if (!id) return;
+  const current = readIdSetFromStorage(prefix, scope);
+  if (!current.has(id)) {
+    current.add(id);
+    writeIdSetToStorage(prefix, scope, current);
+  }
+}
+
+function removeIdFromStorageSet(prefix: string, scope: string, id: string) {
+  if (!id) return;
+  const current = readIdSetFromStorage(prefix, scope);
+  if (current.delete(id)) {
+    writeIdSetToStorage(prefix, scope, current);
+  }
+}
+
+function hasStoredKey(key: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(key) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function migrateGuestDataToAccount(targetUserId: string) {
   if (typeof window === 'undefined' || !targetUserId || targetUserId === 'guest-demo') return;
   try {
+    // Carry over tombstones so items deleted in guest mode stay deleted after signing in
+    for (const tombstonePrefix of [DELETED_VOCAB_IDS_PREFIX, DELETED_NOTE_IDS_PREFIX]) {
+      const guestIds = readIdSetFromStorage(tombstonePrefix, 'guest-demo');
+      if (guestIds.size > 0) {
+        const targetIds = readIdSetFromStorage(tombstonePrefix, targetUserId);
+        for (const id of guestIds) targetIds.add(id);
+        writeIdSetToStorage(tombstonePrefix, targetUserId, targetIds);
+      }
+    }
+
     const prefixes = [
       'qalam_vocab_cards_v2',
       'qalam_reading_history_v2',
@@ -466,6 +534,7 @@ export default function App() {
   const [apiNotice, setApiNotice] = useState<string | null>(null);
   const [audioToast, setAudioToast] = useState<string | null>(null);
   const [lessonToast, setLessonToast] = useState<{ ok: boolean; message: string } | null>(null);
+  const [vocabDeleteError, setVocabDeleteError] = useState<string | null>(null);
   const [vocabToast, setVocabToast] = useState<{
     wordAr: string;
     meaning: string;
@@ -724,7 +793,7 @@ export default function App() {
         setResolvedCloudUserId(res.resolvedUserId);
       }
       if (!res.ok) {
-        console.error('[Qalam Lessons] Failed to load lessons from Supabase:', res.error);
+        console.warn('[Qalam Lessons] Supabase lessons unavailable, using local lessons:', res.error);
         return;
       }
       if (res.lessons.length === 0) return;
@@ -792,12 +861,26 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser?.id]);
 
+  const vocabCardsRef = useRef(vocabCards);
+  vocabCardsRef.current = vocabCards;
+  const studyNotesRef = useRef(studyNotes);
+  studyNotesRef.current = studyNotes;
+  const cloudHydratedUserIdRef = useRef<string | null>(null);
+  const vocabAutoSyncTimerRef = useRef<number | null>(null);
+  const notesAutoSyncTimerRef = useRef<number | null>(null);
+  const skipNextVocabAutoSyncRef = useRef(false);
+  const skipNextNotesAutoSyncRef = useRef(false);
+
   // Bi-directional Supabase Cloud Data Sync for authenticated users
   useEffect(() => {
-    if (!currentUser || currentUser.isGuest || !isSupabaseConfigured()) return;
+    if (!currentUser || currentUser.isGuest || !isSupabaseConfigured()) {
+      cloudHydratedUserIdRef.current = null;
+      return;
+    }
     const userId = currentUser.id;
     const activeAccount = currentUser;
     let isMounted = true;
+    cloudHydratedUserIdRef.current = null;
 
     async function loadInitialCloudData() {
       try {
@@ -809,38 +892,90 @@ export default function App() {
 
         if (!isMounted) return;
 
-        if (cloudCards && cloudCards.length > 0) {
-          setVocabCards((local) => {
-            const map = new Map<string, VocabCard>();
-            for (const c of cloudCards) map.set(c.id, c);
-            for (const c of local) {
-              if (!map.has(c.id)) {
-                map.set(c.id, c);
-              }
-            }
-            const merged = Array.from(map.values());
-            void upsertVocabCardsToCloud(activeAccount, merged);
-            return merged;
+        // 1. Hydrate Vocabulary Cards without resurrecting deleted cards (local or remote-device deletions)
+        if (cloudCards !== null) {
+          const deletedVocabIds = readIdSetFromStorage(DELETED_VOCAB_IDS_PREFIX, userId);
+          const previouslySyncedVocabIds = readIdSetFromStorage(SYNCED_VOCAB_IDS_PREFIX, userId);
+          const hadSavedLocalCardsKey = hasStoredKey(`qalam_vocab_cards_v2::${userId}`);
+          const treatStarterAsDeleted =
+            previouslySyncedVocabIds.size > 0 ||
+            cloudCards.length > 0 ||
+            cloudProgress !== null ||
+            !hadSavedLocalCardsKey;
+
+          const filteredCloudCards = cloudCards.filter((c) => !deletedVocabIds.has(c.id));
+          const cloudCardIds = new Set(filteredCloudCards.map((c) => c.id));
+          const localSnapshot = vocabCardsRef.current;
+
+          const unsyncedLocalCards = localSnapshot.filter((c) => {
+            if (cloudCardIds.has(c.id)) return false;
+            if (deletedVocabIds.has(c.id)) return false;
+            // Card was previously synced to Supabase and is now absent in cloud => deleted on another device
+            if (previouslySyncedVocabIds.has(c.id)) return false;
+            // Do not re-inject default starter cards when user already has cloud state or a fresh device
+            if (STARTER_VOCAB_IDS.has(c.id) && treatStarterAsDeleted) return false;
+            return true;
           });
-        } else if (vocabCards.length > 0) {
-          void upsertVocabCardsToCloud(activeAccount, vocabCards);
+
+          const mergedCards = [...filteredCloudCards, ...unsyncedLocalCards];
+          skipNextVocabAutoSyncRef.current = true;
+          setVocabCards(mergedCards);
+          writeIdSetToStorage(
+            SYNCED_VOCAB_IDS_PREFIX,
+            userId,
+            filteredCloudCards.map((c) => c.id)
+          );
+
+          if (unsyncedLocalCards.length > 0) {
+            void upsertVocabCardsToCloudWithResult(activeAccount, unsyncedLocalCards).then(
+              (syncRes) => {
+                if (syncRes.ok) {
+                  const nextSynced = readIdSetFromStorage(SYNCED_VOCAB_IDS_PREFIX, userId);
+                  for (const c of unsyncedLocalCards) nextSynced.add(c.id);
+                  writeIdSetToStorage(SYNCED_VOCAB_IDS_PREFIX, userId, nextSynced);
+                }
+              }
+            );
+          }
         }
 
-        if (cloudNotes && cloudNotes.length > 0) {
-          setStudyNotes((local) => {
-            const map = new Map<string, StudyNote>();
-            for (const n of cloudNotes) map.set(n.id, n);
-            for (const n of local) {
-              if (!map.has(n.id)) {
-                map.set(n.id, n);
-              }
-            }
-            const merged = Array.from(map.values());
-            void upsertStudyNotesToCloud(activeAccount, merged);
-            return merged;
+        // 2. Hydrate Study Notes without resurrecting deleted notes (local or remote-device deletions)
+        if (cloudNotes !== null) {
+          const deletedNoteIds = readIdSetFromStorage(DELETED_NOTE_IDS_PREFIX, userId);
+          const previouslySyncedNoteIds = readIdSetFromStorage(SYNCED_NOTE_IDS_PREFIX, userId);
+
+          const filteredCloudNotes = cloudNotes.filter((n) => !deletedNoteIds.has(n.id));
+          const cloudNoteIds = new Set(filteredCloudNotes.map((n) => n.id));
+          const localNotesSnapshot = studyNotesRef.current;
+
+          const unsyncedLocalNotes = localNotesSnapshot.filter((n) => {
+            if (cloudNoteIds.has(n.id)) return false;
+            if (deletedNoteIds.has(n.id)) return false;
+            // Note was previously synced to Supabase and is now absent in cloud => deleted on another device
+            if (previouslySyncedNoteIds.has(n.id)) return false;
+            return (n.body ?? '').trim().length > 0;
           });
-        } else if (studyNotes.length > 0) {
-          void upsertStudyNotesToCloud(activeAccount, studyNotes);
+
+          const mergedNotes = [...filteredCloudNotes, ...unsyncedLocalNotes].sort(
+            (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+          );
+          skipNextNotesAutoSyncRef.current = true;
+          setStudyNotes(mergedNotes);
+          writeIdSetToStorage(
+            SYNCED_NOTE_IDS_PREFIX,
+            userId,
+            filteredCloudNotes.map((n) => n.id)
+          );
+
+          if (unsyncedLocalNotes.length > 0) {
+            void upsertStudyNotesToCloud(activeAccount, unsyncedLocalNotes).then((syncedOk) => {
+              if (syncedOk) {
+                const nextSynced = readIdSetFromStorage(SYNCED_NOTE_IDS_PREFIX, userId);
+                for (const n of unsyncedLocalNotes) nextSynced.add(n.id);
+                writeIdSetToStorage(SYNCED_NOTE_IDS_PREFIX, userId, nextSynced);
+              }
+            });
+          }
         }
 
         if (cloudProgress) {
@@ -911,6 +1046,10 @@ export default function App() {
         }
       } catch (err) {
         console.warn('[Qalam Supabase] Initial cloud load error:', err);
+      } finally {
+        if (isMounted) {
+          cloudHydratedUserIdRef.current = userId;
+        }
       }
     }
 
@@ -927,16 +1066,39 @@ export default function App() {
     if (!currentUser || currentUser.isGuest || !isSupabaseConfigured()) return;
     if (prevCardsRef.current !== vocabCards) {
       prevCardsRef.current = vocabCards;
-      const timer = window.setTimeout(() => {
-        void upsertVocabCardsToCloud(currentUser, vocabCards);
+      if (skipNextVocabAutoSyncRef.current) {
+        skipNextVocabAutoSyncRef.current = false;
+        return;
+      }
+      if (cloudHydratedUserIdRef.current !== currentUser.id) {
+        return;
+      }
+      const account = currentUser;
+      const cardsSnapshot = vocabCards;
+      if (vocabAutoSyncTimerRef.current !== null) {
+        window.clearTimeout(vocabAutoSyncTimerRef.current);
+      }
+      vocabAutoSyncTimerRef.current = window.setTimeout(() => {
+        vocabAutoSyncTimerRef.current = null;
+        void upsertVocabCardsToCloudWithResult(account, cardsSnapshot).then((res) => {
+          if (res.ok) {
+            const nextSynced = readIdSetFromStorage(SYNCED_VOCAB_IDS_PREFIX, account.id);
+            for (const c of cardsSnapshot) nextSynced.add(c.id);
+            writeIdSetToStorage(SYNCED_VOCAB_IDS_PREFIX, account.id, nextSynced);
+          }
+        });
       }, 700);
-      return () => window.clearTimeout(timer);
+      return () => {
+        if (vocabAutoSyncTimerRef.current !== null) {
+          window.clearTimeout(vocabAutoSyncTimerRef.current);
+          vocabAutoSyncTimerRef.current = null;
+        }
+      };
     }
   }, [vocabCards, currentUser]);
 
   // Cloud auto-sync when notes change externally
   const prevNotesRef = useRef(studyNotes);
-  const skipNextNotesAutoSyncRef = useRef(false);
   useEffect(() => {
     if (!currentUser || currentUser.isGuest || !isSupabaseConfigured()) return;
     if (prevNotesRef.current !== studyNotes) {
@@ -945,11 +1107,30 @@ export default function App() {
         skipNextNotesAutoSyncRef.current = false;
         return;
       }
+      if (cloudHydratedUserIdRef.current !== currentUser.id) {
+        return;
+      }
       const account = currentUser;
-      const timer = window.setTimeout(() => {
-        void upsertStudyNotesToCloud(account, studyNotes);
+      const notesSnapshot = studyNotes;
+      if (notesAutoSyncTimerRef.current !== null) {
+        window.clearTimeout(notesAutoSyncTimerRef.current);
+      }
+      notesAutoSyncTimerRef.current = window.setTimeout(() => {
+        notesAutoSyncTimerRef.current = null;
+        void upsertStudyNotesToCloud(account, notesSnapshot).then((syncedOk) => {
+          if (syncedOk) {
+            const nextSynced = readIdSetFromStorage(SYNCED_NOTE_IDS_PREFIX, account.id);
+            for (const n of notesSnapshot) nextSynced.add(n.id);
+            writeIdSetToStorage(SYNCED_NOTE_IDS_PREFIX, account.id, nextSynced);
+          }
+        });
       }, 700);
-      return () => window.clearTimeout(timer);
+      return () => {
+        if (notesAutoSyncTimerRef.current !== null) {
+          window.clearTimeout(notesAutoSyncTimerRef.current);
+          notesAutoSyncTimerRef.current = null;
+        }
+      };
     }
   }, [studyNotes, currentUser?.id]);
 
@@ -1464,7 +1645,7 @@ export default function App() {
             : 'Lesson saved to Supabase (Private to your account · خاص بك).'
         );
       } else {
-        console.error('[Qalam Lessons] Failed to save lesson to Supabase:', cloudRes.error);
+        console.warn('[Qalam Lessons] Failed to save lesson to Supabase:', cloudRes.error);
         showLessonToast(
           false,
           `Saved locally, but Supabase save failed: ${cloudRes.error || 'Unknown error'}`
@@ -1515,7 +1696,7 @@ export default function App() {
     if (isSupabaseConfigured()) {
       const res = await deleteLessonFromCloudWithResult(lessonId);
       if (!res.ok) {
-        console.error('[Qalam Lessons] Failed to delete lesson from Supabase:', res.error);
+        console.warn('[Qalam Lessons] Failed to delete lesson from Supabase:', res.error);
         showLessonToast(
           false,
           `Removed locally, but Supabase delete failed: ${res.error || 'Unknown error'}`
@@ -1550,7 +1731,7 @@ export default function App() {
     if (approvedLesson && isSupabaseConfigured()) {
       const res = await upsertLessonToCloudWithResult(currentUser, approvedLesson);
       if (!res.ok) {
-        console.error('[Qalam Lessons] Failed to publish draft to Supabase:', res.error);
+        console.warn('[Qalam Lessons] Failed to publish draft to Supabase:', res.error);
         showLessonToast(
           false,
           `Approved locally, but Supabase publish failed: ${res.error || 'Unknown error'}`
@@ -1589,7 +1770,7 @@ export default function App() {
     if (isSupabaseConfigured()) {
       const res = await upsertLessonToCloudWithResult(currentUser, normalized);
       if (!res.ok) {
-        console.error('[Qalam Lessons] Failed to update draft in Supabase:', res.error);
+        console.warn('[Qalam Lessons] Failed to update draft in Supabase:', res.error);
         showLessonToast(
           false,
           `Updated locally, but Supabase save failed: ${res.error || 'Unknown error'}`
@@ -1625,7 +1806,7 @@ export default function App() {
     if (isSupabaseConfigured()) {
       const res = await deleteLessonFromCloudWithResult(lessonId);
       if (!res.ok) {
-        console.error('[Qalam Lessons] Failed to delete draft from Supabase:', res.error);
+        console.warn('[Qalam Lessons] Failed to delete draft from Supabase:', res.error);
         showLessonToast(
           false,
           `Deleted locally, but Supabase delete failed: ${res.error || 'Unknown error'}`
@@ -2306,9 +2487,40 @@ export default function App() {
     );
   };
 
-  const handleDeleteVocabCard = (id: string) => {
-    setVocabCards((prev) => prev.filter((card) => card.id !== id));
-  };
+  const handleDeleteVocabCard = useCallback(
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      // Cancel any pending debounced upsert so stale state cannot overwrite cloud deletion
+      if (vocabAutoSyncTimerRef.current !== null) {
+        window.clearTimeout(vocabAutoSyncTimerRef.current);
+        vocabAutoSyncTimerRef.current = null;
+      }
+
+      if (currentUser && !currentUser.isGuest && isSupabaseConfigured()) {
+        const cloudResult = await deleteVocabCardFromCloud(currentUser, id);
+        if (!cloudResult.ok) {
+          const message =
+            cloudResult.error ||
+            'Failed to delete flashcard from Supabase · تعذر حذف البطاقة من قاعدة البيانات.';
+          console.error('[Qalam Vocab] Supabase delete failed:', {
+            cardId: id,
+            userId: currentUser.id,
+            error: message,
+          });
+          setVocabDeleteError(message);
+          showLessonToast(false, message);
+          return { ok: false, error: message };
+        }
+      }
+
+      setVocabDeleteError(null);
+      addIdToStorageSet(DELETED_VOCAB_IDS_PREFIX, sessionScope, id);
+      removeIdFromStorageSet(SYNCED_VOCAB_IDS_PREFIX, sessionScope, id);
+      skipNextVocabAutoSyncRef.current = true;
+      setVocabCards((prev) => prev.filter((card) => card.id !== id));
+      return { ok: true };
+    },
+    [currentUser, sessionScope, setVocabCards, showLessonToast]
+  );
 
   const handleToggleDifficultCard = (id: string) => {
     recordStudyActivity('reviewed', id);
@@ -2432,6 +2644,11 @@ export default function App() {
         }
       }
 
+      removeIdFromStorageSet(DELETED_NOTE_IDS_PREFIX, sessionScope, targetNote.id);
+      if (!currentUser.isGuest && isSupabaseConfigured()) {
+        addIdToStorageSet(SYNCED_NOTE_IDS_PREFIX, sessionScope, targetNote.id);
+      }
+
       skipNextNotesAutoSyncRef.current = true;
       setStudyNotes((prev) => {
         if (input.id && prev.some((n) => n.id === input.id)) {
@@ -2465,11 +2682,17 @@ export default function App() {
         note: targetNote,
       };
     },
-    [currentUser, studyNotes, setStudyNotes]
+    [currentUser, sessionScope, studyNotes, setStudyNotes]
   );
 
   const handleDeleteNote = useCallback(
     async (id: string): Promise<SaveNoteResult> => {
+      // Cancel any pending debounced upsert so stale state cannot race with cloud deletion
+      if (notesAutoSyncTimerRef.current !== null) {
+        window.clearTimeout(notesAutoSyncTimerRef.current);
+        notesAutoSyncTimerRef.current = null;
+      }
+
       if (currentUser && !currentUser.isGuest && isSupabaseConfigured()) {
         const cloudResult = await deleteStudyNoteFromCloud(currentUser, id);
         if (!cloudResult.ok) {
@@ -2485,11 +2708,13 @@ export default function App() {
         }
       }
 
+      addIdToStorageSet(DELETED_NOTE_IDS_PREFIX, sessionScope, id);
+      removeIdFromStorageSet(SYNCED_NOTE_IDS_PREFIX, sessionScope, id);
       skipNextNotesAutoSyncRef.current = true;
       setStudyNotes((prev) => prev.filter((note) => note.id !== id));
       return { ok: true };
     },
-    [currentUser, setStudyNotes]
+    [currentUser, sessionScope, setStudyNotes]
   );
 
   const completedLessonsCount = useMemo(
@@ -2694,9 +2919,9 @@ export default function App() {
                       <h1
                         dir="rtl"
                         lang="ar"
-                        className="font-arabic-scheherazade text-4xl sm:text-5xl font-bold text-white leading-[1.55]"
+                        className="font-arabic-scheherazade text-[clamp(1.75rem,4.4vw,3rem)] font-bold text-white leading-[1.5]"
                       >
-                        اقرأ، استمع، تدرّب، وطوّر لغتك!
+                        اقرأ، استمع، تدرب، وطور لغتك!
                       </h1>
 
                       <p className="mx-auto max-w-xl text-xs sm:text-sm text-[#DCE5D3] leading-relaxed pt-1">
@@ -2775,6 +3000,27 @@ export default function App() {
                             }`}
                           >
                             {difficultCount}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('history')}
+                        className="qalam-switch-btn text-xs sm:text-sm font-semibold"
+                        title="سجل القراءة · View reading history and speed"
+                      >
+                        <History
+                          className="h-4 w-4 shrink-0 text-[#FACC15]"
+                          aria-hidden="true"
+                        />
+                        <span className="font-arabic-cairo">سجل القراءة</span>
+                        <span className="text-[11px] font-semibold text-[#DCE5D3]">
+                          · History
+                        </span>
+                        {readingHistory.length > 0 && (
+                          <span className="rounded-md bg-[#182111]/60 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#FACC15]">
+                            {readingHistory.length}
                           </span>
                         )}
                       </button>
@@ -2862,29 +3108,63 @@ export default function App() {
                   ref={levelsSectionRef}
                   className="scroll-mt-20 space-y-5 animate-fade-slide-up animate-delay-150"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DCE5D3] pb-3">
-                    <div className="flex items-baseline gap-3">
-                      <h2 className="font-display text-2xl font-bold text-[#1F2718]">
-                        {levelInfo.en} Lessons
-                      </h2>
-                      <span dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22]">
-                        دروسُ المستوى {levelInfo.ar}
-                      </span>
-                      <span className="font-mono text-xs tabular-nums text-[#5A6552]">
-                        ({filteredLessons.length})
-                      </span>
-                    </div>
+                  <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-5 sm:p-7 text-[#FAFBF8] shadow-lg">
+                    <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
+                          <BookOpen className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                          <span>Reading Curriculum</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums text-[#DCE5D3]">
+                            {filteredLessons.length} {filteredLessons.length === 1 ? 'lesson' : 'lessons'}
+                          </span>
+                        </div>
 
-                    {canAddContent && (
-                      <button
-                        type="button"
-                        onClick={() => setIsAddLessonOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] px-3.5 py-2 text-xs font-semibold text-white hover:brightness-110 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Plus className="h-3.5 w-3.5 shrink-0 text-[#E8B948]" aria-hidden="true" />
-                        <span className="font-arabic-cairo">إضافة نص جديد (Add New Text)</span>
-                      </button>
-                    )}
+                        <div className="flex flex-wrap items-baseline gap-2.5 sm:gap-3 min-w-0">
+                          <h2
+                            dir="rtl"
+                            lang="ar"
+                            className="font-arabic-cairo text-[clamp(1.3rem,2.8vw,1.875rem)] font-bold text-[#FACC15] leading-[1.35]"
+                          >
+                            دروس المستوى {levelInfo.ar}
+                          </h2>
+                          <span className="font-display text-[clamp(1rem,1.9vw,1.3rem)] font-semibold text-white">
+                            {levelInfo.en} Lessons
+                          </span>
+                        </div>
+
+                        <p className="text-xs sm:text-sm text-[#DCE5D3] leading-relaxed">
+                          Read authentic Arabic texts, click any word for contextual translation, and save flashcards with audio.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTab('history')}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <History className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                          <span className="font-arabic-cairo">سجل القراءة</span>
+                          {readingHistory.length > 0 && (
+                            <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
+                              ({readingHistory.length})
+                            </span>
+                          )}
+                        </button>
+
+                        {canAddContent && (
+                          <button
+                            type="button"
+                            onClick={() => setIsAddLessonOpen(true)}
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#FACC15] px-4 py-2 text-xs font-bold text-[#1F2718] hover:brightness-105 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="font-arabic-cairo">إضافة نص جديد</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
                   {publishNotice && (
@@ -2979,17 +3259,17 @@ export default function App() {
                               )}
                             </div>
 
-                            <div className="space-y-1.5">
+                            <div className="space-y-1.5 min-w-0">
                               <h3
                                 dir="rtl"
                                 lang="ar"
-                                className={`${readerFontClass} text-2xl sm:text-3xl font-bold text-[#2D3B22] text-right leading-[1.9]`}
+                                className={`${readerFontClass} text-[clamp(1.25rem,2.6vw,1.75rem)] font-bold text-[#2D3B22] text-right leading-[1.75] break-words`}
                               >
                                 {applySmartPartialTashkeel(lesson.titleAr)}
                               </h3>
                               {stripTashkeel(lesson.titleEn).trim() !==
                                 stripTashkeel(lesson.titleAr).trim() && (
-                                <h4 className="font-display text-xl font-bold text-[#1F2718]">
+                                <h4 className="font-display text-[clamp(1.05rem,1.9vw,1.25rem)] font-bold text-[#1F2718] leading-snug">
                                   {lesson.titleEn}
                                 </h4>
                               )}
@@ -3070,7 +3350,7 @@ export default function App() {
                             lang="ar"
                             className="font-arabic-cairo text-sm font-bold text-[#3B4D2B]"
                           >
-                            ملخّص التّعلّم والإحصاءات
+                            ملخص التعلم والإحصاءات
                           </span>
                         </div>
                         <p className="text-xs text-[#5A6552]">
@@ -3236,6 +3516,28 @@ export default function App() {
 
         {activeTab === 'vocabulary' && (
           <div className="space-y-6">
+            {vocabDeleteError && (
+              <div
+                role="alert"
+                className="flex items-start justify-between gap-3 rounded-2xl border border-orange-300 bg-[#FEF2E8] px-4 py-3 text-xs font-medium text-[#9A3412] shadow-sm"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C2410C]" aria-hidden="true" />
+                  <span dir="auto" className="leading-relaxed">
+                    {vocabDeleteError}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVocabDeleteError(null)}
+                  aria-label="Dismiss error"
+                  className="rounded-lg p-1 text-[#9A3412] hover:bg-orange-200/50 cursor-pointer shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             {currentUser?.isGuest && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE5D3] bg-white px-5 py-3.5 text-xs text-[#5A6552] shadow-sm">
                 <span>
@@ -3313,7 +3615,7 @@ export default function App() {
               Qalam — Contextual Arabic Reading &amp; Smart Flashcard Studio
             </p>
             <p className="text-[11px] text-[#6B7861]">
-              &copy; {new Date().getFullYear()} Qalam (قَلَم). Original Arabic learning content, exercises, and study prompts. All rights reserved.
+              &copy; {new Date().getFullYear()} Qalam (قلم). Original Arabic learning content, exercises, and study prompts. All rights reserved.
             </p>
           </div>
           <span>Click or right-click any Arabic word in a lesson to translate or save</span>
@@ -3443,7 +3745,7 @@ export default function App() {
                       {vocabToast.wordAr}
                     </span>
                     <span className="text-[11px] font-semibold text-[#FAFBF8] truncate">
-                      {vocabToast.alreadySaved ? '· موجود بالبطاقات' : '· أُضيفت للبطاقات'}
+                      {vocabToast.alreadySaved ? '· موجود بالبطاقات' : '· أضيفت للبطاقات'}
                     </span>
                   </div>
                   <p className="text-[11px] text-[#DCE5D3] truncate mt-0.5">
