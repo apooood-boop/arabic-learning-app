@@ -69,11 +69,16 @@ export function Flashcard3D({
   const [isDeleting, setIsDeleting] = useState(false);
   const touchStartRef = useRef<{ x: number; y: number; ignored: boolean } | null>(null);
   const suppressNextClickRef = useRef(false);
+  const prevCardIdRef = useRef(card.id);
 
   const isFlipped = controlledFlipped !== undefined ? controlledFlipped : internalFlipped;
   const hasCardNav = Boolean(onPrevCard || onNextCard);
 
   useEffect(() => {
+    if (prevCardIdRef.current !== card.id) {
+      prevCardIdRef.current = card.id;
+      stopAllAppAudio();
+    }
     setSpeakingKey(null);
     setSpeakingPhase('idle');
     setIsDeleting(false);

@@ -28,7 +28,13 @@ function clearEnglishTimers() {
 function cancelBrowserSpeechSynthesis() {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
-    window.speechSynthesis.cancel();
+    if (
+      window.speechSynthesis.speaking ||
+      window.speechSynthesis.pending ||
+      window.speechSynthesis.paused
+    ) {
+      window.speechSynthesis.cancel();
+    }
   } catch {
     // Ignore browser speechSynthesis cancel errors
   }
@@ -66,6 +72,7 @@ export function stopAllAppAudio(options?: { skipArabicEngine?: boolean }): void 
       cb();
     }
 
+    const hadArabicChannel = activeChannel?.id === 'arabic-tts';
     if (activeChannel) {
       const prev = activeChannel;
       activeChannel = null;
@@ -76,7 +83,7 @@ export function stopAllAppAudio(options?: { skipArabicEngine?: boolean }): void 
       }
     }
 
-    if (!options?.skipArabicEngine && registeredArabicStopper) {
+    if (!options?.skipArabicEngine && !hadArabicChannel && registeredArabicStopper) {
       try {
         registeredArabicStopper();
       } catch {

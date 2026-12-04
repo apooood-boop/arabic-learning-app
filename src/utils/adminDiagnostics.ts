@@ -968,7 +968,7 @@ export async function testAudioPlaybackTool(
 
     speakArabic(text, {
       mode: 'word',
-      rate: 0.95,
+      rate: 1,
       onStart: () => {
         window.clearTimeout(watchdog);
         const afterSnap = getAudioDiagnosticsSnapshot();

@@ -1057,7 +1057,8 @@ const inFlightTtsRequests = new Map<
   Promise<{ buffer: ArrayBuffer; contentType: string } | null>
 >();
 const MAX_CLIENT_TTS_CACHE = 200;
-const PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v2';
+const PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v3';
+const LEGACY_PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v2';
 const MAX_PERSISTENT_TTS_ENTRIES = 40;
 const MAX_PERSISTENT_CLIP_B64_CHARS = 420_000;
 const CLIENT_GEMINI_COOLDOWN_KEY = 'qalam_gemini_tts_cooldown_until';
@@ -1066,6 +1067,20 @@ const STATIC_API_TTS_UNAVAILABLE_KEY = 'qalam_static_tts_unavailable';
 let clientGeminiTtsCooldownUntil = 0;
 let clientGeminiRejectedReason: string | null = null;
 let staticApiTtsUnavailable = false;
+
+if (typeof window !== 'undefined') {
+  try {
+    window.localStorage?.removeItem(LEGACY_PERSISTENT_TTS_CACHE_KEY);
+    window.sessionStorage?.removeItem(LEGACY_PERSISTENT_TTS_CACHE_KEY);
+    const prevCooldown = Number(window.sessionStorage?.getItem(CLIENT_GEMINI_COOLDOWN_KEY) || 0);
+    if (Number.isFinite(prevCooldown) && prevCooldown - Date.now() > 15 * 60 * 1000) {
+      window.sessionStorage?.removeItem(CLIENT_GEMINI_COOLDOWN_KEY);
+      window.sessionStorage?.removeItem(CLIENT_GEMINI_REJECTED_KEY);
+    }
+  } catch {
+    // Ignore storage cleanup errors
+  }
+}
 
 interface StoredTtsClip {
   dataB64: string;
@@ -1096,17 +1111,16 @@ function buildNormalizedTtsCacheKey(
   mode: 'word' | 'example' | 'sentence',
   rawText: string
 ): string {
-  if (mode === 'word') {
-    const normWord = normalizeArabicWord(rawText);
-    return `word::${normWord || stripTashkeel(rawText).replace(/\s+/g, ' ').trim()}`;
-  }
-  const normPhrase = stripTashkeel(rawText)
+  const cleanedPreservingHarakat = rawText
     .replace(/\u0640/g, '')
     .replace(/[،؟؛.!?"'()«»…\-–—:]/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 320);
-  return `phrase::${normPhrase}`;
+    .trim();
+
+  if (mode === 'word') {
+    return `word::${cleanedPreservingHarakat || normalizeArabicWord(rawText)}`;
+  }
+  return `phrase::${cleanedPreservingHarakat.slice(0, 320)}`;
 }
 
 function readPersistentTtsMap(): Record<string, StoredTtsClip> {
@@ -1204,9 +1218,13 @@ export function invalidateCachedArabicAudio(
   const keysToRemove = new Set<string>();
   for (const m of candidateModes) {
     keysToRemove.add(buildNormalizedTtsCacheKey(m, clean));
+    keysToRemove.add(buildNormalizedTtsCacheKey(m, stripTashkeel(clean)));
     if (m === 'word') {
-      keysToRemove.add(buildNormalizedTtsCacheKey('word', stripFinalIrabForSpeech(clean)));
-      keysToRemove.add(buildNormalizedTtsCacheKey('word', normalizeStandaloneVocabWord(clean)));
+      const irabStripped = stripFinalIrabForSpeech(clean);
+      const standalone = normalizeStandaloneVocabWord(clean);
+      keysToRemove.add(buildNormalizedTtsCacheKey('word', irabStripped));
+      keysToRemove.add(buildNormalizedTtsCacheKey('word', standalone));
+      keysToRemove.add(buildNormalizedTtsCacheKey('word', stripTashkeel(irabStripped)));
     } else {
       keysToRemove.add(buildNormalizedTtsCacheKey(m, sanitizeArabicForSpeech(clean)));
     }
@@ -1842,7 +1860,6 @@ export function speakArabic(
 
   const baseRate = options.rate ?? 1;
   const mode = options.mode ?? 'sentence';
-  const isNaturalBrisk = Boolean(options.naturalPace || baseRate >= 1);
   const sourceText = (options.vocalizedText || text).trim();
 
   let ttsText = '';
@@ -1853,11 +1870,11 @@ export function speakArabic(
       partOfSpeech: options.partOfSpeech,
     });
     karaokeText = ttsText;
-  } else if (mode === 'example') {
-    ttsText = applySmartPartialTashkeel(sourceText);
-    karaokeText = stripTashkeel(sourceText).replace(/\s+/g, ' ').trim();
   } else {
-    ttsText = applySmartPartialTashkeel(sourceText);
+    const cleanedSpeech = sanitizeArabicForSpeech(sourceText);
+    ttsText = hasAnyTashkeel(cleanedSpeech)
+      ? cleanedSpeech
+      : applySmartPartialTashkeel(cleanedSpeech);
     karaokeText = stripTashkeel(sourceText).replace(/\s+/g, ' ').trim();
   }
 
@@ -1866,30 +1883,21 @@ export function speakArabic(
     return false;
   }
 
-  const normalizedCacheKey = `${isNaturalBrisk ? 'nat::' : ''}${buildNormalizedTtsCacheKey(
+  const normalizedCacheKey = buildNormalizedTtsCacheKey(
     mode,
     ttsText.slice(0, 900)
-  )}`;
+  );
 
-  const prosody = isNaturalBrisk
-    ? {
-        rateMultiplier: 1,
-        pitch: 1.0,
-        style:
-          'Natural, fluid, brisk everyday native Modern Standard Arabic at normal conversational tempo, smooth phrasing without artificial slow pauses',
-      }
-    : resolveExpressiveProsody({
-        meaningHint: options.meaningHint,
-        wordType: options.wordType,
-        partOfSpeech: options.partOfSpeech,
-        mode,
-      });
+  // Always synthesize enhanced AI audio with natural human pacing & accurate harakat;
+  // apply user playback speed cleanly via Web Audio playbackRate without artificial double-slowdown.
+  const naturalStyleHint =
+    mode === 'word'
+      ? 'Natural, warm, crystal-clear native Modern Standard Arabic pronunciation at normal tempo, articulating every harakah accurately in pausal form without trailing case-ending vowels'
+      : 'Natural, fluent, warm native Modern Standard Arabic reading at normal conversational tempo, articulating harakat accurately without artificial pauses';
 
-  // Never compound slowdown onto already-selected learner speeds or brisk native speeds
-  const appliedMultiplier = baseRate >= 1 ? 1 : Math.max(0.96, prosody.rateMultiplier);
   const effectiveRate = Math.max(
-    0.65,
-    Math.min(1.25, Number((baseRate * appliedMultiplier).toFixed(2)))
+    0.7,
+    Math.min(1.25, Number(baseRate.toFixed(2)))
   );
 
   // Claim unified app audio channel first so any active English TTS, user recording,
@@ -1982,16 +1990,15 @@ export function speakArabic(
 
     try {
       const wordCount = ttsText.trim().split(/\s+/).filter(Boolean).length;
-      // Strip diacritics on multi-word browser SpeechSynthesis phrases so OS engines flow smoothly without choppy pauses
       const browserSpeechText =
-        mode === 'sentence' || mode === 'example' || wordCount >= 3 ? karaokeText || stripTashkeel(ttsText) : ttsText;
+        wordCount > 8 && !hasAnyTashkeel(ttsText) ? karaokeText || stripTashkeel(ttsText) : ttsText;
       const utterance = new SpeechSynthesisUtterance(browserSpeechText);
       utterance.lang = voiceInfo.voice?.lang || 'ar-SA';
       if (voiceInfo.voice) {
         utterance.voice = voiceInfo.voice;
       }
       utterance.rate = effectiveRate;
-      utterance.pitch = isNaturalBrisk ? 1.0 : prosody.pitch;
+      utterance.pitch = 1.0;
       utterance.volume = 1;
 
       activeUtterance = utterance;
@@ -2346,21 +2353,19 @@ export function speakArabic(
     apiKey: string,
     textToSpeak: string,
     signal: AbortSignal
-  ): Promise<{ buffer: ArrayBuffer; contentType: string } | null> => {
+  ): Promise<{ buffer: ArrayBuffer; contentType: string; isEnhanced: boolean } | null> => {
     const requestModelAudio = async (model: string, promptStyle: boolean) => {
       const partPayload = promptStyle
         ? {
             text:
               mode === 'word'
-                ? `Pronounce ONLY this Arabic word clearly in natural pausal form without adding trailing case-ending vowels (سكون الوقف): ${textToSpeak}`
-                : isNaturalBrisk
-                  ? `Read this Arabic text fluently at a natural, brisk everyday native speaking pace without slow learner pauses: ${textToSpeak}`
-                  : `Read this Arabic text clearly in natural Modern Standard Arabic: ${textToSpeak}`,
+                ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form without trailing case-ending vowels (سكون الوقف): ${textToSpeak}`
+                : `Read this Arabic text naturally and fluently at normal conversational native Arabic pace, respecting every diacritic: ${textToSpeak}`,
           }
         : {
             text: textToSpeak,
             speechMetadata: {
-              style: prosody.style,
+              style: naturalStyleHint,
             },
           };
 
@@ -2388,10 +2393,11 @@ export function speakArabic(
       });
     };
 
-    // Prefer the canonical Gemini TTS model (`gemini-3.8-flash-lite-tts`), falling back to
-    // `gemini-2.5-flash-preview-tts` if an external key returns 404 NOT_FOUND for 3.8.
     let result = await requestModelAudio('gemini-3.8-flash-lite-tts', false);
-    if (result.response.status === 404) {
+    if (result.response.status === 400 || result.response.status === 503) {
+      result = await requestModelAudio('gemini-3.8-flash-lite-tts', true);
+    }
+    if (result.response.status === 404 || result.response.status === 503) {
       result = await requestModelAudio('gemini-2.5-flash-preview-tts', true);
     }
 
@@ -2402,7 +2408,7 @@ export function speakArabic(
       if (/PROXY_GENERATION_DISABLED|generateContent is not supported|401|403|API_KEY_SERVICE_BLOCKED|API keys are not supported/i.test(errText)) {
         geminiDiag = 'Gemini audio model disabled by environment / proxy; using web TTS fallback.';
         console.info('[Qalam Audio]', geminiDiag);
-        setClientGeminiCooldown(24 * 3600 * 1000, geminiDiag);
+        setClientGeminiCooldown(10 * 60 * 1000, geminiDiag);
       } else {
         console.warn(
           `[Qalam Audio] Gemini TTS failed (HTTP ${geminiRes.status} ${geminiRes.statusText}):`,
@@ -2420,7 +2426,7 @@ export function speakArabic(
         /API_KEY_INVALID|PERMISSION_DENIED|API_KEY_SERVICE_BLOCKED|API keys are not supported|PROXY_GENERATION_DISABLED/i.test(errText)
       ) {
         geminiDiag = `Gemini audio model restricted or disabled (HTTP ${geminiRes.status})`;
-        setClientGeminiCooldown(24 * 3600 * 1000, geminiDiag);
+        setClientGeminiCooldown(10 * 60 * 1000, geminiDiag);
       } else {
         geminiDiag = `Gemini TTS returned HTTP ${geminiRes.status}: ${errText.slice(0, 140)}`;
       }
@@ -2447,18 +2453,21 @@ export function speakArabic(
     return {
       buffer: decodeBase64AudioToWavBuffer(inlineData.data, inlineData.mimeType),
       contentType: 'audio/wav',
+      isEnhanced: true,
     };
   };
 
   const requestAiAudioOrServerCache = async (
     cleanForUrl: string,
     cacheKey: string
-  ): Promise<{ buffer: ArrayBuffer; contentType: string } | null> => {
+  ): Promise<{ buffer: ArrayBuffer; contentType: string; isEnhanced: boolean } | null> => {
     const existingInFlight = inFlightTtsRequests.get(cacheKey);
     if (existingInFlight) {
-      return existingInFlight;
+      const existingClip = await existingInFlight;
+      return existingClip ? { ...existingClip, isEnhanced: existingClip.contentType.includes('wav') } : null;
     }
 
+    let resolvedEnhanced = false;
     const requestPromise = (async (): Promise<{
       buffer: ArrayBuffer;
       contentType: string;
@@ -2471,22 +2480,24 @@ export function speakArabic(
       );
 
       try {
-        // 1. Try backend `/api/tts` first if running on full-stack Node host (non-static)
+        // 1. Primary backend `/api/tts` (Gemini Neural TTS on Node server)
         if (!isStaticApiTtsUnavailable()) {
           try {
             const params = new URLSearchParams({
               q: cleanForUrl,
               mode,
-              style: prosody.style,
+              style: naturalStyleHint,
             });
             const res = await fetch(`/api/tts?${params.toString()}`, {
               signal: genController.signal,
             });
             const ct = (res.headers.get('content-type') || '').toLowerCase();
+            const ttsSource = (res.headers.get('x-qalam-tts-source') || '').toLowerCase();
 
             if (res.ok && ct.startsWith('audio/')) {
               const buf = await res.arrayBuffer();
               if (buf.byteLength > 100) {
+                resolvedEnhanced = ttsSource === 'gemini' || ct.includes('wav');
                 return { buffer: buf, contentType: ct };
               }
             } else if (res.status === 404 || res.status === 405 || !ct.startsWith('audio/')) {
@@ -2528,7 +2539,8 @@ export function speakArabic(
             genController.signal
           );
           if (geminiAudio) {
-            return geminiAudio;
+            resolvedEnhanced = true;
+            return { buffer: geminiAudio.buffer, contentType: geminiAudio.contentType };
           }
         } catch (geminiErr) {
           if ((geminiErr as Error)?.name === 'AbortError') {
@@ -2548,12 +2560,12 @@ export function speakArabic(
     inFlightTtsRequests.set(cacheKey, requestPromise);
     try {
       const clip = await requestPromise;
-      // Persist immediately on generation even if user navigated away so Gemini quota is never wasted twice
-      if (clip) {
+      // Only cache genuine enhanced Gemini WAV clips so fallback clips never lock out neural audio on retry
+      if (clip && (resolvedEnhanced || clip.contentType.includes('wav'))) {
         setClientTtsCache(cacheKey, clip);
         setPersistentTtsCache(cacheKey, clip.buffer, clip.contentType);
       }
-      return clip;
+      return clip ? { ...clip, isEnhanced: resolvedEnhanced || clip.contentType.includes('wav') } : null;
     } finally {
       inFlightTtsRequests.delete(cacheKey);
     }
@@ -2565,7 +2577,7 @@ export function speakArabic(
     const cleanForUrl = ttsText.slice(0, 900);
     const cacheKey = normalizedCacheKey;
 
-    // 1. Check normalized cache (memory base64/blob URL -> localStorage/sessionStorage base64) FIRST
+    // 1. Check normalized enhanced cache (memory -> localStorage/sessionStorage) FIRST
     const memCached = clientTtsAudioCache.get(cacheKey);
     if (memCached) {
       try {
@@ -2602,47 +2614,12 @@ export function speakArabic(
       }
     }
 
-    // 2. If browser speechSynthesis has a genuine Arabic (ar-*) voice, use it directly (0 Gemini quota spent)
-    const voiceInfo = resolveArabicVoiceInfo();
     const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
 
-    const continueAfterBrowserVoiceUnavailable = async () => {
+    const runBrowserFallbackAsLastResort = () => {
       if (currentSpeechSession !== sessionId) return;
-
-      if (!isOnline) {
-        geminiDiag = 'Browser appears offline (navigator.onLine === false)';
-        failAndNotify();
-        return;
-      }
-
-      activeLoadingCacheKey = cacheKey;
-      options.onLoading?.();
-
-      // 3. When window.speechSynthesis has no ar-* voice (or failed), try free public web TTS fallback BEFORE Gemini audio
-      const publicPlayed = await playPublicWebTtsFallback();
-      if (publicPlayed || currentSpeechSession !== sessionId) {
-        if (activeLoadingCacheKey === cacheKey) {
-          activeLoadingCacheKey = null;
-        }
-        return;
-      }
-
-      // 4. Fallback to Gemini TTS (or server cache) and cache result by normalized Arabic text
-      const fetchedClip = await requestAiAudioOrServerCache(cleanForUrl, cacheKey);
-      if (activeLoadingCacheKey === cacheKey) {
-        activeLoadingCacheKey = null;
-      }
-      if (currentSpeechSession !== sessionId) return;
-
-      if (fetchedClip) {
-        const stored = setClientTtsCache(cacheKey, fetchedClip);
-        await playAudioBufferThroughContext(stored.buffer, stored.contentType, stored.blobUrl);
-        return;
-      }
-
-      // 5. Last resort if speechSynthesis had 0 loaded voices initially: try ar-SA speechSynthesis once
-      if (!voiceInfo.hasArabicVoice && voiceInfo.totalVoices === 0) {
-        const lastResortStarted = tryBrowserSpeechSynthesis(() => {
+      const started = tryBrowserSpeechSynthesis(
+        () => {
           const cooldownReason =
             geminiDiag.toLowerCase().includes('cooling down') ||
             geminiDiag.toLowerCase().includes('quota') ||
@@ -2650,28 +2627,54 @@ export function speakArabic(
               ? geminiDiag
               : undefined;
           failAndNotify(cooldownReason);
-        });
-        if (lastResortStarted) return;
+        },
+        false
+      );
+      if (!started) {
+        const cooldownReason =
+          geminiDiag.toLowerCase().includes('cooling down') ||
+          geminiDiag.toLowerCase().includes('quota') ||
+          geminiDiag.toLowerCase().includes('429')
+            ? geminiDiag
+            : undefined;
+        failAndNotify(cooldownReason);
       }
-
-      // Calm notice if Gemini quota is cooling down, otherwise gentle fallback message
-      const cooldownReason =
-        geminiDiag.toLowerCase().includes('cooling down') ||
-        geminiDiag.toLowerCase().includes('quota') ||
-        geminiDiag.toLowerCase().includes('429')
-          ? geminiDiag
-          : undefined;
-      failAndNotify(cooldownReason);
     };
 
-    if (voiceInfo.hasArabicVoice && voiceInfo.voice) {
-      const startedSpeech = tryBrowserSpeechSynthesis(() => {
-        void continueAfterBrowserVoiceUnavailable();
-      }, true);
-      if (startedSpeech) return;
+    if (!isOnline) {
+      geminiDiag = 'Browser appears offline (navigator.onLine === false)';
+      runBrowserFallbackAsLastResort();
+      return;
     }
 
-    await continueAfterBrowserVoiceUnavailable();
+    activeLoadingCacheKey = cacheKey;
+    options.onLoading?.();
+
+    // 2. PRIMARY: Enhanced Neural AI Audio (/api/tts -> Gemini Neural TTS)
+    const fetchedClip = await requestAiAudioOrServerCache(cleanForUrl, cacheKey);
+    if (activeLoadingCacheKey === cacheKey) {
+      activeLoadingCacheKey = null;
+    }
+    if (currentSpeechSession !== sessionId) return;
+
+    if (fetchedClip) {
+      if (fetchedClip.isEnhanced) {
+        const stored = setClientTtsCache(cacheKey, fetchedClip);
+        await playAudioBufferThroughContext(stored.buffer, stored.contentType, stored.blobUrl);
+      } else {
+        await playAudioBufferThroughContext(fetchedClip.buffer, fetchedClip.contentType);
+      }
+      return;
+    }
+
+    // 3. FALLBACK 1: Public Google Web TTS (only when server/Gemini AI audio is unreachable)
+    const publicPlayed = await playPublicWebTtsFallback();
+    if (publicPlayed || currentSpeechSession !== sessionId) {
+      return;
+    }
+
+    // 4. FALLBACK 2 (Last Resort): Browser SpeechSynthesis
+    runBrowserFallbackAsLastResort();
   };
 
   void runAudioPlaybackChain();
