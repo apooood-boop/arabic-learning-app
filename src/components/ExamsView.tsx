@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -30,6 +30,7 @@ import {
   unlockArabicAudioContext,
 } from '../utils/arabic';
 import { generateExamClient } from '../utils/geminiClient';
+import { ExamsSubState, sanitizeExamsSubState } from '../utils/navigationState';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
 interface ExamsViewProps {
@@ -37,6 +38,8 @@ interface ExamsViewProps {
   selectedLevel: ProficiencyLevel;
   speechRate: number;
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
+  persistedState?: Partial<ExamsSubState>;
+  onPersistedStateChange?: (next: ExamsSubState) => void;
   onRateSrs: (id: string, rating: SrsRating) => void;
   onRecordReview: () => void;
   onGoToLessons: () => void;
@@ -152,15 +155,41 @@ export function ExamsView({
   selectedLevel,
   speechRate,
   onChangeSpeechRate,
+  persistedState,
+  onPersistedStateChange,
   onRateSrs,
   onRecordReview,
   onGoToLessons,
   notesCount = 0,
   onOpenNotes,
 }: ExamsViewProps) {
-  const [examLevel, setExamLevel] = useState<ProficiencyLevel>(selectedLevel);
-  const [focus, setFocus] = useState<ExamFocus>('saved');
-  const [questionCount, setQuestionCount] = useState<5 | 8 | 10>(5);
+  const hardCards = cards.filter((c) => c.srsRating === 'hard');
+
+  const resolveValidExamsState = (
+    raw?: Partial<ExamsSubState>
+  ): Required<ExamsSubState> => {
+    const clean = sanitizeExamsSubState(raw).state;
+    const validFocus: ExamFocus =
+      clean.focus === 'hard' && hardCards.length === 0 ? 'saved' : clean.focus;
+    return {
+      focus: validFocus,
+      examLevel: clean.examLevel ?? selectedLevel,
+      questionCount: clean.questionCount,
+    };
+  };
+
+  const initialResolvedRef = useRef<Required<ExamsSubState> | null>(null);
+  if (initialResolvedRef.current === null) {
+    initialResolvedRef.current = resolveValidExamsState(persistedState);
+  }
+
+  const [examLevel, setExamLevel] = useState<ProficiencyLevel>(
+    initialResolvedRef.current.examLevel
+  );
+  const [focus, setFocus] = useState<ExamFocus>(initialResolvedRef.current.focus);
+  const [questionCount, setQuestionCount] = useState<5 | 8 | 10>(
+    initialResolvedRef.current.questionCount
+  );
 
   const [exam, setExam] = useState<GeneratedExam | null>(null);
   const [loading, setLoading] = useState(false);
@@ -171,7 +200,51 @@ export function ExamsView({
   const [showSummary, setShowSummary] = useState(false);
   const [audioState, setAudioState] = useState<'idle' | 'loading' | 'playing'>('idle');
 
-  const hardCards = cards.filter((c) => c.srsRating === 'hard');
+  const prevSelectedLevelPropRef = useRef<ProficiencyLevel>(selectedLevel);
+  const lastEmittedRef = useRef<Required<ExamsSubState>>(initialResolvedRef.current);
+
+  useEffect(() => {
+    if (prevSelectedLevelPropRef.current !== selectedLevel) {
+      prevSelectedLevelPropRef.current = selectedLevel;
+      setExamLevel(selectedLevel);
+    }
+  }, [selectedLevel]);
+
+  useEffect(() => {
+    if (focus === 'hard' && hardCards.length === 0) {
+      setFocus('saved');
+    }
+  }, [focus, hardCards.length]);
+
+  useEffect(() => {
+    if (!persistedState) return;
+    const incoming = resolveValidExamsState(persistedState);
+    const prev = lastEmittedRef.current;
+    if (
+      incoming.focus !== prev.focus ||
+      incoming.examLevel !== prev.examLevel ||
+      incoming.questionCount !== prev.questionCount
+    ) {
+      lastEmittedRef.current = incoming;
+      setFocus(incoming.focus);
+      setExamLevel(incoming.examLevel);
+      setQuestionCount(incoming.questionCount);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [persistedState?.focus, persistedState?.examLevel, persistedState?.questionCount]);
+
+  useEffect(() => {
+    const prev = lastEmittedRef.current;
+    if (
+      prev.focus !== focus ||
+      prev.examLevel !== examLevel ||
+      prev.questionCount !== questionCount
+    ) {
+      const next: Required<ExamsSubState> = { focus, examLevel, questionCount };
+      lastEmittedRef.current = next;
+      onPersistedStateChange?.(next);
+    }
+  }, [examLevel, focus, onPersistedStateChange, questionCount]);
 
   const handleGenerateExam = async (overrideFocus?: ExamFocus) => {
     const activeFocus = overrideFocus ?? focus;

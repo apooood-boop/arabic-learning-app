@@ -4,10 +4,12 @@ import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient';
 import {
   deleteProfileFromCloud,
   fetchAllProfilesFromCloud,
+  fetchProfileFromCloud,
   fetchProfileFromCloudByEmail,
   syncRegisterProfileToCloud,
   updatePasswordInCloud,
   updateProfileRoleInCloud,
+  updateProfileRoleInCloudWithResult,
 } from './supabaseSync';
 
 const ACCOUNTS_KEY = 'qalam_accounts_v1';
@@ -246,13 +248,38 @@ function mapSupabaseAuthError(message: string): string {
   return message || 'تعذّر إتمام العملية · Authentication request failed.';
 }
 
+function persistAccountRecord(mergedAccount: StoredAccount): AuthUser {
+  const normalized = normalizeStoredAccount(mergedAccount);
+  const accounts = loadAccounts();
+  const filtered = accounts.filter(
+    (a) => a.id !== normalized.id && a.email.toLowerCase() !== normalized.email
+  );
+  saveAccounts([...filtered, normalized]);
+
+  const publicUser = toPublicAuthUser(normalized);
+  const active = getActiveUser();
+  if (
+    active &&
+    !active.isGuest &&
+    (active.id === normalized.id || active.email.toLowerCase() === normalized.email)
+  ) {
+    saveActiveUser(publicUser);
+  }
+  return publicUser;
+}
+
 async function upsertAccountFromSupabaseUser(params: {
   sbUser: SupabaseAuthUser;
   fallbackName?: string;
   passwordForLocalHash?: string;
+  accessToken?: string | null;
 }): Promise<AuthUser> {
   const email = (params.sbUser.email || '').trim().toLowerCase();
-  const cloudProfile = email ? await fetchProfileFromCloudByEmail(email) : null;
+  const cloudProfile = await fetchProfileFromCloud({
+    id: params.sbUser.id,
+    email,
+    accessToken: params.accessToken,
+  });
   const accounts = loadAccounts();
   const localExisting = accounts.find(
     (a) => a.id === params.sbUser.id || (email && a.email === email)
@@ -266,16 +293,17 @@ async function upsertAccountFromSupabaseUser(params: {
         : '';
 
   const resolvedName =
-    localExisting?.name ||
     cloudProfile?.name ||
+    localExisting?.name ||
     params.fallbackName?.trim() ||
     metadataName ||
     email.split('@')[0] ||
     'Learner';
 
+  // Cloud profile is the authoritative source for role whenever present
   const resolvedRole = resolveAccountRole(
     email,
-    cloudProfile?.role ?? localExisting?.role
+    cloudProfile ? cloudProfile.role : localExisting?.role
   );
 
   let salt = localExisting?.salt || cloudProfile?.salt || '';
@@ -287,8 +315,8 @@ async function upsertAccountFromSupabaseUser(params: {
 
   const resolvedId = cloudProfile?.id || localExisting?.id || params.sbUser.id;
   const createdAt =
-    localExisting?.createdAt ||
     cloudProfile?.createdAt ||
+    localExisting?.createdAt ||
     (params.sbUser.created_at ? new Date(params.sbUser.created_at).getTime() : Date.now());
 
   const mergedAccount: StoredAccount = {
@@ -301,20 +329,107 @@ async function upsertAccountFromSupabaseUser(params: {
     createdAt,
   };
 
-  const filtered = accounts.filter((a) => a.id !== resolvedId && a.email !== email);
-  saveAccounts([...filtered, mergedAccount]);
-  void syncRegisterProfileToCloud(mergedAccount);
+  const publicUser = persistAccountRecord(mergedAccount);
 
-  return toPublicAuthUser(mergedAccount);
+  if (!cloudProfile) {
+    // Only create missing cloud profile; never overwrite an existing cloud role on login/restore
+    void syncRegisterProfileToCloud(mergedAccount, { onlyIfMissing: true });
+  } else if (params.passwordForLocalHash && email && salt && passwordHash) {
+    void updatePasswordInCloud({ email, salt, passwordHash });
+  }
+
+  return publicUser;
 }
 
 export async function syncAuthUserFromSupabaseSession(
-  sbUser: SupabaseAuthUser | null | undefined
+  sbUser: SupabaseAuthUser | null | undefined,
+  accessToken?: string | null
 ): Promise<AuthUser | null> {
   if (!sbUser || !sbUser.email) return null;
-  const user = await upsertAccountFromSupabaseUser({ sbUser });
+  const user = await upsertAccountFromSupabaseUser({ sbUser, accessToken });
   saveActiveUser(user);
   return user;
+}
+
+export async function refreshActiveUserFromCloud(
+  currentUser?: AuthUser | null
+): Promise<AuthUser | null> {
+  const localUser = currentUser ?? getActiveUser();
+  if (!isSupabaseConfigured()) {
+    return localUser;
+  }
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return localUser;
+  }
+
+  try {
+    const {
+      data: { session },
+    } = await client.auth.getSession();
+
+    if (session?.user?.email) {
+      const sessionEmail = session.user.email.trim().toLowerCase();
+      if (
+        !localUser ||
+        localUser.isGuest ||
+        localUser.id === session.user.id ||
+        localUser.email.trim().toLowerCase() === sessionEmail
+      ) {
+        const synced = await syncAuthUserFromSupabaseSession(
+          session.user,
+          session.access_token
+        );
+        if (synced) {
+          return synced;
+        }
+      }
+    }
+
+    if (!localUser || localUser.isGuest) {
+      return localUser;
+    }
+
+    const cloudProfile = await fetchProfileFromCloud({
+      id: localUser.id,
+      email: localUser.email,
+      accessToken: session?.access_token,
+    });
+
+    if (!cloudProfile) {
+      return localUser;
+    }
+
+    const accounts = loadAccounts();
+    const localExisting = accounts.find(
+      (a) =>
+        a.id === cloudProfile.id ||
+        a.id === localUser.id ||
+        a.email === cloudProfile.email ||
+        a.email === localUser.email.trim().toLowerCase()
+    );
+
+    const mergedAccount: StoredAccount = {
+      id: cloudProfile.id || localUser.id,
+      name: cloudProfile.name || localUser.name,
+      email: cloudProfile.email || localUser.email.trim().toLowerCase(),
+      role: resolveAccountRole(
+        cloudProfile.email || localUser.email,
+        cloudProfile.role
+      ),
+      salt: localExisting?.salt || cloudProfile.salt || '',
+      passwordHash: localExisting?.passwordHash || cloudProfile.passwordHash || '',
+      createdAt: cloudProfile.createdAt || localExisting?.createdAt || localUser.createdAt,
+    };
+
+    const refreshed = persistAccountRecord(mergedAccount);
+    saveActiveUser(refreshed);
+    return refreshed;
+  } catch (err) {
+    console.warn('[Qalam Auth] Failed to refresh active user from cloud:', err);
+    return localUser;
+  }
 }
 
 export async function registerWithEmail(params: {
@@ -526,6 +641,7 @@ export async function loginWithEmail(params: {
       const user = await upsertAccountFromSupabaseUser({
         sbUser: data.user,
         passwordForLocalHash: password,
+        accessToken: data.session?.access_token,
       });
       saveActiveUser(user);
       return user;
@@ -543,10 +659,10 @@ export async function loginWithEmail(params: {
   const accounts = loadAccounts();
   let account = accounts.find((a) => a.email === email);
 
-  // If not in local cache, attempt to fetch from cloud profiles (supports legacy accounts created prior to Supabase Auth)
-  if (!account) {
-    const cloudProfile = await fetchProfileFromCloudByEmail(email);
-    if (cloudProfile && cloudProfile.passwordHash) {
+  // Always check cloud profile for authoritative role & cross-device legacy accounts
+  const cloudProfile = await fetchProfileFromCloud({ id: account?.id, email });
+  if (cloudProfile) {
+    if (!account && cloudProfile.passwordHash) {
       account = {
         id: cloudProfile.id,
         name: cloudProfile.name,
@@ -556,7 +672,15 @@ export async function loginWithEmail(params: {
         passwordHash: cloudProfile.passwordHash,
         createdAt: cloudProfile.createdAt,
       };
-      saveAccounts([...accounts, account]);
+    } else if (account) {
+      account = {
+        ...account,
+        id: cloudProfile.id || account.id,
+        name: cloudProfile.name || account.name,
+        role: resolveAccountRole(email, cloudProfile.role),
+        salt: account.salt || cloudProfile.salt,
+        passwordHash: account.passwordHash || cloudProfile.passwordHash,
+      };
     }
   }
 
@@ -572,11 +696,11 @@ export async function loginWithEmail(params: {
     throw new Error('كلمة المرور غير صحيحة · Incorrect password. Please try again.');
   }
 
-  // Persist normalized role (ensuring Primary Owner always stores role = 'admin')
-  saveAccounts(accounts);
-  void syncRegisterProfileToCloud(account);
+  const user = persistAccountRecord(account);
+  if (!cloudProfile) {
+    void syncRegisterProfileToCloud(account, { onlyIfMissing: true });
+  }
 
-  const user = toPublicAuthUser(account);
   saveActiveUser(user);
   return user;
 }
@@ -815,26 +939,30 @@ export async function listAccountsForAdminAsync(
     const cloudAccounts = await fetchAllProfilesFromCloud();
     if (cloudAccounts && cloudAccounts.length > 0) {
       const local = loadAccounts();
-      const localMap = new Map(local.map((a) => [a.id, a]));
+      const mergedByEmail = new Map<string, StoredAccount>();
+
+      for (const item of local) {
+        mergedByEmail.set(item.email.trim().toLowerCase(), item);
+      }
 
       for (const ca of cloudAccounts) {
-        if (!localMap.has(ca.id)) {
-          local.push({
-            id: ca.id,
-            name: ca.name,
-            email: ca.email,
-            role: ca.role,
-            salt: '',
-            passwordHash: '',
-            createdAt: ca.createdAt,
-          });
-        } else {
-          const existing = localMap.get(ca.id)!;
-          existing.name = ca.name;
-          existing.role = ca.role;
-        }
+        const cleanEmail = ca.email.trim().toLowerCase();
+        const existing =
+          mergedByEmail.get(cleanEmail) ||
+          local.find((a) => a.id === ca.id);
+
+        mergedByEmail.set(cleanEmail, {
+          id: ca.id,
+          name: ca.name,
+          email: cleanEmail,
+          role: resolveAccountRole(cleanEmail, ca.role),
+          salt: existing?.salt || '',
+          passwordHash: existing?.passwordHash || '',
+          createdAt: ca.createdAt || existing?.createdAt || Date.now(),
+        });
       }
-      saveAccounts(local);
+
+      saveAccounts(Array.from(mergedByEmail.values()));
 
       return cloudAccounts.sort((a, b) => {
         if (a.isPrimaryOwner !== b.isPrimaryOwner) return a.isPrimaryOwner ? -1 : 1;
@@ -892,11 +1020,98 @@ export function adminUpdateUserRole(params: {
   void updateProfileRoleInCloud(target.id, target.email, params.nextRole);
 
   const active = getActiveUser();
-  if (active && !active.isGuest && active.id === updated.id) {
+  if (active && !active.isGuest && (active.id === updated.id || active.email === updated.email)) {
     saveActiveUser(toPublicAuthUser(updated));
   }
 
   return listAccountsForAdmin(params.actorUser);
+}
+
+export async function adminUpdateUserRoleAsync(params: {
+  actorUser: AuthUser | null;
+  targetUserId: string;
+  targetEmail?: string;
+  targetName?: string;
+  nextRole: UserRole;
+}): Promise<AdminManagedAccount[]> {
+  if (!isAdminUser(params.actorUser)) {
+    throw new Error('صلاحيات الأدمن مطلوبة · Admin privileges are required.');
+  }
+
+  if (params.nextRole !== 'student' && params.nextRole !== 'moderator' && params.nextRole !== 'admin') {
+    throw new Error('دور غير صالح · Invalid role specified.');
+  }
+
+  const accounts = loadAccounts();
+  const normalizedTargetEmail = (params.targetEmail || '').trim().toLowerCase();
+  const idx = accounts.findIndex(
+    (a) =>
+      a.id === params.targetUserId ||
+      (normalizedTargetEmail !== '' && a.email.toLowerCase() === normalizedTargetEmail)
+  );
+
+  const existingLocal = idx !== -1 ? accounts[idx] : null;
+  const resolvedEmail = (existingLocal?.email || normalizedTargetEmail).trim().toLowerCase();
+  const resolvedId = existingLocal?.id || params.targetUserId;
+
+  if (!resolvedId && !resolvedEmail) {
+    throw new Error('المستخدم غير موجود · User account not found.');
+  }
+
+  if (isPrimaryOwnerEmail(resolvedEmail) && params.nextRole !== 'admin') {
+    throw new Error(
+      'لا يمكن تخفيض رتبة المالك الرئيسي الدائم · The Primary Owner Admin role is immutable and cannot be downgraded.'
+    );
+  }
+  if (
+    params.actorUser &&
+    (resolvedId === params.actorUser.id ||
+      (resolvedEmail !== '' && resolvedEmail === params.actorUser.email.trim().toLowerCase())) &&
+    params.nextRole !== 'admin'
+  ) {
+    throw new Error(
+      'لا يمكنك تغيير صلاحيتك من أدمن أثناء جلستك النشطة · You cannot downgrade your own active admin session.'
+    );
+  }
+
+  const effectiveRole: UserRole = isPrimaryOwnerEmail(resolvedEmail) ? 'admin' : params.nextRole;
+
+  if (isSupabaseConfigured()) {
+    const cloudResult = await updateProfileRoleInCloudWithResult(
+      resolvedId,
+      resolvedEmail,
+      effectiveRole
+    );
+    if (!cloudResult.ok) {
+      throw new Error(
+        cloudResult.error ||
+          'تعذّر حفظ الدور الجديد في قاعدة البيانات السحابية · Failed to persist role update in Supabase.'
+      );
+    }
+  }
+
+  const updatedAccount: StoredAccount = {
+    id: resolvedId,
+    name: existingLocal?.name || params.targetName || resolvedEmail.split('@')[0] || 'User',
+    email: resolvedEmail,
+    role: effectiveRole,
+    salt: existingLocal?.salt || '',
+    passwordHash: existingLocal?.passwordHash || '',
+    createdAt: existingLocal?.createdAt || Date.now(),
+  };
+
+  persistAccountRecord(updatedAccount);
+
+  const active = getActiveUser();
+  if (
+    active &&
+    !active.isGuest &&
+    (active.id === updatedAccount.id || active.email.toLowerCase() === updatedAccount.email)
+  ) {
+    saveActiveUser(toPublicAuthUser(updatedAccount));
+  }
+
+  return listAccountsForAdminAsync(params.actorUser);
 }
 
 export function adminDeleteUser(params: {

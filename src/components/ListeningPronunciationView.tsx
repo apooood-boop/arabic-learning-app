@@ -99,8 +99,26 @@ import {
   normalizeListeningSessionKey,
   pickDiverseSessionItem,
 } from '../utils/listeningSession';
+import {
+  ListeningSubState,
+  sanitizeListeningSubState,
+} from '../utils/navigationState';
 
 type StudioMode = 'repeat' | 'dictation' | 'pairs' | 'drills' | 'free';
+
+function isSameListeningSubState(
+  a: Required<ListeningSubState>,
+  b: Required<ListeningSubState>
+): boolean {
+  return (
+    a.activeMode === b.activeMode &&
+    a.drillSubTab === b.drillSubTab &&
+    a.repeatSource === b.repeatSource &&
+    a.dictationKind === b.dictationKind &&
+    a.pairsLevelScope === b.pairsLevelScope &&
+    a.practiceLevel === b.practiceLevel
+  );
+}
 
 interface ListeningPronunciationViewProps {
   cards: VocabCard[];
@@ -108,6 +126,8 @@ interface ListeningPronunciationViewProps {
   selectedLevel: ProficiencyLevel;
   speechRate: number;
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
+  persistedState?: Partial<ListeningSubState>;
+  onPersistedStateChange?: (next: ListeningSubState) => void;
   notesCount?: number;
   onOpenNotes?: (context?: NoteContextTag) => void;
 }
@@ -181,11 +201,34 @@ export function ListeningPronunciationView({
   selectedLevel,
   speechRate,
   onChangeSpeechRate,
+  persistedState,
+  onPersistedStateChange,
   notesCount = 0,
   onOpenNotes,
 }: ListeningPronunciationViewProps) {
-  const [activeMode, setActiveMode] = useState<StudioMode>('repeat');
-  const [practiceLevel, setPracticeLevel] = useState<ProficiencyLevel>(selectedLevel);
+  const resolveValidListeningState = (
+    raw?: Partial<ListeningSubState>
+  ): Required<ListeningSubState> => {
+    const clean = sanitizeListeningSubState(raw).state;
+    return {
+      activeMode: clean.activeMode,
+      drillSubTab: clean.drillSubTab,
+      repeatSource: clean.repeatSource,
+      dictationKind: clean.dictationKind,
+      pairsLevelScope: clean.pairsLevelScope,
+      practiceLevel: clean.practiceLevel ?? selectedLevel,
+    };
+  };
+
+  const initialListeningRef = useRef<Required<ListeningSubState> | null>(null);
+  if (initialListeningRef.current === null) {
+    initialListeningRef.current = resolveValidListeningState(persistedState);
+  }
+
+  const [activeMode, setActiveMode] = useState<StudioMode>(initialListeningRef.current.activeMode);
+  const [practiceLevel, setPracticeLevel] = useState<ProficiencyLevel>(
+    initialListeningRef.current.practiceLevel
+  );
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [generatingMoreFor, setGeneratingMoreFor] = useState<string | null>(null);
@@ -211,6 +254,8 @@ export function ListeningPronunciationView({
   const userAudioUrlRef = useRef<string | null>(null);
   const compareSessionRef = useRef<number>(0);
   const compareTimerRef = useRef<number | null>(null);
+  const prevSelectedLevelPropRef = useRef<ProficiencyLevel>(selectedLevel);
+  const lastEmittedSubStateRef = useRef<Required<ListeningSubState>>(initialListeningRef.current);
   const activeCaptureTargetRef = useRef<{
     key: string;
     mode: RecordingExerciseMode;
@@ -233,7 +278,10 @@ export function ListeningPronunciationView({
   };
 
   useEffect(() => {
-    setPracticeLevel(selectedLevel);
+    if (prevSelectedLevelPropRef.current !== selectedLevel) {
+      prevSelectedLevelPropRef.current = selectedLevel;
+      setPracticeLevel(selectedLevel);
+    }
   }, [selectedLevel]);
 
   useEffect(() => {
@@ -686,7 +734,9 @@ export function ListeningPronunciationView({
   // =========================================================================
   // 1. Repeat & Pronunciation Evaluation State
   // =========================================================================
-  const [repeatSource, setRepeatSource] = useState<'all' | 'words' | 'sentences' | 'vocab'>('all');
+  const [repeatSource, setRepeatSource] = useState<'all' | 'words' | 'sentences' | 'vocab'>(
+    initialListeningRef.current.repeatSource
+  );
   const [activeRepeatId, setActiveRepeatId] = useState<string | null>(null);
   const [repeatHistory, setRepeatHistory] = useState<string[]>([]);
   const [repeatCompletedView, setRepeatCompletedView] = useState(false);
@@ -958,7 +1008,9 @@ export function ListeningPronunciationView({
   // =========================================================================
   // 2. Smart Dictation State ("كلمة" vs "جملة")
   // =========================================================================
-  const [dictationKind, setDictationKind] = useState<'word' | 'sentence'>('word');
+  const [dictationKind, setDictationKind] = useState<'word' | 'sentence'>(
+    initialListeningRef.current.dictationKind
+  );
   const [activeDictationId, setActiveDictationId] = useState<string | null>(null);
   const [dictationHistory, setDictationHistory] = useState<string[]>([]);
   const [dictationCompletedView, setDictationCompletedView] = useState(false);
@@ -1130,7 +1182,9 @@ export function ListeningPronunciationView({
   // =========================================================================
   // 3. Sound-Alike Pairs ("المتشابهات") + "اختبرني" State
   // =========================================================================
-  const [pairsLevelScope, setPairsLevelScope] = useState<'all' | ProficiencyLevel>('all');
+  const [pairsLevelScope, setPairsLevelScope] = useState<'all' | ProficiencyLevel>(
+    initialListeningRef.current.pairsLevelScope
+  );
   const [pairsSubMode, setPairsSubMode] = useState<'practice' | 'test'>('practice');
   const [testQueue, setTestQueue] = useState<Array<{ pair: SoundAlikePair; targetSlot: 0 | 1 }>>([]);
   const [testQuestionIdx, setTestQuestionIdx] = useState(0);
@@ -1220,7 +1274,9 @@ export function ListeningPronunciationView({
   // =========================================================================
   // 4. "الاستماع وتقييم النطق" (Listen & Pronounce Check) State
   // =========================================================================
-  const [drillSubTab, setDrillSubTab] = useState<'listen_choose' | 'sentence_reading'>('listen_choose');
+  const [drillSubTab, setDrillSubTab] = useState<'listen_choose' | 'sentence_reading'>(
+    initialListeningRef.current.drillSubTab
+  );
   const [activeLcId, setActiveLcId] = useState<string | null>(null);
   const [lcCompletedView, setLcCompletedView] = useState(false);
   const [lcSelectedOpt, setLcSelectedOpt] = useState<number | null>(null);
@@ -1795,6 +1851,55 @@ export function ListeningPronunciationView({
       }
     }
   };
+
+  // Sync incoming persistedState updates (e.g. browser Back/Forward hashchange) without triggering audio
+  useEffect(() => {
+    if (!persistedState) return;
+    const incoming = resolveValidListeningState(persistedState);
+    if (!isSameListeningSubState(incoming, lastEmittedSubStateRef.current)) {
+      stopAllAudioPlayback();
+      lastEmittedSubStateRef.current = incoming;
+      setActiveMode(incoming.activeMode);
+      setDrillSubTab(incoming.drillSubTab);
+      setRepeatSource(incoming.repeatSource);
+      setDictationKind(incoming.dictationKind);
+      setPairsLevelScope(incoming.pairsLevelScope);
+      setPracticeLevel(incoming.practiceLevel);
+      setPairsSubMode('practice');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    persistedState?.activeMode,
+    persistedState?.drillSubTab,
+    persistedState?.repeatSource,
+    persistedState?.dictationKind,
+    persistedState?.pairsLevelScope,
+    persistedState?.practiceLevel,
+  ]);
+
+  // Emit validated internal state changes upstream for refresh & hash persistence
+  useEffect(() => {
+    const nextState: Required<ListeningSubState> = {
+      activeMode,
+      drillSubTab,
+      repeatSource,
+      dictationKind,
+      pairsLevelScope,
+      practiceLevel,
+    };
+    if (!isSameListeningSubState(nextState, lastEmittedSubStateRef.current)) {
+      lastEmittedSubStateRef.current = nextState;
+      onPersistedStateChange?.(nextState);
+    }
+  }, [
+    activeMode,
+    dictationKind,
+    drillSubTab,
+    onPersistedStateChange,
+    pairsLevelScope,
+    practiceLevel,
+    repeatSource,
+  ]);
 
   // =========================================================================
   // 5. Free Arabic Speaking ("تكلّم / قل شيئاً") State

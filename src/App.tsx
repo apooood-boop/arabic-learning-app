@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  ArrowDown,
+  ArrowLeft,
   ArrowRight,
   Award,
+  BarChart3,
   BookOpen,
   CheckCircle2,
   Clock,
   Flame,
   GraduationCap,
+  Headphones,
   History,
   Layers,
   LogIn,
   NotebookPen,
   Plus,
+  Sparkles,
   Trash2,
   Video,
   Volume2,
@@ -68,6 +71,7 @@ import {
   getActiveUser,
   isAdminUser,
   logoutUser,
+  refreshActiveUserFromCloud,
   syncAuthUserFromSupabaseSession,
 } from './utils/auth';
 import {
@@ -120,16 +124,27 @@ import {
   AppNavigationRoute,
   clearNavigationPersistence,
   clearUrlHash,
+  DEFAULT_EXAMS_SUBSTATE,
+  DEFAULT_HISTORY_SUBSTATE,
+  DEFAULT_LISTENING_SUBSTATE,
   DEFAULT_NAVIGATION_ROUTE,
+  DEFAULT_SECTION_SUBSTATES,
+  DEFAULT_VOCABULARY_SUBSTATE,
+  ExamsSubState,
+  HistorySubState,
+  ListeningSubState,
   NavSection,
   parseHashToRoute,
   readSavedScrollY,
   resolveInitialNavigation,
   saveRouteToSession,
   saveScrollY,
+  saveSectionSubStatesToSession,
+  SectionSubStates,
   serializeRouteToHash,
   syncUrlHash,
   validateRouteAgainstLessons,
+  VocabularySubState,
 } from './utils/navigationState';
 
 const DEFAULT_PREFERENCES: ReaderPreferences = {
@@ -150,6 +165,24 @@ function getYesterdayDateKey(): string {
   const d = new Date();
   d.setDate(d.getDate() - 1);
   return getLocalDateKey(d);
+}
+
+function getLocalTimeGreeting(date = new Date()): 'صباح الخير' | 'مساء الخير' {
+  return date.getHours() < 12 ? 'صباح الخير' : 'مساء الخير';
+}
+
+function resolveGreetingDisplayName(user: AuthUser | null): string | null {
+  if (!user || user.isGuest) return null;
+  const normalizedName =
+    typeof user.name === 'string' ? user.name.replace(/\s+/g, ' ').trim() : '';
+  if (normalizedName) {
+    return normalizedName;
+  }
+  const emailLocal =
+    typeof user.email === 'string' && user.email.includes('@')
+      ? user.email.split('@')[0].replace(/\s+/g, ' ').trim()
+      : '';
+  return emailLocal || null;
 }
 
 const INITIAL_COMPARE_STATE: WordCompareState = {
@@ -475,6 +508,9 @@ export default function App() {
   const [activeNavSection, setActiveNavSection] = useState<NavSection>(
     initialNavRef.current.route.navSection
   );
+  const [sectionSubStates, setSectionSubStates] = useState<SectionSubStates>(
+    initialNavRef.current.subStates
+  );
   const [activeHeroSwitch, setActiveHeroSwitch] = useState<
     'levels' | 'practice' | 'notes' | 'addText' | null
   >(() => (initialNavRef.current?.route.navSection === 'levels' ? 'levels' : null));
@@ -575,6 +611,7 @@ export default function App() {
   );
   const hasInitializedRouteSyncRef = useRef<boolean>(false);
   const isSyncingFromHistoryRef = useRef<boolean>(false);
+  const lastSyncedPrimaryRouteRef = useRef<AppNavigationRoute>(initialNavRef.current.route);
 
   useEffect(() => {
     customLessonsRef.current = customLessons;
@@ -735,6 +772,57 @@ export default function App() {
       setIsAuthModalOpen(true);
     }
 
+    let isMounted = true;
+    let lastFocusRefreshAt = 0;
+
+    const applyRefreshedUser = (syncedUser: AuthUser | null, hadCallback = false) => {
+      if (!isMounted || !syncedUser) return;
+      setCurrentUser((prev) => {
+        if (
+          prev &&
+          !prev.isGuest &&
+          (prev.id === syncedUser.id ||
+            prev.email.trim().toLowerCase() === syncedUser.email.trim().toLowerCase())
+        ) {
+          if (
+            prev.id === syncedUser.id &&
+            prev.name === syncedUser.name &&
+            prev.email === syncedUser.email &&
+            prev.role === syncedUser.role &&
+            prev.isPrimaryOwner === syncedUser.isPrimaryOwner
+          ) {
+            return prev;
+          }
+          return syncedUser;
+        }
+        if (!prev || prev.isGuest || hadCallback) {
+          migrateGuestDataToAccount(syncedUser.id);
+          return syncedUser;
+        }
+        return prev;
+      });
+    };
+
+    // Always hydrate authoritative role/profile from Supabase on initial load & hard page refresh
+    void refreshActiveUserFromCloud(getActiveUser()).then((refreshed) => {
+      applyRefreshedUser(refreshed, false);
+    });
+
+    const handleVisibilityOrFocusRefresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastFocusRefreshAt < 5000) return;
+      lastFocusRefreshAt = now;
+      const active = getActiveUser();
+      if (!active || active.isGuest) return;
+      void refreshActiveUserFromCloud(active).then((refreshed) => {
+        applyRefreshedUser(refreshed, false);
+      });
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocusRefresh);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocusRefresh);
+
     const {
       data: { subscription },
     } = client.auth.onAuthStateChange((event, session) => {
@@ -750,33 +838,35 @@ export default function App() {
         return;
       }
 
-      if (event === 'SIGNED_IN' && session?.user) {
-        const hadCallback = hasSupabaseAuthRedirectInUrl();
-        void syncAuthUserFromSupabaseSession(session.user).then((syncedUser) => {
-          if (!syncedUser) return;
-          setCurrentUser((prev) => {
-            if (prev && !prev.isGuest && prev.email === syncedUser.email) {
-              return syncedUser;
+      if (
+        (event === 'INITIAL_SESSION' ||
+          event === 'SIGNED_IN' ||
+          event === 'TOKEN_REFRESHED' ||
+          event === 'USER_UPDATED') &&
+        session?.user
+      ) {
+        const hadCallback = event === 'SIGNED_IN' && hasSupabaseAuthRedirectInUrl();
+        void syncAuthUserFromSupabaseSession(session.user, session.access_token).then(
+          (syncedUser) => {
+            if (!isMounted || !syncedUser) return;
+            applyRefreshedUser(syncedUser, hadCallback);
+            if (hadCallback) {
+              clearUrlHash(true);
+              setIsAuthModalOpen(false);
+              showLessonToast(
+                true,
+                'تم تأكيد بريدك الإلكتروني وتسجيل الدخول بنجاح! · Email confirmed and signed in.'
+              );
             }
-            if (!prev || prev.isGuest || hadCallback) {
-              migrateGuestDataToAccount(syncedUser.id);
-              return syncedUser;
-            }
-            return prev;
-          });
-          if (hadCallback) {
-            clearUrlHash(true);
-            setIsAuthModalOpen(false);
-            showLessonToast(
-              true,
-              'تم تأكيد بريدك الإلكتروني وتسجيل الدخول بنجاح! · Email confirmed and signed in.'
-            );
           }
-        });
+        );
       }
     });
 
     return () => {
+      isMounted = false;
+      window.removeEventListener('focus', handleVisibilityOrFocusRefresh);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocusRefresh);
       subscription.unsubscribe();
     };
   }, [showLessonToast]);
@@ -1233,7 +1323,7 @@ export default function App() {
     }
   }, []);
 
-  // Persist active view/lesson route to URL hash and sessionStorage; guard against invalid/logged-out routes
+  // Persist active view/lesson route + internal section sub-modes to URL hash and sessionStorage; guard against invalid/logged-out routes
   useEffect(() => {
     if (!currentUser) {
       if (!hasSupabaseAuthRedirectInUrl()) {
@@ -1260,13 +1350,22 @@ export default function App() {
     }
 
     const resolvedRoute = validated.route;
-    const targetHash = serializeRouteToHash(resolvedRoute);
+    const targetHash = serializeRouteToHash(resolvedRoute, sectionSubStates);
     saveRouteToSession(sessionScope, resolvedRoute);
+    saveSectionSubStatesToSession(sessionScope, sectionSubStates);
+
+    const prevPrimary = lastSyncedPrimaryRouteRef.current;
+    const primaryRouteChanged =
+      prevPrimary.tab !== resolvedRoute.tab ||
+      prevPrimary.navSection !== resolvedRoute.navSection ||
+      prevPrimary.lessonId !== resolvedRoute.lessonId;
+    lastSyncedPrimaryRouteRef.current = resolvedRoute;
 
     if (
       !hasInitializedRouteSyncRef.current ||
       validated.fellBack ||
-      isSyncingFromHistoryRef.current
+      isSyncingFromHistoryRef.current ||
+      !primaryRouteChanged
     ) {
       syncUrlHash(targetHash, 'replace');
       hasInitializedRouteSyncRef.current = true;
@@ -1274,9 +1373,17 @@ export default function App() {
     } else {
       syncUrlHash(targetHash, 'push');
     }
-  }, [currentUser, sessionScope, activeTab, activeNavSection, activeLessonId, allLessons]);
+  }, [
+    currentUser,
+    sessionScope,
+    activeTab,
+    activeNavSection,
+    activeLessonId,
+    sectionSubStates,
+    allLessons,
+  ]);
 
-  // Sync browser Back/Forward hash navigation cleanly with auth & lesson validation
+  // Sync browser Back/Forward hash navigation cleanly with auth, lesson validation, and internal sub-modes
   useEffect(() => {
     const handleHashChange = () => {
       if (!currentUser) {
@@ -1300,13 +1407,44 @@ export default function App() {
       } else {
         const validated = validateRouteAgainstLessons(parsed.route, validLessonIds);
         nextRoute = validated.route;
-        shouldReplace = validated.fellBack;
+        shouldReplace = validated.fellBack || Boolean(parsed.hadInvalidSubParams);
       }
 
       const routeChanged =
         nextRoute.tab !== activeTab ||
         nextRoute.navSection !== activeNavSection ||
         nextRoute.lessonId !== activeLessonId;
+
+      const updatedSubStates: SectionSubStates = (() => {
+        const next = {
+          vocabulary: { ...sectionSubStates.vocabulary },
+          listening: { ...sectionSubStates.listening },
+          exams: { ...sectionSubStates.exams },
+          history: { ...sectionSubStates.history },
+        };
+        if (nextRoute.tab === 'vocabulary') {
+          next.vocabulary = {
+            ...DEFAULT_VOCABULARY_SUBSTATE,
+            ...(parsed?.subStatePatch?.vocabulary ?? {}),
+          };
+        } else if (nextRoute.tab === 'listening') {
+          next.listening = {
+            ...DEFAULT_LISTENING_SUBSTATE,
+            ...(parsed?.subStatePatch?.listening ?? {}),
+          };
+        } else if (nextRoute.tab === 'exams') {
+          next.exams = {
+            ...DEFAULT_EXAMS_SUBSTATE,
+            ...(parsed?.subStatePatch?.exams ?? {}),
+          };
+        } else if (nextRoute.tab === 'history') {
+          next.history = {
+            ...DEFAULT_HISTORY_SUBSTATE,
+            ...(parsed?.subStatePatch?.history ?? {}),
+          };
+        }
+        return next;
+      })();
 
       if (routeChanged) {
         isSyncingFromHistoryRef.current = true;
@@ -1316,13 +1454,16 @@ export default function App() {
         setActiveHeroSwitch(nextRoute.navSection === 'levels' ? 'levels' : null);
         setWordSelection(null);
       }
+      setSectionSubStates(updatedSubStates);
 
-      const nextHash = serializeRouteToHash(nextRoute);
+      const nextHash = serializeRouteToHash(nextRoute, updatedSubStates);
       if (shouldReplace) {
         syncUrlHash(nextHash, 'replace');
       }
 
-      const savedY = readSavedScrollY(sessionScope, nextHash);
+      const savedY =
+        readSavedScrollY(sessionScope, nextHash) ||
+        readSavedScrollY(sessionScope, serializeRouteToHash(nextRoute));
       window.requestAnimationFrame(() => {
         if (savedY > 0) {
           window.scrollTo({ top: savedY, behavior: 'auto' });
@@ -1336,16 +1477,19 @@ export default function App() {
 
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [currentUser, sessionScope, allLessons]);
+  }, [currentUser, sessionScope, allLessons, activeTab, activeNavSection, activeLessonId, sectionSubStates]);
 
   // Persist scroll position per view in sessionStorage across reloads
   useEffect(() => {
     if (!currentUser) return;
-    const routeHash = serializeRouteToHash({
-      tab: activeTab,
-      navSection: activeNavSection,
-      lessonId: activeLessonId,
-    });
+    const routeHash = serializeRouteToHash(
+      {
+        tab: activeTab,
+        navSection: activeNavSection,
+        lessonId: activeLessonId,
+      },
+      sectionSubStates
+    );
 
     let timer: number | null = null;
     const flushScroll = () => {
@@ -1373,7 +1517,7 @@ export default function App() {
       window.removeEventListener('pagehide', flushScroll);
       window.removeEventListener('beforeunload', flushScroll);
     };
-  }, [currentUser, sessionScope, activeTab, activeNavSection, activeLessonId]);
+  }, [currentUser, sessionScope, activeTab, activeNavSection, activeLessonId, sectionSubStates]);
 
   const vocabStatusMap = useMemo(() => {
     const map = new Map<string, VocabCard['status']>();
@@ -1418,6 +1562,29 @@ export default function App() {
   }, [studyStreak, todayKey, yesterdayKey]);
 
   const studiedToday = studyStreak.lastActivityDate === todayKey && effectiveStreakCount > 0;
+
+  const [timeGreeting, setTimeGreeting] = useState<'صباح الخير' | 'مساء الخير'>(() =>
+    getLocalTimeGreeting()
+  );
+
+  useEffect(() => {
+    const syncGreeting = () => {
+      const next = getLocalTimeGreeting();
+      setTimeGreeting((prev) => (prev === next ? prev : next));
+    };
+    syncGreeting();
+    const intervalId = window.setInterval(syncGreeting, 60_000);
+    window.addEventListener('focus', syncGreeting);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncGreeting);
+    };
+  }, []);
+
+  const greetingDisplayName = useMemo(
+    () => resolveGreetingDisplayName(currentUser),
+    [currentUser]
+  );
 
   const recordStudyActivity = useCallback(
     (actionType?: 'added' | 'reviewed' | 'translated', cardId?: string) => {
@@ -1465,9 +1632,33 @@ export default function App() {
     setWordSelection(null);
   };
 
+  const handleVocabSubStateChange = useCallback((next: VocabularySubState) => {
+    setSectionSubStates((prev) => ({ ...prev, vocabulary: next }));
+  }, []);
+
+  const handleListeningSubStateChange = useCallback((next: ListeningSubState) => {
+    setSectionSubStates((prev) => ({ ...prev, listening: next }));
+  }, []);
+
+  const handleExamsSubStateChange = useCallback((next: ExamsSubState) => {
+    setSectionSubStates((prev) => ({ ...prev, exams: next }));
+  }, []);
+
+  const handleHistorySubStateChange = useCallback((next: HistorySubState) => {
+    setSectionSubStates((prev) => ({ ...prev, history: next }));
+  }, []);
+
   const handleSelectTab = (tab: ActiveTab) => {
     if (tab === 'vocabulary') {
       setPracticeScopeRequest((prev) => ({ scope: 'all', seq: prev.seq + 1 }));
+      setSectionSubStates((prev) => ({
+        ...prev,
+        vocabulary: {
+          ...prev.vocabulary,
+          studyMode: 'cards',
+          srsScope: 'all',
+        },
+      }));
     }
     if (tab === 'lessons') {
       setActiveLessonId(null);
@@ -1482,6 +1673,15 @@ export default function App() {
   const handleOpenDifficultPractice = () => {
     setActiveHeroSwitch('practice');
     setPracticeScopeRequest((prev) => ({ scope: 'hard', seq: prev.seq + 1 }));
+    setSectionSubStates((prev) => ({
+      ...prev,
+      vocabulary: {
+        ...prev.vocabulary,
+        studyMode: 'srs',
+        filter: 'hard',
+        srsScope: 'hard',
+      },
+    }));
     setActiveTab('vocabulary');
     setActiveNavSection('vocabulary');
     setWordSelection(null);
@@ -1503,9 +1703,7 @@ export default function App() {
     setActiveNavSection('levels');
     setActiveLessonId(null);
     setWordSelection(null);
-    window.requestAnimationFrame(() => {
-      levelsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleUpdateReadingHistory = useCallback(
@@ -1672,6 +1870,7 @@ export default function App() {
     setActiveLessonId(null);
     setActiveTab('lessons');
     setActiveNavSection('home');
+    setSectionSubStates(DEFAULT_SECTION_SUBSTATES);
     setActiveHeroSwitch(null);
     setIsAddLessonOpen(false);
     setIsNotesOpen(false);
@@ -2787,7 +2986,8 @@ export default function App() {
         isViewingLesson={isViewingLesson}
         onExitLesson={() => {
           setActiveLessonId(null);
-          setActiveNavSection('home');
+          setActiveNavSection('levels');
+          setActiveHeroSwitch('levels');
           setWordSelection(null);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
@@ -2848,6 +3048,7 @@ export default function App() {
               setCurrentUser(user);
               setActiveTab('lessons');
               setActiveNavSection('home');
+              setSectionSubStates(DEFAULT_SECTION_SUBSTATES);
               setActiveHeroSwitch(null);
               setActiveLessonId(null);
               setWordSelection(null);
@@ -2898,7 +3099,8 @@ export default function App() {
                 onSelectWord={handleSelectWord}
                 onBackToList={() => {
                   setActiveLessonId(null);
-                  setActiveNavSection('home');
+                  setActiveNavSection('levels');
+                  setActiveHeroSwitch('levels');
                   setWordSelection(null);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
@@ -2906,207 +3108,62 @@ export default function App() {
                 notesCount={studyNotes.length}
                 onOpenNotes={(ctx) => handleOpenNotes(ctx)}
               />
-            ) : (
-              <div className="space-y-9">
-                {/* Refined Dark Olive Welcome Banner */}
-                <section className="animate-fade-slide-up relative overflow-hidden rounded-2xl border border-[#3E522D] bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] text-[#FAFBF8] shadow-md">
-                  <div className="islamic-geo-pattern pointer-events-none absolute inset-0 opacity-40" />
-                  <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-[#D4A338]/15 blur-3xl" />
-                  <div className="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-[#DCE5D3]/10 blur-3xl" />
+            ) : activeNavSection === 'levels' ? (
+              <div className="space-y-6">
+                {/* Dedicated Level Lessons Top Bar: Back to Home + Level Switcher */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={handleSelectHome}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#2D3B22] hover:border-[#3E522D]/60 hover:bg-[#EEF2E9] shadow-2xs transition-colors cursor-pointer touch-manipulation"
+                  >
+                    <ArrowLeft className="h-4 w-4 shrink-0 text-[#3E522D]" aria-hidden="true" />
+                    <span className="font-arabic-cairo">العودة للرئيسية</span>
+                    <span className="text-[#5A6552] font-normal">· Home</span>
+                  </button>
 
-                  <div className="relative mx-auto max-w-3xl px-6 py-10 sm:px-10 sm:py-12 text-center space-y-5">
-                    <div className="space-y-3">
-                      <h1
-                        dir="rtl"
-                        lang="ar"
-                        className="font-arabic-scheherazade text-[clamp(1.75rem,4.4vw,3rem)] font-bold text-white leading-[1.5]"
-                      >
-                        اقرأ، استمع، تدرب، وطور لغتك!
-                      </h1>
-
-                      <p className="mx-auto max-w-xl text-xs sm:text-sm text-[#DCE5D3] leading-relaxed pt-1">
-                        Improve your Arabic through level-based reading, audio listening, pronunciation practice, and instant word translations. Build your vocabulary and develop your language skills in context.
-                      </p>
-                    </div>
-
-                    <div
-                      role="group"
-                      aria-label="Primary actions"
-                      className="flex flex-wrap items-center justify-center gap-3 pt-1 pb-1"
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={activeHeroSwitch === 'levels'}
-                        onClick={handleSelectLevelsNav}
-                        className={`qalam-switch-btn text-xs sm:text-sm font-bold ${
-                          activeHeroSwitch === 'levels' ? 'is-active' : ''
-                        }`}
-                      >
-                        <span>{levelInfo.en} Lessons</span>
-                        <span dir="rtl" lang="ar" className="font-arabic-cairo text-xs">
-                          ({levelInfo.ar})
-                        </span>
-                        <ArrowDown
-                          className={`h-3.5 w-3.5 transition-colors duration-[180ms] ${
-                            activeHeroSwitch === 'levels' ? 'text-[#1F2718]' : 'text-[#FACC15]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setIsQuickStudyOpen(true)}
-                        className="qalam-switch-btn text-xs sm:text-sm font-bold"
-                        title="Instant 5-card flashcard review from your due words"
-                      >
-                        <Zap
-                          className="h-4 w-4 shrink-0 text-[#FACC15]"
-                          aria-hidden="true"
-                        />
-                        <span className="font-arabic-cairo">دراسة سريعة</span>
-                        <span className="text-[11px] font-semibold text-[#DCE5D3]">
-                          · Quick Study
-                        </span>
-                        {quickStudyDueCount > 0 && (
-                          <span className="rounded-md bg-[#FACC15] px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#1F2718]">
-                            {Math.min(5, quickStudyDueCount)}
-                            {quickStudyDueCount > 5 ? `/${quickStudyDueCount}` : ''}
-                          </span>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        aria-pressed={activeHeroSwitch === 'practice'}
-                        onClick={handleOpenDifficultPractice}
-                        className={`qalam-switch-btn text-xs sm:text-sm font-semibold ${
-                          activeHeroSwitch === 'practice' ? 'is-active font-bold' : ''
-                        }`}
-                      >
-                        <Flame
-                          className={`h-4 w-4 shrink-0 transition-colors duration-[180ms] ${
-                            activeHeroSwitch === 'practice' ? 'text-[#2D3B22]' : 'text-[#FACC15]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span>Practice Cards</span>
-                        {difficultCount > 0 && (
-                          <span
-                            className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors duration-[180ms] ${
-                              activeHeroSwitch === 'practice'
-                                ? 'bg-[#2D3B22]/15 text-[#1F2718]'
-                                : 'bg-[#182111]/60 text-[#FACC15]'
-                            }`}
-                          >
-                            {difficultCount}
-                          </span>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleSelectTab('history')}
-                        className="qalam-switch-btn text-xs sm:text-sm font-semibold"
-                        title="سجل القراءة · View reading history and speed"
-                      >
-                        <History
-                          className="h-4 w-4 shrink-0 text-[#FACC15]"
-                          aria-hidden="true"
-                        />
-                        <span className="font-arabic-cairo">سجل القراءة</span>
-                        <span className="text-[11px] font-semibold text-[#DCE5D3]">
-                          · History
-                        </span>
-                        {readingHistory.length > 0 && (
-                          <span className="rounded-md bg-[#182111]/60 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#FACC15]">
-                            {readingHistory.length}
-                          </span>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        aria-pressed={activeHeroSwitch === 'notes'}
-                        onClick={() => handleOpenNotes()}
-                        className={`qalam-switch-btn text-xs sm:text-sm font-semibold ${
-                          activeHeroSwitch === 'notes' ? 'is-active font-bold' : ''
-                        }`}
-                      >
-                        <NotebookPen
-                          className={`h-4 w-4 shrink-0 transition-colors duration-[180ms] ${
-                            activeHeroSwitch === 'notes' ? 'text-[#2D3B22]' : 'text-[#FACC15]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span className="font-arabic-cairo">My Notes · ملاحظاتي</span>
-                        {studyNotes.length > 0 && (
-                          <span
-                            className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors duration-[180ms] ${
-                              activeHeroSwitch === 'notes'
-                                ? 'bg-[#2D3B22]/15 text-[#1F2718]'
-                                : 'bg-[#182111]/60 text-[#FACC15]'
-                            }`}
-                          >
-                            {studyNotes.length}
-                          </span>
-                        )}
-                      </button>
-
-                      {canAddContent && (
+                  <div
+                    role="group"
+                    aria-label="Switch lesson level"
+                    className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1 shadow-2xs"
+                  >
+                    {(['beginner', 'intermediate', 'advanced'] as ProficiencyLevel[]).map((lvl) => {
+                      const info = LEVEL_LABELS[lvl];
+                      const active = selectedLevel === lvl;
+                      return (
                         <button
+                          key={lvl}
                           type="button"
-                          aria-pressed={activeHeroSwitch === 'addText'}
-                          onClick={() => {
-                            setActiveHeroSwitch('addText');
-                            setIsAddLessonOpen(true);
-                          }}
-                          className={`qalam-switch-btn text-xs sm:text-sm font-semibold ${
-                            activeHeroSwitch === 'addText' ? 'is-active font-bold' : ''
+                          aria-pressed={active}
+                          onClick={() => handleSelectLevel(lvl)}
+                          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer touch-manipulation ${
+                            active
+                              ? 'bg-[#2D3B22] text-[#FACC15] shadow-2xs'
+                              : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
                           }`}
                         >
-                          <Plus
-                            className={`h-4 w-4 shrink-0 transition-colors duration-[180ms] ${
-                              activeHeroSwitch === 'addText' ? 'text-[#2D3B22]' : 'text-[#FACC15]'
+                          <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                            {info.ar}
+                          </span>
+                          <span className="hidden sm:inline">{info.en}</span>
+                          <span
+                            className={`font-mono text-[10px] tabular-nums ${
+                              active ? 'text-[#FAFBF8]/90' : 'text-[#6B7861]'
                             }`}
-                            aria-hidden="true"
-                          />
-                          <span className="font-arabic-cairo">إضافة نص جديد (Add New Text)</span>
+                          >
+                            ({levelCounts[lvl]})
+                          </span>
                         </button>
-                      )}
-                    </div>
-
-                    {/* Subtle Compact Hero Stats Strip */}
-                    <div className="mx-auto flex flex-wrap items-center justify-center gap-6 border-t border-white/15 pt-5 text-xs sm:text-sm">
-                      <div className="flex items-baseline gap-2">
-                        <span className="font-mono text-xl font-bold tabular-nums text-[#E8B948]">
-                          {learnedCount}
-                        </span>
-                        <span className="text-[#DCE5D3] font-medium">Words Learned</span>
-                      </div>
-                      <span className="text-white/25" aria-hidden="true">|</span>
-                      <div className="flex items-baseline gap-2">
-                        <span className="font-mono text-xl font-bold tabular-nums text-white">
-                          {allLessons.length}
-                        </span>
-                        <span className="text-[#DCE5D3] font-medium">Lessons Available</span>
-                      </div>
-                      <span className="text-white/25" aria-hidden="true">|</span>
-                      <div className="flex items-baseline gap-2">
-                        <span className="font-mono text-xl font-bold tabular-nums text-[#E8B948]">
-                          {effectiveStreakCount}
-                        </span>
-                        <span className="text-[#DCE5D3] font-medium">Day Streak</span>
-                      </div>
-                    </div>
+                      );
+                    })}
                   </div>
-                </section>
+                </div>
 
-                {/* Filtered Lessons List (repeated in-page level cards hidden; level switched cleanly from sticky top bar under الدروس) */}
+                {/* Dedicated Filtered Lessons Section */}
                 <section
                   id="lessons-list-section"
                   ref={levelsSectionRef}
-                  className="scroll-mt-20 space-y-5 animate-fade-slide-up animate-delay-150"
+                  className="scroll-mt-20 space-y-5 animate-fade-slide-up"
                 >
                   <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-5 sm:p-7 text-[#FAFBF8] shadow-lg">
                     <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -3121,13 +3178,13 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-wrap items-baseline gap-2.5 sm:gap-3 min-w-0">
-                          <h2
+                          <h1
                             dir="rtl"
                             lang="ar"
                             className="font-arabic-cairo text-[clamp(1.3rem,2.8vw,1.875rem)] font-bold text-[#FACC15] leading-[1.35]"
                           >
                             دروس المستوى {levelInfo.ar}
-                          </h2>
+                          </h1>
                           <span className="font-display text-[clamp(1rem,1.9vw,1.3rem)] font-semibold text-white">
                             {levelInfo.en} Lessons
                           </span>
@@ -3329,11 +3386,399 @@ export default function App() {
                     })}
                   </div>
                 </section>
+              </div>
+            ) : (
+              <div className="space-y-8">
+                {/* Unified Dark Olive Home Hero Card (No Direct Lessons List Below) */}
+                <section
+                  aria-label="Qalam study dashboard hero"
+                  className="animate-fade-slide-up relative overflow-hidden rounded-2xl border border-[#3E522D] bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] text-[#FAFBF8] shadow-md"
+                >
+                  <div className="islamic-geo-pattern pointer-events-none absolute inset-0 opacity-40" />
+                  <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-[#D4A338]/15 blur-3xl" />
+                  <div className="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-[#DCE5D3]/10 blur-3xl" />
+
+                  <div className="relative mx-auto max-w-4xl px-4 py-7 sm:px-8 sm:py-9 lg:px-10 lg:py-10 text-center space-y-5">
+                    <div className="space-y-2.5">
+                      <h1
+                        dir="rtl"
+                        lang="ar"
+                        className="font-arabic-cairo text-[clamp(1.5rem,3.9vw,2.5rem)] font-bold text-white leading-[1.45] max-w-full break-words"
+                      >
+                        <span>
+                          {greetingDisplayName ? (
+                            <>
+                              {timeGreeting} يا <bdi>{greetingDisplayName}</bdi>
+                            </>
+                          ) : (
+                            timeGreeting
+                          )}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="qalam-wave-hand mr-2 select-none align-middle"
+                        >
+                          👋
+                        </span>
+                      </h1>
+
+                      <div className="mx-auto max-w-2xl space-y-1.5">
+                        <p
+                          dir="rtl"
+                          lang="ar"
+                          className="font-arabic-cairo text-sm sm:text-base font-medium text-[#FAFBF8] leading-relaxed"
+                        >
+                          رحلتك في تعلم العربية مستمرة. خطوة صغيرة اليوم، تقدم كبير غدا.
+                        </p>
+                        <p className="text-xs sm:text-[13px] text-[#DCE5D3]/85 leading-relaxed">
+                          Your Arabic learning journey continues. A small step today, big progress tomorrow.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* All Existing Quick-Access Action Buttons (Preserved Intact) */}
+                    <div
+                      role="group"
+                      aria-label="Primary actions"
+                      className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 pt-1"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={activeHeroSwitch === 'levels'}
+                        onClick={handleSelectLevelsNav}
+                        className={`qalam-switch-btn text-xs sm:text-sm font-bold ${
+                          activeHeroSwitch === 'levels' ? 'is-active' : ''
+                        }`}
+                      >
+                        <BookOpen
+                          className={`h-4 w-4 shrink-0 transition-colors duration-[180ms] ${
+                            activeHeroSwitch === 'levels' ? 'text-[#1F2718]' : 'text-[#FACC15]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>{levelInfo.en} Lessons</span>
+                        <span dir="rtl" lang="ar" className="font-arabic-cairo text-xs">
+                          ({levelInfo.ar})
+                        </span>
+                        <ArrowRight
+                          className={`h-3.5 w-3.5 shrink-0 transition-colors duration-[180ms] ${
+                            activeHeroSwitch === 'levels' ? 'text-[#1F2718]' : 'text-[#FACC15]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsQuickStudyOpen(true)}
+                        className="qalam-switch-btn text-xs sm:text-sm font-bold"
+                        title="Instant 5-card flashcard review from your due words"
+                      >
+                        <Zap
+                          className="h-4 w-4 shrink-0 text-[#FACC15]"
+                          aria-hidden="true"
+                        />
+                        <span className="font-arabic-cairo">دراسة سريعة</span>
+                        <span className="text-[11px] font-semibold text-[#DCE5D3]">
+                          · Quick Study
+                        </span>
+                        {quickStudyDueCount > 0 && (
+                          <span className="rounded-md bg-[#FACC15] px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#1F2718]">
+                            {Math.min(5, quickStudyDueCount)}
+                            {quickStudyDueCount > 5 ? `/${quickStudyDueCount}` : ''}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={activeHeroSwitch === 'practice'}
+                        onClick={handleOpenDifficultPractice}
+                        className={`qalam-switch-btn text-xs sm:text-sm font-semibold ${
+                          activeHeroSwitch === 'practice' ? 'is-active font-bold' : ''
+                        }`}
+                      >
+                        <Flame
+                          className={`h-4 w-4 shrink-0 transition-colors duration-[180ms] ${
+                            activeHeroSwitch === 'practice' ? 'text-[#2D3B22]' : 'text-[#FACC15]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>Practice Cards</span>
+                        {difficultCount > 0 && (
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors duration-[180ms] ${
+                              activeHeroSwitch === 'practice'
+                                ? 'bg-[#2D3B22]/15 text-[#1F2718]'
+                                : 'bg-[#182111]/60 text-[#FACC15]'
+                            }`}
+                          >
+                            {difficultCount}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('history')}
+                        className="qalam-switch-btn text-xs sm:text-sm font-semibold"
+                        title="سجل القراءة · View reading history and speed"
+                      >
+                        <History
+                          className="h-4 w-4 shrink-0 text-[#FACC15]"
+                          aria-hidden="true"
+                        />
+                        <span className="font-arabic-cairo">سجل القراءة</span>
+                        <span className="text-[11px] font-semibold text-[#DCE5D3]">
+                          · History
+                        </span>
+                        {readingHistory.length > 0 && (
+                          <span className="rounded-md bg-[#182111]/60 px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#FACC15]">
+                            {readingHistory.length}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={activeHeroSwitch === 'notes'}
+                        onClick={() => handleOpenNotes()}
+                        className={`qalam-switch-btn text-xs sm:text-sm font-semibold ${
+                          activeHeroSwitch === 'notes' ? 'is-active font-bold' : ''
+                        }`}
+                      >
+                        <NotebookPen
+                          className={`h-4 w-4 shrink-0 transition-colors duration-[180ms] ${
+                            activeHeroSwitch === 'notes' ? 'text-[#2D3B22]' : 'text-[#FACC15]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="font-arabic-cairo">My Notes · ملاحظاتي</span>
+                        {studyNotes.length > 0 && (
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors duration-[180ms] ${
+                              activeHeroSwitch === 'notes'
+                                ? 'bg-[#2D3B22]/15 text-[#1F2718]'
+                                : 'bg-[#182111]/60 text-[#FACC15]'
+                            }`}
+                          >
+                            {studyNotes.length}
+                          </span>
+                        )}
+                      </button>
+
+                      {canAddContent && (
+                        <button
+                          type="button"
+                          aria-pressed={activeHeroSwitch === 'addText'}
+                          onClick={() => {
+                            setActiveHeroSwitch('addText');
+                            setIsAddLessonOpen(true);
+                          }}
+                          className={`qalam-switch-btn text-xs sm:text-sm font-semibold ${
+                            activeHeroSwitch === 'addText' ? 'is-active font-bold' : ''
+                          }`}
+                        >
+                          <Plus
+                            className={`h-4 w-4 shrink-0 transition-colors duration-[180ms] ${
+                              activeHeroSwitch === 'addText' ? 'text-[#2D3B22]' : 'text-[#FACC15]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="font-arabic-cairo">إضافة نص جديد (Add New Text)</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Clear Live Statistics Grid Inside the Olive Hero Card */}
+                    <div
+                      aria-label="Key learning statistics"
+                      className="mx-auto max-w-3xl grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 rounded-xl border border-white/15 bg-[#16200F]/35 px-3 py-3 sm:px-4 sm:py-3.5 text-left"
+                    >
+                      <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
+                        <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#FACC15]">
+                          <AnimatedStatNumber value={learnedCount} />
+                        </p>
+                        <p className="text-[11px] font-medium text-[#DCE5D3] truncate">
+                          Words Learned
+                        </p>
+                      </div>
+
+                      <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
+                        <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-white">
+                          <AnimatedStatNumber value={allLessons.length} />
+                        </p>
+                        <p className="text-[11px] font-medium text-[#DCE5D3] truncate">
+                          Lessons Available
+                        </p>
+                      </div>
+
+                      <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
+                        <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#E8B948]">
+                          <AnimatedStatNumber value={effectiveStreakCount} />
+                        </p>
+                        <p className="text-[11px] font-medium text-[#DCE5D3] truncate">
+                          Day Streak
+                        </p>
+                      </div>
+
+                      <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
+                        <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-white">
+                          <AnimatedStatNumber value={completedLessonsCount} />
+                        </p>
+                        <p className="text-[11px] font-medium text-[#DCE5D3] truncate">
+                          Completed Lessons
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Cohesive Bottom Quick-Access Footer INSIDE the Olive Hero Card */}
+                  <div className="relative border-t border-white/15 bg-[#16200F]/50 px-4 py-4 sm:px-8 sm:py-5 lg:px-10">
+                    <div className="mx-auto max-w-4xl space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[#DCE5D3]">
+                        <span className="inline-flex items-center gap-1.5 font-arabic-cairo font-semibold text-[#FEF08A]">
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                          <span>وصول سريع للأقسام والأدوات</span>
+                          <span className="font-sans font-normal text-[#DCE5D3]/80">
+                            · Quick Navigation
+                          </span>
+                        </span>
+                        <span className="font-mono text-[11px] text-[#DCE5D3]/85 tabular-nums">
+                          {levelInfo.en} ({levelInfo.ar}) · {filteredLessons.length} lessons
+                        </span>
+                      </div>
+
+                      <div
+                        role="navigation"
+                        aria-label="Quick section navigation"
+                        className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTab('vocabulary')}
+                          className="group flex min-h-[54px] w-full min-w-0 items-center justify-between gap-2.5 rounded-xl border border-white/15 bg-[#1E2A15]/80 px-3.5 py-2.5 text-left transition-all hover:border-[#FACC15]/60 hover:bg-[#2A391E] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#FACC15]/25 bg-[#2D3B22] text-[#FACC15]">
+                              <Layers className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <span className="min-w-0">
+                              <span
+                                dir="rtl"
+                                lang="ar"
+                                className="block font-arabic-cairo text-xs sm:text-[13px] font-bold text-white truncate"
+                              >
+                                مفرداتي
+                              </span>
+                              <span className="block text-[11px] text-[#DCE5D3]/85 truncate font-mono tabular-nums">
+                                Vocab · {vocabCards.length} cards
+                              </span>
+                            </span>
+                          </span>
+                          <ArrowRight
+                            className="h-3.5 w-3.5 shrink-0 text-[#DCE5D3]/70 transition-transform group-hover:translate-x-0.5 group-hover:text-[#FACC15]"
+                            aria-hidden="true"
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTab('listening')}
+                          className="group flex min-h-[54px] w-full min-w-0 items-center justify-between gap-2.5 rounded-xl border border-white/15 bg-[#1E2A15]/80 px-3.5 py-2.5 text-left transition-all hover:border-[#FACC15]/60 hover:bg-[#2A391E] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#FACC15]/25 bg-[#2D3B22] text-[#FACC15]">
+                              <Headphones className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <span className="min-w-0">
+                              <span
+                                dir="rtl"
+                                lang="ar"
+                                className="block font-arabic-cairo text-xs sm:text-[13px] font-bold text-white truncate"
+                              >
+                                الاستماع والنطق
+                              </span>
+                              <span className="block text-[11px] text-[#DCE5D3]/85 truncate">
+                                Audio &amp; Speaking
+                              </span>
+                            </span>
+                          </span>
+                          <ArrowRight
+                            className="h-3.5 w-3.5 shrink-0 text-[#DCE5D3]/70 transition-transform group-hover:translate-x-0.5 group-hover:text-[#FACC15]"
+                            aria-hidden="true"
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTab('exams')}
+                          className="group flex min-h-[54px] w-full min-w-0 items-center justify-between gap-2.5 rounded-xl border border-white/15 bg-[#1E2A15]/80 px-3.5 py-2.5 text-left transition-all hover:border-[#FACC15]/60 hover:bg-[#2A391E] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#FACC15]/25 bg-[#2D3B22] text-[#FACC15]">
+                              <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <span className="min-w-0">
+                              <span
+                                dir="rtl"
+                                lang="ar"
+                                className="block font-arabic-cairo text-xs sm:text-[13px] font-bold text-white truncate"
+                              >
+                                الامتحانات
+                              </span>
+                              <span className="block text-[11px] text-[#DCE5D3]/85 truncate">
+                                Smart Level Exams
+                              </span>
+                            </span>
+                          </span>
+                          <ArrowRight
+                            className="h-3.5 w-3.5 shrink-0 text-[#DCE5D3]/70 transition-transform group-hover:translate-x-0.5 group-hover:text-[#FACC15]"
+                            aria-hidden="true"
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            document
+                              .getElementById('home-learning-overview')
+                              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
+                          className="group flex min-h-[54px] w-full min-w-0 items-center justify-between gap-2.5 rounded-xl border border-white/15 bg-[#1E2A15]/80 px-3.5 py-2.5 text-left transition-all hover:border-[#FACC15]/60 hover:bg-[#2A391E] cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#FACC15]/25 bg-[#2D3B22] text-[#FACC15]">
+                              <BarChart3 className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <span className="min-w-0">
+                              <span
+                                dir="rtl"
+                                lang="ar"
+                                className="block font-arabic-cairo text-xs sm:text-[13px] font-bold text-white truncate"
+                              >
+                                ملخص التعلم
+                              </span>
+                              <span className="block text-[11px] text-[#DCE5D3]/85 truncate font-mono tabular-nums">
+                                Weekly Stats · {reviewCount} review
+                              </span>
+                            </span>
+                          </span>
+                          <ArrowRight
+                            className="h-3.5 w-3.5 shrink-0 text-[#DCE5D3]/70 transition-transform group-hover:translate-x-0.5 group-hover:text-[#FACC15]"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
 
                 {/* Unified Sleek Statistics & Weekly Vocabulary Progress Section */}
                 <section
+                  id="home-learning-overview"
                   aria-label="Learning statistics and weekly progress"
-                  className="animate-fade-slide-up animate-delay-225 rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-sm space-y-6"
+                  className="scroll-mt-20 animate-fade-slide-up animate-delay-150 rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-sm space-y-6"
                 >
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#EEF2E9] pb-4">
                     <div className="flex items-center gap-3 min-w-0">
@@ -3507,10 +3952,12 @@ export default function App() {
         {activeTab === 'history' && (
           <ReadingHistoryView
             history={readingHistory}
+            persistedState={sectionSubStates.history}
+            onPersistedStateChange={handleHistorySubStateChange}
             onOpenLesson={handleOpenLesson}
             onClearHistory={handleClearReadingHistory}
             onRemoveHistoryItem={handleRemoveReadingHistoryItem}
-            onGoToLessons={() => handleSelectTab('lessons')}
+            onGoToLessons={handleSelectLevelsNav}
           />
         )}
 
@@ -3562,6 +4009,8 @@ export default function App() {
               analysisCache={analysisCache}
               initialScope={practiceScopeRequest.scope}
               scopeRequestSeq={practiceScopeRequest.seq}
+              persistedState={sectionSubStates.vocabulary}
+              onPersistedStateChange={handleVocabSubStateChange}
               onUpdateStatus={handleUpdateVocabStatus}
               onToggleDifficult={handleToggleDifficultCard}
               onRateSrs={handleRateVocabCard}
@@ -3569,7 +4018,7 @@ export default function App() {
               onCardsRepaired={setVocabCards}
               onAnalysisCacheRepaired={setAnalysisCache}
               onDeleteCard={handleDeleteVocabCard}
-              onGoToLessons={() => handleSelectTab('lessons')}
+              onGoToLessons={handleSelectLevelsNav}
               onRecordReview={() => recordStudyActivity('reviewed')}
               notesCount={studyNotes.length}
               onOpenNotes={(ctx) => handleOpenNotes(ctx)}
@@ -3583,9 +4032,11 @@ export default function App() {
             selectedLevel={selectedLevel}
             speechRate={preferences.speechRate}
             onChangeSpeechRate={handleChangeSpeechRate}
+            persistedState={sectionSubStates.exams}
+            onPersistedStateChange={handleExamsSubStateChange}
             onRateSrs={handleRateVocabCard}
             onRecordReview={() => recordStudyActivity('reviewed')}
-            onGoToLessons={() => handleSelectTab('lessons')}
+            onGoToLessons={handleSelectLevelsNav}
             notesCount={studyNotes.length}
             onOpenNotes={(ctx) => handleOpenNotes(ctx)}
           />
@@ -3598,6 +4049,8 @@ export default function App() {
             selectedLevel={selectedLevel}
             speechRate={preferences.speechRate}
             onChangeSpeechRate={handleChangeSpeechRate}
+            persistedState={sectionSubStates.listening}
+            onPersistedStateChange={handleListeningSubStateChange}
             notesCount={studyNotes.length}
             onOpenNotes={(ctx) => handleOpenNotes(ctx)}
           />
@@ -3726,7 +4179,7 @@ export default function App() {
             onRateSrs={(id, rating) => {
               handleRateVocabCard(id, rating);
             }}
-            onGoToLessons={() => handleSelectTab('lessons')}
+            onGoToLessons={handleSelectLevelsNav}
             onGoToVocabulary={() => handleSelectTab('vocabulary')}
             onClose={() => setIsQuickStudyOpen(false)}
           />
@@ -3838,6 +4291,70 @@ export default function App() {
       )}
     </div>
   );
+}
+
+function AnimatedStatNumber({
+  value,
+  durationMs = 750,
+}: {
+  value: number;
+  durationMs?: number;
+}) {
+  const safeTarget = Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+  const [displayValue, setDisplayValue] = useState<number>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return safeTarget;
+    }
+    return 0;
+  });
+  const currentRef = useRef<number>(displayValue);
+  currentRef.current = displayValue;
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      currentRef.current = safeTarget;
+      setDisplayValue(safeTarget);
+      return;
+    }
+
+    const startValue = currentRef.current;
+    if (startValue === safeTarget) {
+      return;
+    }
+
+    let frameId = 0;
+    let startTime: number | null = null;
+    const diff = safeTarget - startValue;
+
+    const tick = (timestamp: number) => {
+      if (startTime === null) startTime = timestamp;
+      const elapsed = timestamp - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const nextVal =
+        progress >= 1 ? safeTarget : Math.round(startValue + diff * eased);
+      if (nextVal !== currentRef.current) {
+        currentRef.current = nextVal;
+        setDisplayValue(nextVal);
+      }
+      if (progress < 1) {
+        frameId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    frameId = window.requestAnimationFrame(tick);
+    return () => {
+      if (frameId) window.cancelAnimationFrame(frameId);
+    };
+  }, [safeTarget, durationMs]);
+
+  return <>{displayValue}</>;
 }
 
 function SparklesIconFallback() {

@@ -70,6 +70,12 @@ import {
   type TranslationRepairProgress,
   type TranslationRepairSummary,
 } from '../utils/vocabTranslationRepair';
+import {
+  sanitizeVocabularySubState,
+  validateVocabularySubStateForData,
+  VocabularySubState,
+  VocabSrsScope,
+} from '../utils/navigationState';
 import { EditVocabCardModal } from './EditVocabCardModal';
 import { Flashcard3D } from './Flashcard3D';
 import { PracticeMode, PracticeScope } from './PracticeMode';
@@ -88,6 +94,16 @@ const SORT_OPTION_LABELS: Record<VocabSortOption, { ar: string; en: string }> = 
   due_soon: { ar: 'الأقرب للمراجعة', en: 'Due Soonest' },
 };
 
+function isSameVocabSubState(a: VocabularySubState, b: VocabularySubState): boolean {
+  return (
+    a.studyMode === b.studyMode &&
+    a.viewMode === b.viewMode &&
+    a.filter === b.filter &&
+    a.sortBy === b.sortBy &&
+    a.srsScope === b.srsScope
+  );
+}
+
 interface VocabularyViewProps {
   cards: VocabCard[];
   speechRate: number;
@@ -97,6 +113,8 @@ interface VocabularyViewProps {
   initialScope?: PracticeScope;
   scopeRequestSeq?: number;
   initialMode?: VocabStudyMode;
+  persistedState?: Partial<VocabularySubState>;
+  onPersistedStateChange?: (next: VocabularySubState) => void;
   onUpdateStatus: (id: string, status: PracticeStatus) => void;
   onToggleDifficult?: (id: string) => void;
   onRateSrs?: (id: string, rating: SrsRating) => void;
@@ -119,6 +137,8 @@ export function VocabularyView({
   initialScope = 'all',
   scopeRequestSeq = 0,
   initialMode = 'cards',
+  persistedState,
+  onPersistedStateChange,
   onUpdateStatus,
   onToggleDifficult,
   onRateSrs,
@@ -131,15 +151,33 @@ export function VocabularyView({
   notesCount = 0,
   onOpenNotes,
 }: VocabularyViewProps) {
-  const [studyMode, setStudyMode] = useState<VocabStudyMode>(() =>
-    initialScope === 'hard' && scopeRequestSeq > 0 ? 'srs' : initialMode
-  );
-  const [viewMode, setViewMode] = useState<CardsViewMode>('grid');
+  const initialResolvedRef = useRef<VocabularySubState | null>(null);
+  if (initialResolvedRef.current === null) {
+    const counts = {
+      totalCards: cards.length,
+      hardCount: cards.filter((c) => c.srsRating === 'hard').length,
+      mediumCount: cards.filter((c) => c.srsRating === 'good').length,
+      easyCount: cards.filter((c) => c.srsRating === 'easy').length,
+    };
+    const baseSub = sanitizeVocabularySubState({
+      ...(persistedState ?? {}),
+      ...(initialScope === 'hard' && scopeRequestSeq > 0
+        ? { studyMode: 'srs', filter: 'hard', srsScope: 'hard' }
+        : initialMode !== 'cards' && !persistedState?.studyMode
+          ? { studyMode: initialMode }
+          : {}),
+    }).state;
+    initialResolvedRef.current = validateVocabularySubStateForData(baseSub, counts).state;
+  }
+
+  const [studyMode, setStudyMode] = useState<VocabStudyMode>(initialResolvedRef.current.studyMode);
+  const [viewMode, setViewMode] = useState<CardsViewMode>(initialResolvedRef.current.viewMode);
   const [filter, setFilter] = useState<'all' | 'hard' | 'medium' | 'easy' | PracticeStatus>(
-    initialScope === 'hard' ? 'hard' : 'all'
+    initialResolvedRef.current.filter
   );
+  const [srsScope, setSrsScope] = useState<VocabSrsScope>(initialResolvedRef.current.srsScope);
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<VocabSortOption>('newest');
+  const [sortBy, setSortBy] = useState<VocabSortOption>(initialResolvedRef.current.sortBy);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [tagFilterMenuOpen, setTagFilterMenuOpen] = useState(false);
   const [tagPopoverCardId, setTagPopoverCardId] = useState<string | null>(null);
@@ -175,6 +213,7 @@ export function VocabularyView({
   const tagPopoverRef = useRef<HTMLDivElement>(null);
   const prevReqSeqRef = useRef(scopeRequestSeq);
   const translationNoticeTimerRef = useRef<number | null>(null);
+  const lastEmittedSubStateRef = useRef<VocabularySubState>(initialResolvedRef.current);
 
   useEffect(() => {
     if (prevReqSeqRef.current !== scopeRequestSeq) {
@@ -182,11 +221,78 @@ export function VocabularyView({
       if (initialScope === 'hard') {
         setStudyMode('srs');
         setFilter('hard');
+        setSrsScope('hard');
       } else {
         setStudyMode(initialMode);
+        setSrsScope(initialScope);
       }
     }
   }, [scopeRequestSeq, initialScope, initialMode]);
+
+  // Sync incoming persistedState updates (e.g. browser Back/Forward hashchange)
+  useEffect(() => {
+    if (!persistedState) return;
+    const counts = {
+      totalCards: cards.length,
+      hardCount: cards.filter((c) => c.srsRating === 'hard').length,
+      mediumCount: cards.filter((c) => c.srsRating === 'good').length,
+      easyCount: cards.filter((c) => c.srsRating === 'easy').length,
+    };
+    const incoming = validateVocabularySubStateForData(
+      sanitizeVocabularySubState(persistedState).state,
+      counts
+    ).state;
+    if (!isSameVocabSubState(incoming, lastEmittedSubStateRef.current)) {
+      lastEmittedSubStateRef.current = incoming;
+      setStudyMode(incoming.studyMode);
+      setViewMode(incoming.viewMode);
+      setFilter(incoming.filter);
+      setSortBy(incoming.sortBy);
+      setSrsScope(incoming.srsScope);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    persistedState?.studyMode,
+    persistedState?.viewMode,
+    persistedState?.filter,
+    persistedState?.sortBy,
+    persistedState?.srsScope,
+  ]);
+
+  // Safeguard if deck becomes empty or selected difficulty bucket becomes empty
+  useEffect(() => {
+    const counts = {
+      totalCards: cards.length,
+      hardCount: cards.filter((c) => c.srsRating === 'hard').length,
+      mediumCount: cards.filter((c) => c.srsRating === 'good').length,
+      easyCount: cards.filter((c) => c.srsRating === 'easy').length,
+    };
+    const validated = validateVocabularySubStateForData(
+      { studyMode, viewMode, filter, sortBy, srsScope },
+      counts
+    );
+    if (validated.fellBack) {
+      setStudyMode(validated.state.studyMode);
+      setViewMode(validated.state.viewMode);
+      setFilter(validated.state.filter);
+      setSrsScope(validated.state.srsScope);
+    }
+  }, [cards, filter, sortBy, srsScope, studyMode, viewMode]);
+
+  // Emit validated internal state changes upstream for refresh & hash persistence
+  useEffect(() => {
+    const nextState: VocabularySubState = {
+      studyMode,
+      viewMode,
+      filter,
+      sortBy,
+      srsScope,
+    };
+    if (!isSameVocabSubState(nextState, lastEmittedSubStateRef.current)) {
+      lastEmittedSubStateRef.current = nextState;
+      onPersistedStateChange?.(nextState);
+    }
+  }, [filter, onPersistedStateChange, sortBy, srsScope, studyMode, viewMode]);
 
   useEffect(() => {
     if (!exportMenuOpen && !sortMenuOpen && !tagFilterMenuOpen && !tagPopoverCardId) return;
@@ -2193,8 +2299,9 @@ export function VocabularyView({
               cards={cards}
               speechRate={speechRate}
               onChangeSpeechRate={onChangeSpeechRate}
-              initialScope={initialScope}
+              initialScope={srsScope}
               scopeRequestSeq={scopeRequestSeq}
+              onScopeChange={setSrsScope}
               onUpdateStatus={onUpdateStatus}
               onToggleDifficult={onToggleDifficult}
               onEditCard={onEditCard ? (c) => setEditingCard(c) : undefined}

@@ -306,6 +306,18 @@ input,
   animation-duration: 1.85s;
 }
 
+.lesson-confetti-layer .quiz-confetti-piece {
+  --confetti-y: 245px;
+  animation-duration: 1.95s;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lesson-confetti-layer {
+    display: none !important;
+  }
+}
+
 .quiz-confetti-piece:nth-child(6n + 1) { background-color: #FACC15; }
 .quiz-confetti-piece:nth-child(6n + 2) { background-color: #2D3B22; }
 .quiz-confetti-piece:nth-child(6n + 3) { background-color: #D4A338; width: 6px; height: 6px; border-radius: 9999px; }
@@ -361,9 +373,19 @@ input,
   transition: all 180ms ease;
   white-space: nowrap;
   flex-shrink: 0;
+  max-width: 100%;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 480px) {
+  .qalam-switch-btn {
+    white-space: normal;
+    flex-wrap: wrap;
+    text-align: center;
+    padding: 0.5625rem 0.9rem;
+  }
 }
 
 .qalam-switch-btn:hover:not(.is-active) {
@@ -446,6 +468,30 @@ input,
   animation: dueBellRing 0.9s ease-in-out 2;
 }
 
+@keyframes qalamWaveHand {
+  0%, 55%, 100% {
+    transform: rotate(0deg);
+  }
+  10% {
+    transform: rotate(14deg);
+  }
+  20% {
+    transform: rotate(-8deg);
+  }
+  30% {
+    transform: rotate(12deg);
+  }
+  40% {
+    transform: rotate(-4deg);
+  }
+}
+
+.qalam-wave-hand {
+  display: inline-block;
+  transform-origin: 70% 70%;
+  animation: qalamWaveHand 3.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .flashcard-transition,
   .card-flip,
@@ -459,7 +505,8 @@ input,
   .animate-card-next,
   .animate-card-prev,
   .animate-due-badge-attention,
-  .animate-due-bell-ring {
+  .animate-due-bell-ring,
+  .qalam-wave-hand {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-delay: 0ms !important;

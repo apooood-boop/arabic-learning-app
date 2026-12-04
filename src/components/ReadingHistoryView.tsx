@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import {
   ArrowRight,
+  BarChart3,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -16,9 +17,15 @@ import {
 } from 'lucide-react';
 import { ProficiencyLevel, ReadingHistoryItem } from '../types/arabic';
 import { applySmartPartialTashkeel, LEVEL_LABELS, stripTashkeel } from '../utils/arabic';
+import {
+  HistorySubState,
+  sanitizeHistorySubState,
+} from '../utils/navigationState';
 
 interface ReadingHistoryViewProps {
   history: ReadingHistoryItem[];
+  persistedState?: Partial<HistorySubState>;
+  onPersistedStateChange?: (next: HistorySubState) => void;
   onOpenLesson: (lessonId: string) => void;
   onClearHistory: () => void;
   onRemoveHistoryItem: (lessonId: string) => void;
@@ -422,13 +429,49 @@ function SwipeableHistoryItem({
 
 export function ReadingHistoryView({
   history,
+  persistedState,
+  onPersistedStateChange,
   onOpenLesson,
   onClearHistory,
   onRemoveHistoryItem,
   onGoToLessons,
 }: ReadingHistoryViewProps) {
-  const [filterLevel, setFilterLevel] = useState<'all' | ProficiencyLevel>('all');
+  const resolveValidFilterLevel = (
+    requested: HistorySubState['filterLevel'] | undefined,
+    items: ReadingHistoryItem[]
+  ): 'all' | ProficiencyLevel => {
+    const clean = sanitizeHistorySubState({ filterLevel: requested }).state.filterLevel;
+    if (clean === 'all') return 'all';
+    return items.some((item) => item.level === clean) ? clean : 'all';
+  };
+
+  const [filterLevel, setFilterLevel] = useState<'all' | ProficiencyLevel>(() =>
+    resolveValidFilterLevel(persistedState?.filterLevel, history)
+  );
   const [openSwipeLessonId, setOpenSwipeLessonId] = useState<string | null>(null);
+  const lastEmittedFilterRef = useRef<'all' | ProficiencyLevel>(filterLevel);
+
+  useEffect(() => {
+    if (filterLevel !== 'all' && !history.some((item) => item.level === filterLevel)) {
+      setFilterLevel('all');
+    }
+  }, [history, filterLevel]);
+
+  useEffect(() => {
+    if (persistedState?.filterLevel === undefined) return;
+    const incoming = resolveValidFilterLevel(persistedState.filterLevel, history);
+    if (incoming !== lastEmittedFilterRef.current) {
+      lastEmittedFilterRef.current = incoming;
+      setFilterLevel(incoming);
+    }
+  }, [persistedState?.filterLevel, history]);
+
+  useEffect(() => {
+    if (lastEmittedFilterRef.current !== filterLevel) {
+      lastEmittedFilterRef.current = filterLevel;
+      onPersistedStateChange?.({ filterLevel });
+    }
+  }, [filterLevel, onPersistedStateChange]);
 
   const sortedHistory = useMemo(() => {
     return [...history].sort((a, b) => b.lastReadAt - a.lastReadAt);
@@ -440,6 +483,17 @@ export function ReadingHistoryView({
   }, [sortedHistory, filterLevel]);
 
   const stats = useMemo(() => {
+    const emptyBreakdown: Array<{
+      level: ProficiencyLevel;
+      count: number;
+      timeMs: number;
+      sharePercent: number;
+    }> = [
+      { level: 'beginner', count: 0, timeMs: 0, sharePercent: 0 },
+      { level: 'intermediate', count: 0, timeMs: 0, sharePercent: 0 },
+      { level: 'advanced', count: 0, timeMs: 0, sharePercent: 0 },
+    ];
+
     if (history.length === 0) {
       return {
         count: 0,
@@ -448,12 +502,24 @@ export function ReadingHistoryView({
         avgWpm: null as number | null,
         totalTimedWords: 0,
         totalTimedMs: 0,
+        timedSessionsCount: 0,
+        totalReadingTimeMs: 0,
+        avgTimePerTimedSessionMs: 0,
+        mostReadCategory: null as {
+          level: ProficiencyLevel;
+          count: number;
+          sharePercent: number;
+          timeMs: number;
+          tiedLevels: ProficiencyLevel[];
+        } | null,
+        categoryBreakdown: emptyBreakdown,
       };
     }
+
     const totalProgress = history.reduce((sum, h) => sum + h.progressPercent, 0);
     const completedCount = history.filter((h) => h.progressPercent >= 100).length;
     const timedItems = history.filter((h) => (h.timeSpentMs ?? 0) > 0);
-    const totalTimedMs = timedItems.reduce((sum, h) => sum + (h.timeSpentMs ?? 0), 0);
+    const totalTimedMs = timedItems.reduce((sum, h) => sum + Math.max(0, h.timeSpentMs ?? 0), 0);
     const totalTimedWords = timedItems.reduce((sum, h) => sum + (h.wordsInteracted ?? 0), 0);
     const avgWpm =
       totalTimedMs >= 5000
@@ -462,6 +528,54 @@ export function ReadingHistoryView({
           : 0
         : null;
 
+    const categoryCounts: Record<ProficiencyLevel, number> = {
+      beginner: 0,
+      intermediate: 0,
+      advanced: 0,
+    };
+    const categoryTimeMs: Record<ProficiencyLevel, number> = {
+      beginner: 0,
+      intermediate: 0,
+      advanced: 0,
+    };
+    const categoryLatestRead: Record<ProficiencyLevel, number> = {
+      beginner: 0,
+      intermediate: 0,
+      advanced: 0,
+    };
+
+    for (const item of history) {
+      const lvl: ProficiencyLevel =
+        item.level === 'beginner' || item.level === 'intermediate' || item.level === 'advanced'
+          ? item.level
+          : 'beginner';
+      categoryCounts[lvl] += 1;
+      categoryTimeMs[lvl] += Math.max(0, item.timeSpentMs ?? 0);
+      categoryLatestRead[lvl] = Math.max(categoryLatestRead[lvl], item.lastReadAt ?? 0);
+    }
+
+    const levelsOrder: ProficiencyLevel[] = ['beginner', 'intermediate', 'advanced'];
+    const rankedLevels = [...levelsOrder].sort((a, b) => {
+      if (categoryCounts[b] !== categoryCounts[a]) {
+        return categoryCounts[b] - categoryCounts[a];
+      }
+      if (categoryTimeMs[b] !== categoryTimeMs[a]) {
+        return categoryTimeMs[b] - categoryTimeMs[a];
+      }
+      return categoryLatestRead[b] - categoryLatestRead[a];
+    });
+
+    const topLevel = rankedLevels[0];
+    const topCount = categoryCounts[topLevel];
+    const tiedLevels = levelsOrder.filter((lvl) => categoryCounts[lvl] === topCount && topCount > 0);
+
+    const categoryBreakdown = levelsOrder.map((lvl) => ({
+      level: lvl,
+      count: categoryCounts[lvl],
+      timeMs: categoryTimeMs[lvl],
+      sharePercent: Math.round((categoryCounts[lvl] / history.length) * 100),
+    }));
+
     return {
       count: history.length,
       avgProgress: Math.round(totalProgress / history.length),
@@ -469,6 +583,21 @@ export function ReadingHistoryView({
       avgWpm,
       totalTimedWords,
       totalTimedMs,
+      timedSessionsCount: timedItems.length,
+      totalReadingTimeMs: totalTimedMs,
+      avgTimePerTimedSessionMs:
+        timedItems.length > 0 ? Math.round(totalTimedMs / timedItems.length) : 0,
+      mostReadCategory:
+        topCount > 0
+          ? {
+              level: topLevel,
+              count: topCount,
+              sharePercent: Math.round((topCount / history.length) * 100),
+              timeMs: categoryTimeMs[topLevel],
+              tiedLevels,
+            }
+          : null,
+      categoryBreakdown,
     };
   }, [history]);
 
@@ -590,6 +719,160 @@ export function ReadingHistoryView({
             </span>
           </div>
         </div>
+      )}
+
+      {/* Reading Summary Section: Total Reading Time & Most Read Lesson Category */}
+      {history.length > 0 && (
+        <section
+          aria-label="Reading summary"
+          className="rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-sm space-y-4"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-[#EEF2E9] pb-3.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF2E9] text-[#2D3B22] border border-[#DCE5D3]">
+                <BarChart3 className="h-4.5 w-4.5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <h2 className="font-display text-base sm:text-lg font-bold text-[#1F2718]">
+                    Reading Summary
+                  </h2>
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#3B4D2B]">
+                    ملخص القراءة
+                  </span>
+                </div>
+                <p className="text-xs text-[#5A6552]">
+                  Cumulative time spent in the reader and your most frequently studied lesson level.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {/* Total Reading Time Card */}
+            <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 sm:p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-semibold text-[#5A6552]">Total Reading Time</p>
+                    <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] font-bold text-[#3B4D2B]">
+                      إجمالي وقت القراءة
+                    </span>
+                  </div>
+                  <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-[#2D3B22]">
+                    {stats.totalReadingTimeMs >= 1000
+                      ? formatDurationCompact(stats.totalReadingTimeMs)
+                      : '0s'}
+                  </p>
+                </div>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2D3B22] text-[#FACC15]">
+                  <Clock className="h-5 w-5" aria-hidden="true" />
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6EDE0] pt-2.5 text-[11px] text-[#5A6552]">
+                <span className="font-mono tabular-nums">
+                  {stats.timedSessionsCount} of {stats.count} timed{' '}
+                  {stats.count === 1 ? 'session' : 'sessions'}
+                </span>
+                {stats.avgTimePerTimedSessionMs >= 1000 ? (
+                  <span className="font-mono font-semibold text-[#2D3B22] tabular-nums">
+                    Avg {formatDurationCompact(stats.avgTimePerTimedSessionMs)} / lesson
+                  </span>
+                ) : (
+                  <span className="text-[#6B7861]">Timer tracks active reader time</span>
+                )}
+              </div>
+            </div>
+
+            {/* Most Read Lesson Category Card */}
+            <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 sm:p-5 flex flex-col justify-between gap-3">
+              {stats.mostReadCategory ? (
+                <>
+                  {(() => {
+                    const top = stats.mostReadCategory;
+                    const topMeta = LEVEL_LABELS[top.level];
+                    const topStyle = LEVEL_STYLES[top.level];
+                    const TopIcon = topStyle.Icon;
+                    const hasTie = top.tiedLevels.length > 1;
+                    return (
+                      <>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-semibold text-[#5A6552]">
+                                Most Read Category
+                              </p>
+                              <span
+                                dir="rtl"
+                                lang="ar"
+                                className="font-arabic-cairo text-[11px] font-bold text-[#3B4D2B]"
+                              >
+                                الفئة الأكثر قراءة
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <span className="font-display text-xl sm:text-2xl font-bold text-[#1F2718]">
+                                {topMeta.en}
+                              </span>
+                              <span
+                                dir="rtl"
+                                lang="ar"
+                                className="font-arabic-cairo text-base sm:text-lg font-bold text-[#2D3B22]"
+                              >
+                                ({topMeta.ar})
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#5A6552] font-mono tabular-nums">
+                              {top.count} {top.count === 1 ? 'lesson' : 'lessons'} ({top.sharePercent}%)
+                              {top.timeMs >= 1000 ? ` · ${formatDurationCompact(top.timeMs)}` : ''}
+                              {hasTie ? ' · Tied lead' : ''}
+                            </p>
+                          </div>
+                          <span
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${topStyle.badgeClass}`}
+                          >
+                            <TopIcon className="h-5 w-5" aria-hidden="true" />
+                          </span>
+                        </div>
+
+                        {/* Category Breakdown Strip */}
+                        <div className="grid grid-cols-3 gap-2 border-t border-[#E6EDE0] pt-2.5">
+                          {stats.categoryBreakdown.map((entry) => {
+                            const label = LEVEL_LABELS[entry.level];
+                            const isTop = entry.level === top.level;
+                            return (
+                              <div
+                                key={entry.level}
+                                className={`rounded-lg border px-2 py-1.5 text-center ${
+                                  isTop
+                                    ? 'border-[#3E522D]/40 bg-[#EEF2E9] text-[#1F2718]'
+                                    : 'border-[#E6EDE0] bg-white text-[#5A6552]'
+                                }`}
+                              >
+                                <p className="text-[10px] font-semibold truncate">
+                                  {label.en} · <span className="font-arabic-cairo">{label.ar}</span>
+                                </p>
+                                <p className="font-mono text-xs font-bold tabular-nums text-[#2D3B22]">
+                                  {entry.count}{' '}
+                                  <span className="text-[10px] font-medium text-[#6B7861]">
+                                    ({entry.sharePercent}%)
+                                  </span>
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </>
+              ) : (
+                <p className="text-xs text-[#5A6552]">No category data recorded yet.</p>
+              )}
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Empty State */}

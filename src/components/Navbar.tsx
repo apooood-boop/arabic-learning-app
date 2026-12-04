@@ -81,6 +81,7 @@ export function Navbar({
   pendingDraftsCount = 0,
   onSelectHome,
   onSelectHistory,
+  onSelectLevels,
   onSelectTab,
   vocabCount,
   currentUser,
@@ -234,9 +235,7 @@ export function Navbar({
   }, [menuOpen, statusNoteOpen, goalPopoverOpen, levelMenuOpen, bottomMenuOpen]);
 
   const isLessonsActive =
-    activeTab === 'lessons' ||
-    activeNavSection === 'home' ||
-    activeNavSection === 'levels';
+    (activeTab === 'lessons' && activeNavSection === 'levels') || isViewingLesson;
   const isVocabActive = activeTab === 'vocabulary';
   const isExamsActive = activeTab === 'exams';
   const isListeningActive = activeTab === 'listening';
@@ -763,7 +762,7 @@ export function Navbar({
             <div className="relative flex items-center gap-1.5 shrink-0" ref={levelRef}>
               <button
                 type="button"
-                onClick={() => onSelectTab('lessons')}
+                onClick={onSelectLevels}
                 title="الدروس · Lessons"
                 className={`relative inline-flex items-center py-2.5 px-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
                   isLessonsActive
@@ -821,7 +820,7 @@ export function Navbar({
                           aria-checked={isSelected}
                           onClick={() => {
                             onSelectLevel(item.level);
-                            onSelectTab('lessons');
+                            onSelectLevels();
                             setLevelMenuOpen(false);
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
@@ -986,7 +985,7 @@ export function Navbar({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => onSelectTab('lessons')}
+                onClick={onSelectLevels}
                 title="الدروس · Lessons"
                 className={`relative inline-flex items-center py-2 px-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
                   isLessonsActive
@@ -1124,7 +1123,7 @@ export function Navbar({
                     aria-checked={isSelected}
                     onClick={() => {
                       onSelectLevel(item.level);
-                      onSelectTab('lessons');
+                      onSelectLevels();
                       setLevelMenuOpen(false);
                     }}
                     className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2 text-center transition-colors cursor-pointer touch-manipulation ${
@@ -1319,7 +1318,7 @@ export function Navbar({
                       type="button"
                       onClick={() => {
                         onSelectLevel(item.level);
-                        onSelectTab('lessons');
+                        onSelectLevels();
                         setBottomMenuOpen(false);
                       }}
                       className={`flex min-h-[44px] flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-colors cursor-pointer touch-manipulation ${

@@ -205,22 +205,56 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql STABLE;
 
--- Helper to check if the current requester is an admin
+-- Helper to safely extract the current authenticated JWT email (lowercase)
+CREATE OR REPLACE FUNCTION public.current_app_user_email()
+RETURNS TEXT AS $$
+BEGIN
+  RETURN NULLIF(LOWER(TRIM(COALESCE(auth.jwt() ->> 'email', ''))), '');
+EXCEPTION WHEN OTHERS THEN
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql STABLE;
+
+-- Helper to check if the current requester is an admin (SECURITY DEFINER avoids RLS recursion)
 CREATE OR REPLACE FUNCTION public.is_admin_user()
 RETURNS BOOLEAN AS $$
 DECLARE
   v_uid TEXT;
+  v_email TEXT;
   v_role TEXT;
 BEGIN
   v_uid := public.current_app_user_id();
-  IF v_uid IS NULL THEN
+  v_email := public.current_app_user_email();
+
+  IF v_email = 'apooood@gmail.com' THEN
+    RETURN TRUE;
+  END IF;
+
+  IF v_uid IS NULL AND v_email IS NULL THEN
     RETURN FALSE;
   END IF;
 
-  SELECT role INTO v_role FROM public.profiles WHERE id = v_uid LIMIT 1;
+  SELECT role INTO v_role
+  FROM public.profiles
+  WHERE (v_uid IS NOT NULL AND id = v_uid)
+     OR (v_email IS NOT NULL AND LOWER(email) = v_email)
+  ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END
+  LIMIT 1;
+
   RETURN v_role = 'admin';
 END;
-$$ LANGUAGE plpgsql STABLE;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public;
+
+-- Helper to read current persisted role for a profile ID (used to block self-escalation in UPDATE policy)
+CREATE OR REPLACE FUNCTION public.get_profile_role(p_id TEXT)
+RETURNS TEXT AS $$
+DECLARE
+  v_role TEXT;
+BEGIN
+  SELECT role INTO v_role FROM public.profiles WHERE id = p_id LIMIT 1;
+  RETURN v_role;
+END;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public;
 
 -- ------------------------------------------------------------------------------
 -- RLS Policies: profiles
@@ -230,6 +264,7 @@ CREATE POLICY "Allow user to read own profile or admin to read all"
 ON public.profiles FOR SELECT
 USING (
   id = public.current_app_user_id()
+  OR (public.current_app_user_email() IS NOT NULL AND LOWER(email) = public.current_app_user_email())
   OR public.is_admin_user()
   OR LOWER(email) = 'apooood@gmail.com'
   -- Allow anon to lookup by email during login/registration
@@ -250,13 +285,20 @@ CREATE POLICY "Allow user to update own profile or admin to update roles"
 ON public.profiles FOR UPDATE
 USING (
   id = public.current_app_user_id()
+  OR (public.current_app_user_email() IS NOT NULL AND LOWER(email) = public.current_app_user_email())
   OR public.is_admin_user()
   OR auth.role() = 'anon'
 )
 WITH CHECK (
-  -- Can never change Primary Owner away from admin
-  (OLD.email = 'apooood@gmail.com' AND NEW.role = 'admin')
-  OR (OLD.email != 'apooood@gmail.com')
+  (
+    (LOWER(email) = 'apooood@gmail.com' AND role = 'admin' AND is_primary_owner = TRUE)
+    OR LOWER(email) != 'apooood@gmail.com'
+  )
+  AND (
+    public.is_admin_user()
+    OR auth.role() = 'anon'
+    OR role = public.get_profile_role(id)
+  )
 );
 
 DROP POLICY IF EXISTS "Allow admin to delete non-owner profiles" ON public.profiles;

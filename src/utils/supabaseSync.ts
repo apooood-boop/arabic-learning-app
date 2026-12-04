@@ -146,28 +146,30 @@ async function resolveCloudProfileUserId(
       );
       const isPrimary = isPrimaryOwnerEmail(candidateEmail);
 
-      const { data: ensured, error: ensureError } = await client
-        .from(TABLE_PROFILES)
-        .upsert(
-          {
-            id: candidateId,
-            name: displayName,
-            email: candidateEmail,
-            role,
-            is_primary_owner: isPrimary,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'email' }
-        )
-        .select('id')
-        .maybeSingle();
+      if (!byIdError && !byEmailError) {
+        const { data: ensured, error: ensureError } = await client
+          .from(TABLE_PROFILES)
+          .upsert(
+            {
+              id: candidateId,
+              name: displayName,
+              email: candidateEmail,
+              role,
+              is_primary_owner: isPrimary,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'email', ignoreDuplicates: true }
+          )
+          .select('id')
+          .maybeSingle();
 
-      if (ensured?.id) {
-        return { userId: ensured.id };
-      }
-      if (ensureError) {
-        const logFn = isSupabaseNetworkError(ensureError) ? console.warn : console.error;
-        logFn(`[Qalam Supabase] Failed to ensure profile row for ${contextLabel}:`, ensureError);
+        if (ensured?.id) {
+          return { userId: ensured.id };
+        }
+        if (ensureError) {
+          const logFn = isSupabaseNetworkError(ensureError) ? console.warn : console.error;
+          logFn(`[Qalam Supabase] Failed to ensure profile row for ${contextLabel}:`, ensureError);
+        }
       }
     }
   } catch (err) {
@@ -205,15 +207,53 @@ export interface UserProgressData {
 // 1. User Profiles & Accounts Cloud Operations
 // ==============================================================================
 
-export async function syncRegisterProfileToCloud(account: {
+export interface CloudProfileRecord {
   id: string;
   name: string;
   email: string;
-  role?: UserRole | 'member' | string;
+  role: UserRole;
+  isPrimaryOwner: boolean;
   salt: string;
   passwordHash: string;
   createdAt: number;
-}): Promise<boolean> {
+}
+
+function escapeSqlLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+function mapCloudProfileRow(data: Record<string, unknown>): CloudProfileRecord {
+  const email = String(data.email || '').trim().toLowerCase();
+  const resolvedRole = resolveAccountRole(
+    email,
+    typeof data.role === 'string' ? data.role : undefined
+  );
+  const isPrimary = isPrimaryOwnerEmail(email);
+
+  return {
+    id: String(data.id || ''),
+    name: String(data.name || email.split('@')[0] || 'Learner'),
+    email,
+    role: resolvedRole,
+    isPrimaryOwner: isPrimary,
+    salt: typeof data.salt === 'string' ? data.salt : '',
+    passwordHash: typeof data.password_hash === 'string' ? data.password_hash : '',
+    createdAt: data.created_at ? new Date(String(data.created_at)).getTime() : Date.now(),
+  };
+}
+
+export async function syncRegisterProfileToCloud(
+  account: {
+    id: string;
+    name: string;
+    email: string;
+    role?: UserRole | 'member' | string;
+    salt: string;
+    passwordHash: string;
+    createdAt: number;
+  },
+  options?: { onlyIfMissing?: boolean }
+): Promise<boolean> {
   const client = getSupabaseClient();
   if (!client) return false;
 
@@ -234,7 +274,10 @@ export async function syncRegisterProfileToCloud(account: {
         created_at: new Date(account.createdAt).toISOString(),
         updated_at: new Date().toISOString(),
       },
-      { onConflict: 'email' }
+      {
+        onConflict: 'email',
+        ignoreDuplicates: Boolean(options?.onlyIfMissing),
+      }
     );
 
     if (error) {
@@ -248,46 +291,109 @@ export async function syncRegisterProfileToCloud(account: {
   }
 }
 
-export async function fetchProfileFromCloudByEmail(emailInput: string): Promise<{
-  id: string;
-  name: string;
-  email: string;
-  role: UserRole;
-  isPrimaryOwner: boolean;
-  salt: string;
-  passwordHash: string;
-  createdAt: number;
-} | null> {
+export async function fetchProfileFromCloud(params: {
+  id?: string | null;
+  email?: string | null;
+  accessToken?: string | null;
+}): Promise<CloudProfileRecord | null> {
   const client = getSupabaseClient();
   if (!client) return null;
 
-  const email = emailInput.trim().toLowerCase();
+  const cleanId = (params.id || '').trim();
+  const cleanEmail = (params.email || '').trim().toLowerCase();
+  if (!cleanId && !cleanEmail) return null;
+
   try {
-    const { data, error } = await client
-      .from(TABLE_PROFILES)
-      .select('*')
-      .eq('email', email)
-      .maybeSingle();
+    if (cleanId) {
+      const { data: byId, error: byIdError } = await client
+        .from(TABLE_PROFILES)
+        .select('*')
+        .eq('id', cleanId)
+        .maybeSingle();
 
-    if (error || !data) return null;
+      if (!byIdError && byId) {
+        return mapCloudProfileRow(byId as Record<string, unknown>);
+      }
+    }
 
-    const resolvedRole = resolveAccountRole(data.email, data.role);
-    const isPrimary = isPrimaryOwnerEmail(data.email);
+    if (cleanEmail) {
+      const { data: byExactEmail, error: exactErr } = await client
+        .from(TABLE_PROFILES)
+        .select('*')
+        .eq('email', cleanEmail)
+        .maybeSingle();
 
-    return {
-      id: data.id,
-      name: data.name,
-      email: data.email,
-      role: resolvedRole,
-      isPrimaryOwner: isPrimary,
-      salt: data.salt || '',
-      passwordHash: data.password_hash || '',
-      createdAt: data.created_at ? new Date(data.created_at).getTime() : Date.now(),
-    };
+      if (!exactErr && byExactEmail) {
+        return mapCloudProfileRow(byExactEmail as Record<string, unknown>);
+      }
+
+      const { data: byIlikeEmail, error: ilikeErr } = await client
+        .from(TABLE_PROFILES)
+        .select('*')
+        .ilike('email', escapeSqlLikePattern(cleanEmail))
+        .limit(1)
+        .maybeSingle();
+
+      if (!ilikeErr && byIlikeEmail) {
+        return mapCloudProfileRow(byIlikeEmail as Record<string, unknown>);
+      }
+    }
+
+    // Fallback: if authenticated via Supabase Auth and RLS hid the row (e.g. legacy profile ID mismatch),
+    // ask the server-side authenticated profile endpoint if configured.
+    let token = (params.accessToken || '').trim();
+    if (!token) {
+      const {
+        data: { session },
+      } = await client.auth.getSession();
+      token = session?.access_token || '';
+    }
+    if (token) {
+      const resp = await fetch('/api/auth/profile', {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (resp.ok) {
+        const json = (await resp.json().catch(() => null)) as {
+          ok?: boolean;
+          profile?: {
+            id?: string;
+            name?: string;
+            email?: string;
+            role?: string;
+            isPrimaryOwner?: boolean;
+            createdAt?: number;
+          } | null;
+        } | null;
+        if (json?.ok && json.profile?.email) {
+          const email = json.profile.email.trim().toLowerCase();
+          return {
+            id: json.profile.id || cleanId,
+            name: json.profile.name || email.split('@')[0] || 'Learner',
+            email,
+            role: resolveAccountRole(email, json.profile.role),
+            isPrimaryOwner: isPrimaryOwnerEmail(email),
+            salt: '',
+            passwordHash: '',
+            createdAt: json.profile.createdAt || Date.now(),
+          };
+        }
+      }
+    }
+
+    return null;
   } catch (err) {
     console.warn('[Qalam Supabase] Exception reading profile from cloud:', err);
     return null;
   }
+}
+
+export async function fetchProfileFromCloudByEmail(
+  emailInput: string
+): Promise<CloudProfileRecord | null> {
+  return fetchProfileFromCloud({ email: emailInput });
 }
 
 export async function updatePasswordInCloud(params: {
@@ -347,31 +453,155 @@ export async function fetchAllProfilesFromCloud(): Promise<AdminManagedAccount[]
   }
 }
 
+export interface CloudRoleUpdateResult {
+  ok: boolean;
+  updatedId?: string;
+  updatedRole?: UserRole;
+  error?: string;
+}
+
+export async function updateProfileRoleInCloudWithResult(
+  targetUserId: string,
+  targetEmail: string,
+  nextRole: UserRole
+): Promise<CloudRoleUpdateResult> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: 'Supabase is not configured.' };
+  }
+
+  const normalizedEmail = (targetEmail || '').trim().toLowerCase();
+  const normalizedId = (targetUserId || '').trim();
+
+  if (isPrimaryOwnerEmail(normalizedEmail)) {
+    return {
+      ok: false,
+      error: 'حساب المالك الرئيسي الدائم محمي ولا يمكن تغيير دوره · Primary Owner Admin role is immutable.',
+    };
+  }
+
+  const payload = {
+    role: nextRole,
+    updated_at: new Date().toISOString(),
+  };
+
+  try {
+    let lastErrorMessage: string | null = null;
+
+    if (normalizedId) {
+      const { data, error } = await client
+        .from(TABLE_PROFILES)
+        .update(payload)
+        .eq('id', normalizedId)
+        .select('id, email, role');
+
+      if (!error && Array.isArray(data) && data.length > 0 && data[0]?.role === nextRole) {
+        return {
+          ok: true,
+          updatedId: String(data[0].id || normalizedId),
+          updatedRole: nextRole,
+        };
+      }
+      if (error) {
+        lastErrorMessage = error.message;
+      }
+    }
+
+    if (normalizedEmail) {
+      const { data: exactRows, error: exactErr } = await client
+        .from(TABLE_PROFILES)
+        .update(payload)
+        .eq('email', normalizedEmail)
+        .select('id, email, role');
+
+      if (!exactErr && Array.isArray(exactRows) && exactRows.length > 0 && exactRows[0]?.role === nextRole) {
+        return {
+          ok: true,
+          updatedId: String(exactRows[0].id || normalizedId),
+          updatedRole: nextRole,
+        };
+      }
+      if (exactErr && !lastErrorMessage) {
+        lastErrorMessage = exactErr.message;
+      }
+
+      const { data: ilikeRows, error: ilikeErr } = await client
+        .from(TABLE_PROFILES)
+        .update(payload)
+        .ilike('email', escapeSqlLikePattern(normalizedEmail))
+        .select('id, email, role');
+
+      if (!ilikeErr && Array.isArray(ilikeRows) && ilikeRows.length > 0 && ilikeRows[0]?.role === nextRole) {
+        return {
+          ok: true,
+          updatedId: String(ilikeRows[0].id || normalizedId),
+          updatedRole: nextRole,
+        };
+      }
+      if (ilikeErr && !lastErrorMessage) {
+        lastErrorMessage = ilikeErr.message;
+      }
+    }
+
+    // Fallback via authenticated server route when direct client PATCH is blocked by RLS
+    try {
+      const {
+        data: { session },
+      } = await client.auth.getSession();
+      if (session?.access_token) {
+        const resp = await fetch('/api/admin/update-role', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            targetUserId: normalizedId,
+            targetEmail: normalizedEmail,
+            nextRole,
+          }),
+        });
+        const json = (await resp.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          profile?: { id?: string; role?: UserRole };
+        } | null;
+        if (resp.ok && json?.ok && json.profile?.role === nextRole) {
+          return {
+            ok: true,
+            updatedId: json.profile.id || normalizedId,
+            updatedRole: nextRole,
+          };
+        }
+        if (json?.error && !resp.ok && resp.status !== 501) {
+          lastErrorMessage = json.error;
+        }
+      }
+    } catch {
+      // Ignore server proxy unavailability and surface direct error below
+    }
+
+    return {
+      ok: false,
+      error:
+        lastErrorMessage ||
+        'لم يتم تحديث الدور في قاعدة البيانات السحابية (تحقق من سياسات RLS لجدول profiles أو اتصال Supabase).',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update profile role in cloud.',
+    };
+  }
+}
+
 export async function updateProfileRoleInCloud(
   targetUserId: string,
   targetEmail: string,
   nextRole: UserRole
 ): Promise<boolean> {
-  const client = getSupabaseClient();
-  if (!client) return false;
-
-  if (isPrimaryOwnerEmail(targetEmail)) {
-    return false; // Immutable
-  }
-
-  try {
-    const { error } = await client
-      .from(TABLE_PROFILES)
-      .update({
-        role: nextRole,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', targetUserId);
-
-    return !error;
-  } catch {
-    return false;
-  }
+  const res = await updateProfileRoleInCloudWithResult(targetUserId, targetEmail, nextRole);
+  return res.ok;
 }
 
 export async function deleteProfileFromCloud(

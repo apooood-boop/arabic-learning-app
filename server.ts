@@ -2708,6 +2708,267 @@ app.post('/api/lessons/cloud-delete', async (req, res) => {
   }
 });
 
+function getServerSupabaseConfig(): { supabaseUrl: string; serviceKey: string } | null {
+  const supabaseUrl = (
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!supabaseUrl || !serviceKey) {
+    return null;
+  }
+  return { supabaseUrl, serviceKey };
+}
+
+function isServerPrimaryOwnerEmail(email?: string | null): boolean {
+  const normalized = (email || '').trim().toLowerCase();
+  if (!normalized) return false;
+  const envOwner = (process.env.VITE_OWNER_EMAIL || process.env.OWNER_EMAIL || '')
+    .trim()
+    .toLowerCase();
+  return normalized === 'apooood@gmail.com' || (Boolean(envOwner) && normalized === envOwner);
+}
+
+function resolveServerRole(email: string, storedRole?: unknown): 'student' | 'moderator' | 'admin' {
+  if (isServerPrimaryOwnerEmail(email)) return 'admin';
+  if (storedRole === 'admin' || storedRole === 'moderator' || storedRole === 'student') {
+    return storedRole;
+  }
+  return 'student';
+}
+
+async function verifySupabaseBearerUser(
+  cfg: { supabaseUrl: string; serviceKey: string },
+  authHeader: string | undefined
+): Promise<{ id: string; email: string } | null> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return null;
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token || token.length < 20) {
+    return null;
+  }
+  try {
+    const resp = await fetch(`${cfg.supabaseUrl}/auth/v1/user`, {
+      method: 'GET',
+      headers: {
+        apikey: cfg.serviceKey,
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json().catch(() => null)) as {
+      id?: string;
+      email?: string;
+    } | null;
+    if (!data?.id || !data?.email) return null;
+    return { id: String(data.id), email: String(data.email).trim().toLowerCase() };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchProfileRowAsService(
+  cfg: { supabaseUrl: string; serviceKey: string },
+  lookup: { id?: string; email?: string }
+): Promise<{
+  id: string;
+  name: string;
+  email: string;
+  role: 'student' | 'moderator' | 'admin';
+  isPrimaryOwner: boolean;
+  createdAt: number;
+} | null> {
+  const headers = {
+    apikey: cfg.serviceKey,
+    Authorization: `Bearer ${cfg.serviceKey}`,
+  };
+  const selectCols = 'id,name,email,role,is_primary_owner,created_at';
+  const queries: string[] = [];
+  if (lookup.id) {
+    queries.push(`${cfg.supabaseUrl}/rest/v1/profiles?select=${selectCols}&id=eq.${encodeURIComponent(lookup.id)}&limit=1`);
+  }
+  if (lookup.email) {
+    const cleanEmail = lookup.email.trim().toLowerCase();
+    queries.push(`${cfg.supabaseUrl}/rest/v1/profiles?select=${selectCols}&email=eq.${encodeURIComponent(cleanEmail)}&limit=1`);
+  }
+
+  for (const url of queries) {
+    const resp = await fetch(url, { headers });
+    if (!resp.ok) continue;
+    const rows = (await resp.json().catch(() => null)) as Array<Record<string, unknown>> | null;
+    if (Array.isArray(rows) && rows.length > 0) {
+      const row = rows[0];
+      const email = String(row.email || '').trim().toLowerCase();
+      return {
+        id: String(row.id || ''),
+        name: String(row.name || email.split('@')[0] || 'Learner'),
+        email,
+        role: resolveServerRole(email, row.role),
+        isPrimaryOwner: isServerPrimaryOwnerEmail(email),
+        createdAt: row.created_at ? Date.parse(String(row.created_at)) || Date.now() : Date.now(),
+      };
+    }
+  }
+  return null;
+}
+
+app.get('/api/auth/profile', async (req, res) => {
+  const cfg = getServerSupabaseConfig();
+  if (!cfg) {
+    return res.status(501).json({
+      ok: false,
+      notConfigured: true,
+      error: 'SUPABASE_SERVICE_ROLE_KEY is not configured on the server.',
+    });
+  }
+
+  const verifiedUser = await verifySupabaseBearerUser(cfg, req.headers.authorization);
+  if (!verifiedUser) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized.' });
+  }
+
+  try {
+    const profile = await fetchProfileRowAsService(cfg, {
+      id: verifiedUser.id,
+      email: verifiedUser.email,
+    });
+    if (!profile) {
+      return res.json({ ok: true, profile: null });
+    }
+    return res.json({ ok: true, profile });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to fetch profile.',
+    });
+  }
+});
+
+app.post('/api/admin/update-role', async (req, res) => {
+  const cfg = getServerSupabaseConfig();
+  if (!cfg) {
+    return res.status(501).json({
+      ok: false,
+      notConfigured: true,
+      error: 'SUPABASE_SERVICE_ROLE_KEY is not configured on the server.',
+    });
+  }
+
+  const verifiedActor = await verifySupabaseBearerUser(cfg, req.headers.authorization);
+  if (!verifiedActor) {
+    return res.status(401).json({ ok: false, error: 'Authentication required.' });
+  }
+
+  const actorProfile = await fetchProfileRowAsService(cfg, {
+    id: verifiedActor.id,
+    email: verifiedActor.email,
+  });
+  const actorIsAdmin =
+    isServerPrimaryOwnerEmail(verifiedActor.email) || actorProfile?.role === 'admin';
+  if (!actorIsAdmin) {
+    return res.status(403).json({ ok: false, error: 'Admin privileges required.' });
+  }
+
+  const { targetUserId, targetEmail, nextRole } = (req.body || {}) as {
+    targetUserId?: string;
+    targetEmail?: string;
+    nextRole?: string;
+  };
+
+  if (nextRole !== 'student' && nextRole !== 'moderator' && nextRole !== 'admin') {
+    return res.status(400).json({ ok: false, error: 'Invalid role specified.' });
+  }
+
+  const cleanTargetId = typeof targetUserId === 'string' ? targetUserId.trim() : '';
+  const cleanTargetEmail = typeof targetEmail === 'string' ? targetEmail.trim().toLowerCase() : '';
+  if (!cleanTargetId && !cleanTargetEmail) {
+    return res.status(400).json({ ok: false, error: 'targetUserId or targetEmail is required.' });
+  }
+
+  if (cleanTargetEmail && isServerPrimaryOwnerEmail(cleanTargetEmail) && nextRole !== 'admin') {
+    return res.status(403).json({
+      ok: false,
+      error: 'The Primary Owner Admin role is immutable.',
+    });
+  }
+
+  if (
+    ((cleanTargetId && (cleanTargetId === verifiedActor.id || cleanTargetId === actorProfile?.id)) ||
+      (cleanTargetEmail && cleanTargetEmail === verifiedActor.email)) &&
+    nextRole !== 'admin'
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: 'You cannot downgrade your own active admin session.',
+    });
+  }
+
+  try {
+    const patchPayload = JSON.stringify({
+      role: nextRole,
+      updated_at: new Date().toISOString(),
+    });
+    const serviceHeaders = {
+      'Content-Type': 'application/json',
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+      Prefer: 'return=representation',
+    };
+
+    const filters: string[] = [];
+    if (cleanTargetId) {
+      filters.push(`id=eq.${encodeURIComponent(cleanTargetId)}`);
+    }
+    if (cleanTargetEmail) {
+      filters.push(`email=eq.${encodeURIComponent(cleanTargetEmail)}`);
+    }
+
+    for (const filter of filters) {
+      const resp = await fetch(`${cfg.supabaseUrl}/rest/v1/profiles?${filter}`, {
+        method: 'PATCH',
+        headers: serviceHeaders,
+        body: patchPayload,
+      });
+      const rows = (await resp.json().catch(() => null)) as Array<Record<string, unknown>> | null;
+      if (!resp.ok) {
+        const msg =
+          rows && typeof rows === 'object' && 'message' in rows
+            ? String((rows as { message?: unknown }).message)
+            : `Supabase role update failed (${resp.status}).`;
+        return res.status(resp.status).json({ ok: false, error: msg });
+      }
+      if (Array.isArray(rows) && rows.length > 0) {
+        const updated = rows[0];
+        const email = String(updated.email || '').trim().toLowerCase();
+        return res.json({
+          ok: true,
+          profile: {
+            id: String(updated.id || ''),
+            name: String(updated.name || ''),
+            email,
+            role: resolveServerRole(email, updated.role),
+            isPrimaryOwner: isServerPrimaryOwnerEmail(email),
+          },
+        });
+      }
+    }
+
+    return res.status(404).json({
+      ok: false,
+      error: 'Target user profile was not found in Supabase profiles table.',
+    });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update profile role.',
+    });
+  }
+});
+
 async function startServer() {
   const PORT = 3000;
   const httpServer = http.createServer(app);

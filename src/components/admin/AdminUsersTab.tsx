@@ -16,7 +16,7 @@ import { AdminManagedAccount, AuthUser, UserRole } from '../../types/arabic';
 import {
   adminDeleteUser,
   adminResetUserPassword,
-  adminUpdateUserRole,
+  adminUpdateUserRoleAsync,
   getActiveUser,
   getUserInitials,
   MIN_PASSWORD_LENGTH,
@@ -55,6 +55,7 @@ export function AdminUsersTab({
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const [savingReset, setSavingReset] = useState(false);
+  const [updatingRoleUserId, setUpdatingRoleUserId] = useState<string | null>(null);
 
   useEffect(() => {
     setSearchQuery('');
@@ -64,6 +65,7 @@ export function AdminUsersTab({
     setConfirmPassword('');
     setShowNewPassword(false);
     setResetError(null);
+    setUpdatingRoleUserId(null);
   }, [resetSignal]);
 
   const filteredAccounts = useMemo(() => {
@@ -82,30 +84,37 @@ export function AdminUsersTab({
   const moderatorCount = accounts.filter((a) => a.role === 'moderator').length;
   const studentCount = accounts.filter((a) => a.role === 'student').length;
 
-  const handleRoleChange = (account: AdminManagedAccount, nextRole: UserRole) => {
+  const handleRoleChange = async (account: AdminManagedAccount, nextRole: UserRole) => {
     if (account.isPrimaryOwner) {
       onError(
         'حساب المالك الرئيسي الدائم محمي ولا يمكن تغيير صلاحيته · Primary Owner Admin role is immutable.'
       );
       return;
     }
+    if (updatingRoleUserId) return;
+
     onError(null);
     onNotice(null);
+    setUpdatingRoleUserId(account.id);
     try {
-      const updatedList = adminUpdateUserRole({
+      const updatedList = await adminUpdateUserRoleAsync({
         actorUser: currentUser,
         targetUserId: account.id,
+        targetEmail: account.email,
+        targetName: account.name,
         nextRole,
       });
       onAccountsChange(updatedList);
       onNotice(
-        `تم تحديث دور ${account.name} (${account.email}) إلى ${ROLE_LABELS[nextRole].ar} (${ROLE_LABELS[nextRole].en}).`
+        `تم تحديث دور ${account.name} (${account.email}) إلى ${ROLE_LABELS[nextRole].ar} (${ROLE_LABELS[nextRole].en}) وحفظه في قاعدة البيانات.`
       );
       if (onCurrentUserSynced) {
         onCurrentUserSynced(getActiveUser());
       }
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed to update role.');
+    } finally {
+      setUpdatingRoleUserId(null);
     }
   };
 
@@ -309,16 +318,22 @@ export function AdminUsersTab({
                           <select
                             aria-label={`Change role for ${acc.email}`}
                             value={acc.role}
-                            disabled={isSelf}
-                            onChange={(e) =>
-                              handleRoleChange(acc, e.target.value as UserRole)
-                            }
+                            disabled={isSelf || updatingRoleUserId === acc.id}
+                            onChange={(e) => {
+                              void handleRoleChange(acc, e.target.value as UserRole);
+                            }}
                             className="min-h-[36px] rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1 text-xs font-semibold text-[#2D3B22] focus:border-[#3B4D2B] focus:outline-none focus:ring-2 focus:ring-[#FACC15]/40 disabled:opacity-60 cursor-pointer"
                           >
                             <option value="student">طالب · Student</option>
                             <option value="moderator">مشرف · Moderator</option>
                             <option value="admin">أدمن · Admin</option>
                           </select>
+                          {updatingRoleUserId === acc.id && (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin text-[#3B4D2B]"
+                              aria-label="Updating role"
+                            />
+                          )}
                         </label>
 
                         {!isSelf && (

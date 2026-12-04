@@ -33,6 +33,7 @@ interface PracticeModeProps {
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   initialScope?: PracticeScope;
   scopeRequestSeq?: number;
+  onScopeChange?: (scope: PracticeScope) => void;
   onUpdateStatus: (id: string, status: PracticeStatus) => void;
   onToggleDifficult?: (id: string) => void;
   onEditCard?: (card: VocabCard) => void;
@@ -94,6 +95,7 @@ export function PracticeMode({
   onChangeSpeechRate,
   initialScope = 'all',
   scopeRequestSeq = 0,
+  onScopeChange,
   onUpdateStatus,
   onToggleDifficult,
   onEditCard,
@@ -121,6 +123,7 @@ export function PracticeMode({
   const [wordAudioState, setWordAudioState] = useState<'idle' | 'loading' | 'playing'>('idle');
   const requeuedInSessionRef = useRef<Set<string>>(new Set());
   const prevSeqRef = useRef(scopeRequestSeq);
+  const prevInitialScopeRef = useRef(initialScope);
 
   const cardById = useMemo(() => {
     const map = new Map<string, VocabCard>();
@@ -155,7 +158,10 @@ export function PracticeMode({
       stopAllAppAudio();
       setWordAudioState('idle');
       const targetScope = nextScope ?? scope;
-      if (nextScope) setScope(nextScope);
+      if (nextScope) {
+        setScope(nextScope);
+        onScopeChange?.(nextScope);
+      }
       requeuedInSessionRef.current = new Set();
       setSessionQueueIds(buildPrioritizedQueueIds(cards, targetScope));
       setCurrentIndex(0);
@@ -163,7 +169,7 @@ export function PracticeMode({
       setSessionResults({ hard: 0, good: 0, easy: 0 });
       setIsComplete(false);
     },
-    [cards, scope]
+    [cards, onScopeChange, scope]
   );
 
   useEffect(() => {
@@ -184,6 +190,21 @@ export function PracticeMode({
       resetSession(initialScope);
     }
   }, [scopeRequestSeq, initialScope, resetSession]);
+
+  useEffect(() => {
+    if (prevInitialScopeRef.current !== initialScope) {
+      prevInitialScopeRef.current = initialScope;
+      if (initialScope !== scope) {
+        setScope(initialScope);
+        requeuedInSessionRef.current = new Set();
+        setSessionQueueIds(buildPrioritizedQueueIds(cards, initialScope));
+        setCurrentIndex(0);
+        setIsFlipped(false);
+        setSessionResults({ hard: 0, good: 0, easy: 0 });
+        setIsComplete(false);
+      }
+    }
+  }, [cards, initialScope, scope]);
 
   const handleSrsRate = useCallback(
     (rating: SrsRating) => {

@@ -180,6 +180,13 @@ export function LessonReader({
   const [quizAttempt, setQuizAttempt] = useState(0);
   const askedQuizQuestionsRef = useRef<string[]>([]);
 
+  // Subtle reading completion celebration (>25 words)
+  const [isLessonCompleted, setIsLessonCompleted] = useState(false);
+  const [lessonConfettiBurst, setLessonConfettiBurst] = useState<{ key: number } | null>(null);
+  const hasCelebratedLessonRef = useRef(false);
+  const confettiSeqRef = useRef(0);
+  const confettiTimerRef = useRef<number | null>(null);
+
   // Video timeline synchronization state
   const [videoSync, setVideoSync] = useState<VideoTimeSyncInfo>({
     currentTime: 0,
@@ -466,6 +473,13 @@ export function LessonReader({
     askedQuizQuestionsRef.current = [];
     setInteractedWordKeys(new Set());
     setHasListenedAudio(false);
+    setIsLessonCompleted(false);
+    hasCelebratedLessonRef.current = false;
+    setLessonConfettiBurst(null);
+    if (confettiTimerRef.current !== null) {
+      window.clearTimeout(confettiTimerRef.current);
+      confettiTimerRef.current = null;
+    }
     return () => {
       playbackSessionRef.current += 1;
       clearFallbackTimer();
@@ -474,8 +488,31 @@ export function LessonReader({
         window.clearTimeout(longPressTimerRef.current);
         longPressTimerRef.current = null;
       }
+      if (confettiTimerRef.current !== null) {
+        window.clearTimeout(confettiTimerRef.current);
+        confettiTimerRef.current = null;
+      }
     };
   }, [lesson.id, lesson.youtubeUrl, lesson.videoDurationSeconds, stopKaraoke, clearFallbackTimer]);
+
+  const triggerLessonCelebration = useCallback(
+    (progressPercent: number) => {
+      if (progressPercent < 100) return;
+      setIsLessonCompleted(true);
+      if (wordCount <= 25 || hasCelebratedLessonRef.current) return;
+      hasCelebratedLessonRef.current = true;
+      confettiSeqRef.current += 1;
+      setLessonConfettiBurst({ key: confettiSeqRef.current });
+      if (confettiTimerRef.current !== null) {
+        window.clearTimeout(confettiTimerRef.current);
+      }
+      confettiTimerRef.current = window.setTimeout(() => {
+        setLessonConfettiBurst(null);
+        confettiTimerRef.current = null;
+      }, 2100);
+    },
+    [wordCount]
+  );
 
   // Auto-scroll smoothly when active video transcript segment changes or user scrubs timeline
   useEffect(() => {
@@ -531,6 +568,7 @@ export function LessonReader({
           wordsInteracted: interactedWordKeys.size,
           totalWords: wordCount,
         });
+        triggerLessonCelebration(targetPercent);
         return;
       }
 
@@ -599,7 +637,7 @@ export function LessonReader({
         },
       });
     },
-    [allSentences, clearFallbackTimer, interactedWordKeys.size, lesson.id, onUpdateReadingHistory, stopKaraoke, wordCount]
+    [allSentences, clearFallbackTimer, interactedWordKeys.size, lesson.id, onUpdateReadingHistory, stopKaraoke, triggerLessonCelebration, wordCount]
   );
 
   const handleToggleSpeech = () => {
@@ -657,6 +695,7 @@ export function LessonReader({
         totalWords: wordCount,
         audioListened: hasListenedAudio,
       });
+      triggerLessonCelebration(progressPercent);
 
       const sentences = paragraphText.split(/(?<=[.؟!؛])\s+/);
       const matchingSentence =
@@ -686,6 +725,7 @@ export function LessonReader({
       onSelectWord,
       onUpdateReadingHistory,
       stopKaraoke,
+      triggerLessonCelebration,
       wordCount,
     ]
   );
@@ -799,8 +839,24 @@ export function LessonReader({
           wordsInteracted: Math.max(interactedWordKeys.size, Math.round(wordCount * 0.6)),
           totalWords: wordCount,
         });
+        triggerLessonCelebration(100);
       }
     }
+  };
+
+  const handleMarkLessonComplete = () => {
+    onUpdateReadingHistory?.({
+      lessonId: lesson.id,
+      titleEn: lesson.titleEn,
+      titleAr: lesson.titleAr,
+      level: lesson.level,
+      lastReadAt: Date.now(),
+      progressPercent: 100,
+      wordsInteracted: Math.max(interactedWordKeys.size, wordCount),
+      totalWords: wordCount,
+      audioListened: hasListenedAudio,
+    });
+    triggerLessonCelebration(100);
   };
 
   const arabicFontClass = getArabicFontClass(preferences.fontStyle);
@@ -815,6 +871,19 @@ export function LessonReader({
 
   return (
     <div className="space-y-6 animate-fade-slide-up">
+      {/* Subtle Non-Blocking Viewport Confetti Overlay (>25-word lesson completion) */}
+      {lessonConfettiBurst && (
+        <div
+          key={lessonConfettiBurst.key}
+          aria-hidden="true"
+          className="lesson-confetti-layer pointer-events-none fixed inset-x-0 top-0 z-50 h-64 overflow-hidden"
+        >
+          {Array.from({ length: 24 }, (_, idx) => (
+            <span key={idx} className="quiz-confetti-piece" />
+          ))}
+        </div>
+      )}
+
       {/* Top breadcrumb & unboxed metadata */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <button
@@ -1285,6 +1354,33 @@ export function LessonReader({
                   );
                 })}
               </div>
+              {wordCount > 0 && (
+                <div className="mt-8 pt-5 border-t border-[#EEF2E9] flex flex-wrap items-center justify-between gap-3">
+                  {isLessonCompleted ? (
+                    <div className="inline-flex items-center gap-2 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-4 py-2.5 text-xs font-semibold text-[#2D3B22]">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#3E522D]" aria-hidden="true" />
+                      <span className="font-arabic-cairo">أحسنت! أتممت قراءة الدرس</span>
+                      <span className="text-[#5A6552] font-normal">· Lesson Completed</span>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#5A6552]">
+                      Finished reading this passage? Mark it complete to record your progress.
+                    </p>
+                  )}
+
+                  {!isLessonCompleted && (
+                    <button
+                      type="button"
+                      onClick={handleMarkLessonComplete}
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#3E522D]/25 bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-[#FAFBF8] hover:bg-[#3E522D] shadow-2xs transition-colors cursor-pointer touch-manipulation"
+                    >
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                      <span className="font-arabic-cairo">أتممت القراءة</span>
+                      <span className="text-[#DCE5D3]">· Finish Lesson</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
