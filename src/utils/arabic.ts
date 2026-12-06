@@ -22,6 +22,96 @@ export function stripTashkeel(text: string): string {
 
 const COMBINING_MARK_REGEX = /[\u064B-\u065F\u0670\u06D6-\u06ED]/;
 const ARABIC_LETTER_REGEX = /[\u0621-\u064A]/;
+const BASE_ARABIC_LETTER_REGEX = /[\u0621-\u063A\u0641-\u064A\u0671-\u06D3\u06FA-\u06FF]/;
+const HAMZA_MADDAH_MARK_REGEX = /[\u0653-\u0655]/;
+const PRIMARY_VOWEL_OR_TANWIN_REGEX = /[\u064B-\u0650]/;
+const ARABIC_WORD_SEGMENT_REGEX =
+  /([\u0621-\u063A\u0641-\u064A\u0671-\u06D3\u06FA-\u06FF][\u0621-\u063A\u0641-\u064A\u0671-\u06D3\u06FA-\u06FF\u0640\u064B-\u065F\u0670\u06D6-\u06ED]*)|([.؟!؛،:\n]+)/g;
+
+function normalizeLetterMarks(marks: string[]): string {
+  if (marks.length === 0) return '';
+
+  let hamzaMark = '';
+  let hasShaddah = false;
+  let hasSukun = false;
+  let primaryVowel = '';
+  let hasDaggerAlef = false;
+
+  for (const m of marks) {
+    if (HAMZA_MADDAH_MARK_REGEX.test(m)) {
+      hamzaMark = m;
+    } else if (m === '\u0651') {
+      hasShaddah = true;
+    } else if (m === '\u0652') {
+      hasSukun = true;
+    } else if (PRIMARY_VOWEL_OR_TANWIN_REGEX.test(m)) {
+      primaryVowel = m;
+    } else if (m === '\u0670') {
+      hasDaggerAlef = true;
+    }
+  }
+
+  // Shaddah or any primary vowel/tanwin cannot coexist with Sukun on the same letter
+  if (hasShaddah || primaryVowel) {
+    hasSukun = false;
+  }
+
+  let normalized = hamzaMark;
+  if (hasShaddah) normalized += '\u0651';
+  if (primaryVowel) {
+    normalized += primaryVowel;
+  } else if (hasSukun) {
+    normalized += '\u0652';
+  }
+  if (hasDaggerAlef) normalized += '\u0670';
+  return normalized;
+}
+
+/**
+ * Removes stray Arabic diacritics that are not attached to a valid Arabic base letter
+ * (e.g. at the start of text, after spaces/newlines, after punctuation or digits, or after tatweel),
+ * and collapses invalid stacked diacritic combinations on the same letter.
+ */
+export function sanitizeArabicTashkeel(text: string): string {
+  if (!text) return text;
+
+  let result = '';
+  let lastBaseIsArabicLetter = false;
+  let pendingMarks: string[] = [];
+
+  for (const ch of text) {
+    if (COMBINING_MARK_REGEX.test(ch)) {
+      if (lastBaseIsArabicLetter) {
+        pendingMarks.push(ch);
+      }
+      continue;
+    }
+
+    if (pendingMarks.length > 0) {
+      result += normalizeLetterMarks(pendingMarks);
+      pendingMarks = [];
+    }
+
+    result += ch;
+    lastBaseIsArabicLetter = BASE_ARABIC_LETTER_REGEX.test(ch);
+  }
+
+  if (pendingMarks.length > 0) {
+    result += normalizeLetterMarks(pendingMarks);
+  }
+
+  return result;
+}
+
+export function isValidArabicTashkeelAnchor(text: string, cursorPos: number): boolean {
+  if (!text || cursorPos <= 0) return false;
+  let idx = cursorPos - 1;
+  while (idx >= 0 && COMBINING_MARK_REGEX.test(text[idx])) {
+    idx -= 1;
+  }
+  if (idx < 0) return false;
+  return BASE_ARABIC_LETTER_REGEX.test(text[idx]);
+}
 
 const SUN_LETTERS = new Set([
   'ت', 'ث', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ل', 'ن',
@@ -43,9 +133,6 @@ const PARTIAL_PARTICLE_MAP: Record<string, string> = {
   'قد': 'قَدْ',
   'لم': 'لَمْ',
   'لن': 'لَنْ',
-  'ان': 'إِنَّ',
-  'إن': 'إِنَّ',
-  'أن': 'أَنَّ',
   'هذا': 'هَذَا',
   'هذه': 'هَذِهِ',
   'ذلك': 'ذلِكَ',
@@ -105,8 +192,24 @@ const PREPOSITION_SET = new Set([
   'في', 'من', 'الى', 'إلى', 'على', 'عن', 'مع', 'بين', 'نحو', 'امام', 'أمام', 'خلف', 'تحت', 'فوق',
 ]);
 
+const SUBJUNCTIVE_PARTICLE_SET = new Set([
+  'أن', 'ان', 'لن', 'كي', 'لكي', 'حتى',
+]);
+
+const JUSSIVE_PARTICLE_SET = new Set([
+  'لم', 'لما', 'لمّا',
+]);
+
+const NON_IDAFA_PREV_SET = new Set([
+  ...PREPOSITION_SET,
+  ...SUBJUNCTIVE_PARTICLE_SET,
+  ...JUSSIVE_PARTICLE_SET,
+  'و', 'أو', 'او', 'ثم', 'بل', 'لكن', 'لا', 'ما', 'هل', 'قد', 'إن', 'أن', 'كان', 'كانت', 'يكون', 'تكون', 'ليس',
+  'هذا', 'هذه', 'ذلك', 'تلك', 'الذي', 'التي', 'الذين', 'هو', 'هي', 'هم', 'نحن', 'أنا', 'انا', 'أنت', 'انت',
+]);
+
 function normalizeBareKey(word: string): string {
-  return word.replace(TASHKEEL_REGEX, '').trim();
+  return word.replace(TASHKEEL_REGEX, '').replace(/\u0640/g, '').trim();
 }
 
 function addSunAndNisbaMarks(word: string): string {
@@ -139,20 +242,17 @@ function hasAnyTashkeel(word: string): boolean {
 function vowelizeUnmarkedWord(
   rawWord: string,
   prevBare: string | null,
-  afterVerb: boolean
-): { formatted: string; isVerb: boolean } {
+  prevWasIndefiniteNoun: boolean
+): { formatted: string; isVerb: boolean; isIndefiniteNoun: boolean } {
   const bare = normalizeBareKey(rawWord);
-  if (!bare) return { formatted: rawWord, isVerb: false };
-
-  // Direct particle/common-word table
-  const mapped = PARTIAL_PARTICLE_MAP[bare];
-  if (mapped) {
-    return { formatted: mapped, isVerb: bare === 'كان' || bare === 'كانت' || bare === 'يكون' || bare === 'تكون' || bare === 'ليس' };
+  if (!bare || !BASE_ARABIC_LETTER_REGEX.test(bare)) {
+    return { formatted: rawWord, isVerb: false, isIndefiniteNoun: false };
   }
 
   let formatted = addSunAndNisbaMarks(bare);
   const lastChar = bare[bare.length - 1];
-  const canTakeFinalVowel = !['ا', 'ى', 'و', 'ي'].includes(lastChar);
+  const canTakeFinalVowel =
+    BASE_ARABIC_LETTER_REGEX.test(lastChar) && !['ا', 'ى', 'و', 'ي'].includes(lastChar);
   const isDefinite = /^([وفبكل]?ال|لل)/.test(bare);
   const isLikelyPresentVerb =
     !isDefinite &&
@@ -164,42 +264,64 @@ function vowelizeUnmarkedWord(
     !bare.endsWith('ين') &&
     !['يوم', 'بيت', 'تحت', 'نحو', 'بين', 'تلك'].includes(bare);
 
+  // If "أن" precedes a present verb, it is أنْ (nasb), not أنَّ
+  if ((bare === 'أن' || bare === 'ان') && !prevBare) {
+    return { formatted: PARTIAL_PARTICLE_MAP[bare] || bare, isVerb: false, isIndefiniteNoun: false };
+  }
+
+  // Direct particle/common-word table
+  const mapped = PARTIAL_PARTICLE_MAP[bare];
+  if (mapped && !(prevBare === null && (bare === 'يوم' || bare === 'بيت' || bare === 'خير'))) {
+    const isCopulaVerb =
+      bare === 'كان' || bare === 'كانت' || bare === 'يكون' || bare === 'تكون' || bare === 'ليس';
+    return { formatted: mapped, isVerb: isCopulaVerb, isIndefiniteNoun: false };
+  }
+
   if (prevBare && PREPOSITION_SET.has(prevBare)) {
-    if (canTakeFinalVowel) {
-      formatted += isDefinite || bare.endsWith('ة') ? '\u0650' : '\u064D';
+    if (canTakeFinalVowel && isDefinite) {
+      formatted += '\u0650';
     }
-    return { formatted, isVerb: false };
+    return { formatted, isVerb: false, isIndefiniteNoun: !isDefinite };
   }
 
   if (isLikelyPresentVerb && canTakeFinalVowel) {
-    formatted += '\u064F';
-    return { formatted, isVerb: true };
+    if (prevBare && SUBJUNCTIVE_PARTICLE_SET.has(prevBare)) {
+      formatted += '\u064E';
+    } else if (prevBare && JUSSIVE_PARTICLE_SET.has(prevBare)) {
+      formatted += '\u0652';
+    } else {
+      formatted += '\u064F';
+    }
+    return { formatted, isVerb: true, isIndefiniteNoun: false };
   }
 
-  if (canTakeFinalVowel && isDefinite) {
-    formatted += afterVerb ? '\u064E' : '\u064F';
-    return { formatted, isVerb: false };
+  // Confident Idafa (non-al noun followed by definite الـ noun -> genitive Kasra)
+  if (canTakeFinalVowel && isDefinite && prevWasIndefiniteNoun) {
+    formatted += '\u0650';
+    return { formatted, isVerb: false, isIndefiniteNoun: false };
   }
 
-  if (bare.endsWith('ة')) {
-    formatted += afterVerb ? '\u064B' : '\u064C';
-    return { formatted, isVerb: false };
-  }
+  const isIndefiniteNounCandidate =
+    !isDefinite && !isLikelyPresentVerb && !NON_IDAFA_PREV_SET.has(bare) && bare.length >= 3;
 
-  return { formatted, isVerb: false };
+  return { formatted, isVerb: false, isIndefiniteNoun: isIndefiniteNounCandidate };
 }
 
-function toSmartPartialTashkeelWord(word: string): string {
+function toSmartPartialTashkeelWord(
+  word: string,
+  preserveMorphologicalDisambiguation = false
+): string {
+  const cleanWord = sanitizeArabicTashkeel(word);
   // Parse word into array of { char, marks } units
   const units: Array<{ char: string; marks: string; isArabicLetter: boolean }> = [];
-  for (const ch of word) {
-    if (COMBINING_MARK_REGEX.test(ch) && units.length > 0) {
+  for (const ch of cleanWord) {
+    if (COMBINING_MARK_REGEX.test(ch) && units.length > 0 && units[units.length - 1].isArabicLetter) {
       units[units.length - 1].marks += ch;
-    } else {
+    } else if (!COMBINING_MARK_REGEX.test(ch)) {
       units.push({
         char: ch,
         marks: '',
-        isArabicLetter: ARABIC_LETTER_REGEX.test(ch),
+        isArabicLetter: BASE_ARABIC_LETTER_REGEX.test(ch),
       });
     }
   }
@@ -209,11 +331,11 @@ function toSmartPartialTashkeelWord(word: string): string {
     if (u.isArabicLetter) letterIndices.push(idx);
   });
 
-  if (letterIndices.length === 0) return word;
+  if (letterIndices.length === 0) return cleanWord;
 
   // Keep concise 1-2 letter particles (e.g. مِنْ، عَنْ، لَمْ، قَدْ) clear
   if (letterIndices.length <= 2) {
-    return word;
+    return units.map((u) => u.char + u.marks).join('');
   }
 
   const lastLetterIdx = letterIndices[letterIndices.length - 1];
@@ -223,10 +345,39 @@ function toSmartPartialTashkeelWord(word: string): string {
     (lastChar === '\u0627' || lastChar === '\u0649') &&
     units[prevLetterIdx].marks.includes('\u064B');
 
+  // Count non-fatha internal disambiguating vowels (Damma/Kasra) and total internal marks
+  // so densely/fully-vocalized words prune cleanly while sparse morphological cues (e.g. كُتِبَ، يُعلِّمُ) stay intact.
+  let internalDisambigCount = 0;
+  let totalInternalMarksCount = 0;
+  if (preserveMorphologicalDisambiguation) {
+    units.forEach((unit, idx) => {
+      if (!unit.isArabicLetter || idx === lastLetterIdx) return;
+      if (isTrailingTanwinSeat && idx === prevLetterIdx) return;
+      if (unit.marks.includes('\u064F') || unit.marks.includes('\u0650')) {
+        internalDisambigCount += 1;
+      }
+      for (const m of unit.marks) {
+        if (
+          m === '\u064E' ||
+          m === '\u064F' ||
+          m === '\u0650' ||
+          (m === '\u0652' && unit.char !== '\u0648' && unit.char !== '\u064A')
+        ) {
+          totalInternalMarksCount += 1;
+        }
+      }
+    });
+  }
+  const keepSparseInternalDisambig =
+    preserveMorphologicalDisambiguation &&
+    internalDisambigCount > 0 &&
+    internalDisambigCount <= 2 &&
+    totalInternalMarksCount <= 2;
+
   return units
     .map((unit, idx) => {
       if (!unit.isArabicLetter || !unit.marks) {
-        return unit.char + unit.marks;
+        return unit.char;
       }
 
       // 1. Always keep full harakah / tanwin / shaddah / sukun on the final letter (حرف الإعراب)
@@ -242,10 +393,14 @@ function toSmartPartialTashkeelWord(word: string): string {
         return unit.char + kept.join('');
       }
 
-      // 3. Internal letters: keep only Shaddah (ّ), Dagger Alef (ٰ), and Sukun (ْ) on و/ي diphthongs
+      // 3. Internal letters: keep Shaddah (ّ), Dagger Alef (ٰ), Sukun (ْ) on و/ي diphthongs,
+      //    plus sparse morphological Damma/Kasra (e.g. كُتِبَ، يُعلِّمُ، مُدرِّسٌ) when AI used partial disambiguation.
       const keptInternal = [...unit.marks].filter((m) => {
         if (m === '\u0651' || m === '\u0670') return true;
         if (m === '\u0652' && (unit.char === '\u0648' || unit.char === '\u064A')) {
+          return true;
+        }
+        if (keepSparseInternalDisambig && (m === '\u064F' || m === '\u0650')) {
           return true;
         }
         return false;
@@ -254,6 +409,151 @@ function toSmartPartialTashkeelWord(word: string): string {
       return unit.char + keptInternal.join('');
     })
     .join('');
+}
+
+function normalizeAlignmentSkeleton(word: string): string {
+  return stripTashkeel(word)
+    .replace(/\u0640/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .trim();
+}
+
+function splitWordToBaseLetterUnits(
+  word: string
+): Array<{ char: string; marks: string; isBaseLetter: boolean }> {
+  const sanitized = sanitizeArabicTashkeel(word);
+  const units: Array<{ char: string; marks: string; isBaseLetter: boolean }> = [];
+  for (const ch of sanitized) {
+    if (COMBINING_MARK_REGEX.test(ch)) {
+      if (units.length > 0 && units[units.length - 1].isBaseLetter) {
+        units[units.length - 1].marks += ch;
+      }
+    } else {
+      units.push({
+        char: ch,
+        marks: '',
+        isBaseLetter: BASE_ARABIC_LETTER_REGEX.test(ch),
+      });
+    }
+  }
+  return units;
+}
+
+function transferTashkeelLetters(origWord: string, aiWord: string): string {
+  const origUnits = splitWordToBaseLetterUnits(origWord);
+  const aiLetterMarks = splitWordToBaseLetterUnits(aiWord)
+    .filter((u) => u.isBaseLetter)
+    .map((u) => u.marks);
+
+  const origLetterUnits = origUnits.filter((u) => u.isBaseLetter);
+  if (origLetterUnits.length === 0 || origLetterUnits.length !== aiLetterMarks.length) {
+    return sanitizeArabicTashkeel(origWord);
+  }
+
+  let letterIdx = 0;
+  const merged = origUnits
+    .map((unit) => {
+      if (!unit.isBaseLetter) {
+        return unit.char;
+      }
+      const nextMarks = aiLetterMarks[letterIdx] || '';
+      letterIdx += 1;
+      return unit.char + nextMarks;
+    })
+    .join('');
+
+  return sanitizeArabicTashkeel(merged);
+}
+
+/**
+ * Aligns AI-vocalized Arabic words back onto the exact original user text token-by-token
+ * and letter-by-letter, preserving 100% of original words, hamzas, punctuation, double spaces,
+ * and line breaks so diacritics never shift onto spaces or empty positions.
+ */
+export function alignVocalizedTextToOriginal(
+  originalText: string,
+  aiVocalizedText: string
+): string {
+  if (!originalText) return '';
+  const cleanedAi = sanitizeArabicTashkeel(aiVocalizedText || '');
+  if (!cleanedAi.trim()) {
+    return sanitizeArabicTashkeel(originalText);
+  }
+
+  const aiWords: Array<{ word: string; skeleton: string }> = [];
+  const aiWordMatcher = new RegExp(
+    /[\u0621-\u063A\u0641-\u064A\u0671-\u06D3\u06FA-\u06FF][\u0621-\u063A\u0641-\u064A\u0671-\u06D3\u06FA-\u06FF\u0640\u064B-\u065F\u0670\u06D6-\u06ED]*/g
+  );
+  let aiMatch: RegExpExecArray | null;
+  while ((aiMatch = aiWordMatcher.exec(cleanedAi)) !== null) {
+    const token = aiMatch[0];
+    aiWords.push({
+      word: token,
+      skeleton: normalizeAlignmentSkeleton(token),
+    });
+  }
+
+  if (aiWords.length === 0) {
+    return sanitizeArabicTashkeel(originalText);
+  }
+
+  let aiCursor = 0;
+  const origWordMatcher =
+    /[\u0621-\u063A\u0641-\u064A\u0671-\u06D3\u06FA-\u06FF][\u0621-\u063A\u0641-\u064A\u0671-\u06D3\u06FA-\u06FF\u0640\u064B-\u065F\u0670\u06D6-\u06ED]*/g;
+
+  const aligned = originalText.replace(origWordMatcher, (origWord) => {
+    const origSkeleton = normalizeAlignmentSkeleton(origWord);
+    if (!origSkeleton) return sanitizeArabicTashkeel(origWord);
+
+    const searchLimit = Math.min(aiWords.length, aiCursor + 8);
+    let foundIdx = -1;
+    for (let j = aiCursor; j < searchLimit; j++) {
+      if (aiWords[j].skeleton === origSkeleton) {
+        foundIdx = j;
+        break;
+      }
+    }
+
+    if (foundIdx === -1) {
+      return hasAnyTashkeel(origWord)
+        ? sanitizeArabicTashkeel(origWord)
+        : applySmartPartialTashkeel(origWord);
+    }
+
+    aiCursor = foundIdx + 1;
+    const matchedAiWord = aiWords[foundIdx].word;
+    if (!hasAnyTashkeel(matchedAiWord)) {
+      return sanitizeArabicTashkeel(origWord);
+    }
+
+    return transferTashkeelLetters(origWord, matchedAiWord);
+  });
+
+  return sanitizeArabicTashkeel(aligned);
+}
+
+/**
+ * Aligns Gemini Smart Partial Tashkeel onto the original text, sanitizes every diacritic
+ * strictly onto valid Arabic letters, and trims accidental full-tashkeel clutter while
+ * keeping essential grammatical i'rab, Shaddah, diphthong Sukun, and passive/morphological cues.
+ */
+export function formatAiSmartPartialTashkeel(
+  originalText: string,
+  aiVocalizedText: string
+): string {
+  const aligned = alignVocalizedTextToOriginal(originalText, aiVocalizedText);
+  const formatted = aligned.replace(
+    ARABIC_WORD_SEGMENT_REGEX,
+    (match, wordSeg, punctSeg) => {
+      if (punctSeg) return punctSeg;
+      if (!wordSeg) return match;
+      return hasAnyTashkeel(wordSeg)
+        ? toSmartPartialTashkeelWord(wordSeg, true)
+        : wordSeg;
+    }
+  );
+  return sanitizeArabicTashkeel(formatted);
 }
 
 /**
@@ -266,46 +566,47 @@ function toSmartPartialTashkeelWord(word: string): string {
 export function applySmartPartialTashkeel(text: string): string {
   if (!text) return text;
 
+  const sanitizedInput = sanitizeArabicTashkeel(text);
   let prevBare: string | null = null;
-  let verbSeenInClause = false;
-  let subjectSeenAfterVerb = false;
+  let prevWasIndefiniteNoun = false;
 
-  return text.replace(/([\u0600-\u06FF]+)|([.؟!؛\n]+)/g, (match, wordSeg, punctSeg) => {
-    if (punctSeg) {
-      prevBare = null;
-      verbSeenInClause = false;
-      subjectSeenAfterVerb = false;
-      return punctSeg;
-    }
+  const formatted = sanitizedInput.replace(
+    ARABIC_WORD_SEGMENT_REGEX,
+    (match, wordSeg, punctSeg) => {
+      if (punctSeg) {
+        prevBare = null;
+        prevWasIndefiniteNoun = false;
+        return punctSeg;
+      }
 
-    if (!wordSeg) return match;
+      if (!wordSeg) return match;
 
-    const bare = normalizeBareKey(wordSeg);
+      const bare = normalizeBareKey(wordSeg);
+      if (!bare || !BASE_ARABIC_LETTER_REGEX.test(bare)) {
+        return wordSeg;
+      }
 
-    if (hasAnyTashkeel(wordSeg)) {
-      const cleaned = toSmartPartialTashkeelWord(wordSeg);
+      if (hasAnyTashkeel(wordSeg)) {
+        const cleaned = toSmartPartialTashkeelWord(wordSeg);
+        prevBare = bare;
+        prevWasIndefiniteNoun =
+          !/^([وفبكل]?ال|لل)/.test(bare) && !NON_IDAFA_PREV_SET.has(bare) && bare.length >= 3;
+        return cleaned;
+      }
+
+      const { formatted: nextWord, isVerb, isIndefiniteNoun } = vowelizeUnmarkedWord(
+        wordSeg,
+        prevBare,
+        prevWasIndefiniteNoun
+      );
+
       prevBare = bare;
-      return cleaned;
+      prevWasIndefiniteNoun = isVerb ? false : isIndefiniteNoun;
+      return nextWord;
     }
+  );
 
-    const afterVerbForObject = verbSeenInClause && subjectSeenAfterVerb;
-    const { formatted, isVerb } = vowelizeUnmarkedWord(wordSeg, prevBare, afterVerbForObject);
-
-    if (isVerb) {
-      verbSeenInClause = true;
-      subjectSeenAfterVerb = false;
-    } else if (verbSeenInClause && !PREPOSITION_SET.has(bare)) {
-      subjectSeenAfterVerb = true;
-    }
-
-    if (PREPOSITION_SET.has(bare)) {
-      verbSeenInClause = false;
-      subjectSeenAfterVerb = false;
-    }
-
-    prevBare = bare;
-    return formatted;
-  });
+  return sanitizeArabicTashkeel(formatted);
 }
 
 export function normalizeArabicWord(word: string): string {

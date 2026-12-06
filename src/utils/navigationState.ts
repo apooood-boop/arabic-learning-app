@@ -17,7 +17,13 @@ export type VocabFilterMode =
   | 'medium'
   | 'easy'
   | 'learned';
-export type VocabSortMode = 'newest' | 'oldest' | 'hardest' | 'due_soon';
+export type VocabSortMode =
+  | 'newest'
+  | 'oldest'
+  | 'alphabetical_ar'
+  | 'proficiency_level'
+  | 'hardest'
+  | 'due_soon';
 export type VocabSrsScope = 'all' | 'hard' | 'needs_review';
 
 export interface VocabularySubState {
@@ -141,6 +147,8 @@ const VALID_VOCAB_FILTERS = new Set<VocabFilterMode>([
 const VALID_VOCAB_SORTS = new Set<VocabSortMode>([
   'newest',
   'oldest',
+  'alphabetical_ar',
+  'proficiency_level',
   'hardest',
   'due_soon',
 ]);

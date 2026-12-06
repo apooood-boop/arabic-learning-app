@@ -27,12 +27,14 @@ import { buildFallbackFreeSpeechEvaluation } from './arabicSpeechEval';
 import {
   applySmartPartialTashkeel,
   extractYouTubeVideoId,
+  formatAiSmartPartialTashkeel,
   formatMinimalArabicRoot,
   inferArabicWordType,
   normalizeArabicWord,
   normalizeStandaloneArabicKey,
   normalizeStandaloneVocabWord,
   parsePastedTranscriptSegments,
+  sanitizeArabicTashkeel,
   stripFinalIrabForSpeech,
   stripTashkeel,
 } from './arabic';
@@ -788,15 +790,7 @@ export async function analyzeArabicWordClient(params: {
   }
 
   const task = (async (): Promise<WordAnalysis> => {
-    const curatedMatch = lookupFallbackWord(trimmedWord, trimmedContext, undefined, targetLevel);
     const apiKey = getClientGeminiApiKey();
-
-    if (!apiKey) {
-      const missingKeyMsg =
-        'Translation notice: Gemini API key is not configured — showing built-in Arabic analysis.';
-      console.warn('[Qalam Translation]', missingKeyMsg);
-      return buildResilientWordAnalysis(trimmedWord, trimmedContext, missingKeyMsg, targetLevel);
-    }
 
     if (Date.now() < getCooldownUntil()) {
       const cooldownMsg =
@@ -826,7 +820,7 @@ Return JSON with:
 
     try {
       const { result, modelUsed } = await executeGeminiWithRetryAndFallback({
-        apiKey,
+        apiKey: apiKey || undefined,
         timeoutMs: GEMINI_FETCH_TIMEOUT_MS,
         logPrefix: 'Qalam Translation',
         payload: {
@@ -892,9 +886,14 @@ Return JSON with:
         );
 
         let userMessage = `Gemini translation failed (HTTP ${response.status}). Please try again.`;
-        let code: GeminiTranslationError['code'] = 'API_ERROR';
 
-        if (response.status === 429 || /RESOURCE_EXHAUSTED|quota|rate[- ]?limit/i.test(errorBody)) {
+        if (/Server Gemini API key not configured|no client API key is configured/i.test(errorBody)) {
+          userMessage =
+            'Translation notice: Gemini API key is not configured — showing built-in Arabic analysis.';
+        } else if (
+          response.status === 429 ||
+          /RESOURCE_EXHAUSTED|quota|rate[- ]?limit/i.test(errorBody)
+        ) {
           const quota = parseGeminiQuotaInfo(errorBody, 'text');
           userMessage =
             quota.scope === 'daily'
@@ -902,7 +901,6 @@ Return JSON with:
               : 'Gemini free translation quota is cooling down (HTTP 429). Please wait a few seconds and try again.';
           setCooldown(quota.cooldownMs, userMessage);
           notifyGeminiQuotaNotice(userMessage);
-          code = 'QUOTA_EXCEEDED';
         } else if (
           response.status === 401 ||
           response.status === 403 ||
@@ -910,7 +908,6 @@ Return JSON with:
         ) {
           setCooldown(60 * 60 * 1000, 'Gemini API key was rejected (HTTP 401/403).');
           userMessage = `Translation failed: Gemini API key was rejected (HTTP ${response.status}).`;
-          code = 'AUTH_ERROR';
         }
 
         return buildResilientWordAnalysis(trimmedWord, trimmedContext, userMessage, targetLevel);
@@ -1217,6 +1214,178 @@ export async function fetchYouTubeOEmbedClient(youtubeUrl: string): Promise<{
   };
 }
 
+function buildClientSmartPartialTashkeelPrompt(params: {
+  passage: string;
+  level: ProficiencyLevel;
+  title?: string;
+}): string {
+  return `Apply syntactically and morphologically accurate Smart Partial Tashkeel (التشكيل الجزئي الذكي) to the following Arabic reading passage for a ${params.level} learner.
+${params.title ? `Title: "${params.title}"\n` : ''}
+Arabic Text:
+"""
+${params.passage}
+"""
+
+Mandatory Grammatical & Morphological Rules (الضبط النحوي والصرفي الدقيق):
+1. Analyze the COMPLETE sentence and clause context before marking any word ending (حركة الإعراب):
+   - المبتدأ والخبر والفاعل ونائب الفاعل: mark nominative endings accurately (الرفع، مثل: الصّورةُ الغالبةُ).
+   - التبعية (النعت والعطف والتوكيد والبدل): strictly match the case ending of the head noun (مثل: الصّورةُ الغالبةُ).
+   - النواصب والجوازم: mark present verbs after (أنْ، لنْ، كيْ، حتّى) as mansub (فتحة، مثل: أنْ يعبأَ)، and after (لمْ، لمّا، لا النّاهية) as majzum (سكون أو حذف حرف العلّة/النّون).
+   - الإضافة وحروف الجر: mark every مضاف إليه and مجرور بحرف الجر accurately in the genitive (الجرّ، مثل: إيقاعِ التّصديقِ).
+   - النواسخ والمفاعيل والحال والتمييز وجمع المؤنّث السّالم والممنوع من الصّرف: mark according to standard Arabic grammar.
+   - Tanwin Fath: place ً on the letter BEFORE trailing Alef/Alef Maqsura (كتابًا), never on Alef itself.
+2. Morphology & Partial Style:
+   - Add essential Shaddah (الشّدّة) on doubled letters, sun letters after الـ، and nisba endings (ـيّ/ـيّة).
+   - Add essential Sukun on diphthongs (بيْت، يوْم) and short particles (مِنْ، عَنْ، لَمْ، أَنْ، قَدْ).
+   - Keep internal disambiguation vowels ONLY where needed (such as passive كُتِبَ or Form II/IV يُعلِّمُ) and leave clear middle letters uncluttered.
+3. Strict Character Integrity:
+   - Keep EVERY Arabic word, spelling, hamza, punctuation mark (، ؛ ؟ . : ! « » -), number, space, double space, and line break verbatim.
+   - NEVER place diacritics on spaces, newlines, punctuation marks (، ؛ ؟ . : !), digits, or at the start of a line. Every diacritic must follow a valid Arabic base letter.
+   - Return formattedTextAr and a concise 1-sentence descriptionEn.`;
+}
+
+export async function applySmartPartialTashkeelWithAiClient(params: {
+  text: string;
+  level: ProficiencyLevel;
+  title?: string;
+}): Promise<{
+  formattedTextAr: string;
+  description: string;
+  source: 'gemini' | 'fallback';
+}> {
+  const originalText = params.text;
+  const cleanText = originalText.trim();
+  const defaultDesc =
+    'Reading passage formatted with Smart Partial Tashkeel for interactive word lookup.';
+
+  if (!cleanText) {
+    return {
+      formattedTextAr: '',
+      description: defaultDesc,
+      source: 'fallback',
+    };
+  }
+
+  const clientApiKey = getClientGeminiApiKey();
+
+  // 1. Primary path: server-side /api/lesson/process (supports chunking, server key, & Gemini 4 Hydrogen)
+  try {
+    const { controller, cleanup } = createTimeoutController(26000);
+    try {
+      const serverRes = await fetch('/api/lesson/process', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contentType: 'text',
+          title: params.title?.trim() || '',
+          level: params.level,
+          textAr: originalText,
+          apiKey: clientApiKey || undefined,
+        }),
+      });
+
+      if (serverRes.ok) {
+        const data = (await serverRes.json()) as {
+          formattedTextAr?: string;
+          description?: string;
+          source?: 'gemini' | 'fallback';
+        };
+        if (data.source === 'gemini' && data.formattedTextAr?.trim()) {
+          return {
+            formattedTextAr: formatAiSmartPartialTashkeel(
+              originalText,
+              data.formattedTextAr
+            ),
+            description: data.description?.trim() || defaultDesc,
+            source: 'gemini',
+          };
+        }
+      }
+    } finally {
+      cleanup();
+    }
+  } catch {
+    // Fall through to client Gemini proxy/direct path
+  }
+
+  // 2. Secondary path: /api/gemini/generateContent or direct client key
+  if (Date.now() >= getCooldownUntil()) {
+    try {
+      const { result } = await executeGeminiWithRetryAndFallback({
+        apiKey: clientApiKey || undefined,
+        timeoutMs: GEMINI_FETCH_TIMEOUT_MS,
+        logPrefix: 'Smart Tashkeel Client',
+        payload: {
+          systemInstruction: {
+            parts: [
+              {
+                text: 'You are an authoritative Modern Standard Arabic (الفصحى) grammarian and textbook editor. Apply syntactically accurate Smart Partial Tashkeel strictly anchored to valid Arabic letters without altering words, punctuation, spaces, or line breaks.',
+              },
+            ],
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: buildClientSmartPartialTashkeelPrompt({
+                    passage: originalText.slice(0, 3500),
+                    level: params.level,
+                    title: params.title?.trim(),
+                  }),
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'OBJECT',
+              properties: {
+                formattedTextAr: { type: 'STRING' },
+                descriptionEn: { type: 'STRING' },
+              },
+              required: ['formattedTextAr', 'descriptionEn'],
+            },
+          },
+        },
+      });
+
+      if (result.response.ok) {
+        const payload = (await result.response.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (rawText) {
+          const parsed = JSON.parse(cleanJsonString(rawText)) as {
+            formattedTextAr?: string;
+            descriptionEn?: string;
+          };
+          if (parsed.formattedTextAr?.trim()) {
+            return {
+              formattedTextAr: formatAiSmartPartialTashkeel(
+                originalText,
+                parsed.formattedTextAr
+              ),
+              description: parsed.descriptionEn?.trim() || defaultDesc,
+              source: 'gemini',
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly to sanitized deterministic fallback
+    }
+  }
+
+  return {
+    formattedTextAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(originalText)),
+    description: defaultDesc,
+    source: 'fallback',
+  };
+}
+
 export async function processLessonClient(params: {
   contentType: LessonContentType;
   title: string;
@@ -1232,6 +1401,7 @@ export async function processLessonClient(params: {
   videoDurationSeconds?: number;
   description: string;
   suggestedTitle?: string;
+  source?: 'gemini' | 'fallback';
 }> {
   const cleanTitle = params.title.trim();
   const cleanText = params.textAr.trim();
@@ -1257,57 +1427,67 @@ export async function processLessonClient(params: {
     let finalSegments = parsedSegments;
     let description =
       'YouTube video lesson with synced Arabic transcript and Smart Partial Tashkeel.';
+    let source: 'gemini' | 'fallback' = 'fallback';
     const hasArabic = /[\u0600-\u06FF]/.test(cleanText);
 
     const apiKey = getClientGeminiApiKey();
-    if (apiKey && Date.now() >= getCooldownUntil() && parsedSegments.length > 0) {
+    if (Date.now() >= getCooldownUntil() && parsedSegments.length > 0 && (apiKey || params.youtubeUrl)) {
       const batch = parsedSegments.slice(0, 18);
       const numberedInput = batch
         .map((s, idx) => `[${idx}] (${Math.round(s.startSec)}s-${Math.round(s.endSec)}s): ${s.textAr}`)
         .join('\n');
 
-      const aiResult = await generateGeminiJson<{
-        items?: Array<{ textAr?: string }>;
-        descriptionEn?: string;
-      }>({
-        prompt: `Format and polish ONLY this exact pasted transcript for a ${params.level} Arabic learner. Strictly preserve every segment's real content without inventing extra dialogue.
+      const aiResult = apiKey
+        ? await generateGeminiJson<{
+            items?: Array<{ textAr?: string }>;
+            descriptionEn?: string;
+          }>({
+            prompt: `Format and polish ONLY this exact pasted transcript for a ${params.level} Arabic learner. Strictly preserve every segment's real content without inventing extra dialogue.
 Video Title: "${cleanTitle}"
 Segments:
 ${numberedInput}
 
 Rules:
 - Return EXACTLY ${batch.length} items in "items" matching the exact order above.
-- ${hasArabic ? 'Keep the original Arabic words intact; lightly normalize punctuation and apply Smart Partial Tashkeel (التشكيل الجزئي الذكي: vowelize final letters, essential Shaddah, and critical Sukun).' : `Translate each segment faithfully into natural Modern Standard Arabic (${params.level} level) and apply Smart Partial Tashkeel.`}
+- ${hasArabic ? 'Keep the original Arabic words, punctuation, and spacing intact; apply syntactically accurate Smart Partial Tashkeel (الإعراب الصحيح لأواخر الكلمات، النواصب والجوازم، الإضافة، التبعية، الشّدّة والسكون). NEVER place diacritics on spaces or punctuation.' : `Translate each segment faithfully into natural Modern Standard Arabic (${params.level} level) and apply syntactically accurate Smart Partial Tashkeel.`}
 - Also provide descriptionEn: a concise 1-sentence English summary.`,
-        systemInstruction:
-          'You are an Arabic editor. Format pasted transcripts faithfully with Smart Partial Tashkeel without inventing dialogue.',
-        timeoutMs: GEMINI_FETCH_TIMEOUT_MS,
-        responseSchema: {
-          type: 'OBJECT',
-          properties: {
-            items: {
-              type: 'ARRAY',
-              items: {
-                type: 'OBJECT',
-                properties: {
-                  textAr: { type: 'STRING' },
+            systemInstruction:
+              'You are an Arabic grammarian and editor. Format pasted transcripts faithfully with syntactically accurate Smart Partial Tashkeel without altering words or placing diacritics on punctuation or spaces.',
+            timeoutMs: GEMINI_FETCH_TIMEOUT_MS,
+            responseSchema: {
+              type: 'OBJECT',
+              properties: {
+                items: {
+                  type: 'ARRAY',
+                  items: {
+                    type: 'OBJECT',
+                    properties: {
+                      textAr: { type: 'STRING' },
+                    },
+                    required: ['textAr'],
+                  },
                 },
-                required: ['textAr'],
+                descriptionEn: { type: 'STRING' },
               },
+              required: ['items'],
             },
-            descriptionEn: { type: 'STRING' },
-          },
-          required: ['items'],
-        },
-      });
+          })
+        : null;
 
       if (aiResult?.descriptionEn?.trim()) {
         description = aiResult.descriptionEn.trim();
       }
       if (Array.isArray(aiResult?.items)) {
+        source = 'gemini';
         finalSegments = parsedSegments.map((seg, idx) => {
           const aiText = aiResult.items?.[idx]?.textAr?.trim();
-          return aiText ? { ...seg, textAr: applySmartPartialTashkeel(aiText) } : seg;
+          if (!aiText) return seg;
+          return {
+            ...seg,
+            textAr: hasArabic
+              ? formatAiSmartPartialTashkeel(seg.textAr, aiText)
+              : sanitizeArabicTashkeel(applySmartPartialTashkeel(aiText)),
+          };
         });
       }
     }
@@ -1322,42 +1502,21 @@ Rules:
       transcriptSegments: finalSegments,
       videoDurationSeconds: Math.max(params.estimatedDuration || 0, maxEndSec),
       description,
+      source,
     };
   }
 
-  // Standard Arabic reading text
-  const deterministicFormatted = applySmartPartialTashkeel(cleanText);
-  let description =
-    'Reading passage formatted with Smart Partial Tashkeel for interactive word lookup.';
-
-  const apiKey = getClientGeminiApiKey();
-  if (apiKey && Date.now() >= getCooldownUntil() && cleanText.length > 0) {
-    const aiSummary = await generateGeminiJson<{ descriptionEn?: string }>({
-      prompt: `Write a single crisp 1-sentence English description summarizing this Arabic reading passage for a ${params.level} learner.
-Title: "${cleanTitle}"
-Text:
-"""
-${cleanText.slice(0, 1800)}
-"""`,
-      systemInstruction:
-        'You are an Arabic curriculum editor. Return a 1-sentence English description in JSON.',
-      timeoutMs: GEMINI_FETCH_TIMEOUT_MS,
-      responseSchema: {
-        type: 'OBJECT',
-        properties: {
-          descriptionEn: { type: 'STRING' },
-        },
-        required: ['descriptionEn'],
-      },
-    });
-    if (aiSummary?.descriptionEn?.trim()) {
-      description = aiSummary.descriptionEn.trim();
-    }
-  }
+  // Standard Arabic reading text: use Gemini Smart Partial Tashkeel + strict alignment & sanitization
+  const aiResult = await applySmartPartialTashkeelWithAiClient({
+    text: cleanText,
+    level: params.level,
+    title: cleanTitle,
+  });
 
   return {
-    formattedTextAr: deterministicFormatted,
-    description,
+    formattedTextAr: aiResult.formattedTextAr,
+    description: aiResult.description,
+    source: aiResult.source,
   };
 }
 

@@ -1,4 +1,5 @@
-import { VocabCard } from '../types/arabic';
+import { CheckCircle2, Clock } from 'lucide-react';
+import { PracticeStatus, SrsRating, VocabCard } from '../types/arabic';
 
 export interface SrsMasteryInfo {
   reviews: number;
@@ -33,6 +34,55 @@ export function computeSrsMastery(card?: Partial<VocabCard> | null): SrsMasteryI
   const rating = card.srsRating;
   const status = card.status ?? 'needs_review';
 
+  if (status === 'learned') {
+    if (rating === 'easy' && (reviews >= 3 || (intervalDays >= 7 && reviews >= 2))) {
+      return {
+        reviews,
+        percent: 100,
+        stageEn: 'Mastered',
+        stageAr: 'مُتقَن',
+        strokeColor: '#2D3B22',
+        trackColor: '#DCE5D3',
+        accentColor: '#FACC15',
+        textColorClass: 'text-[#2D3B22]',
+        detailText: `${reviews} ${reviews === 1 ? 'review' : 'reviews'} · ${intervalDays || 7}d SRS`,
+        isMastered: true,
+      };
+    }
+
+    if (rating === 'easy' || reviews >= 2) {
+      const percent = Math.min(92, 76 + Math.min(reviews, 4) * 4);
+      return {
+        reviews,
+        percent,
+        stageEn: 'Learned',
+        stageAr: 'مُتقَن',
+        strokeColor: '#2D3B22',
+        trackColor: '#DCE5D3',
+        accentColor: '#A7C496',
+        textColorClass: 'text-[#2D3B22]',
+        detailText: `${reviews} ${reviews === 1 ? 'review' : 'reviews'} · ${intervalDays || 7}d SRS`,
+        isMastered: false,
+      };
+    }
+
+    const percent = reviews > 0 ? Math.min(82, 70 + reviews * 6) : 75;
+    return {
+      reviews,
+      percent,
+      stageEn: 'Learned',
+      stageAr: 'مُتقَن',
+      strokeColor: '#2D3B22',
+      trackColor: '#DCE5D3',
+      textColorClass: 'text-[#2D3B22]',
+      detailText:
+        reviews > 0
+          ? `${reviews} ${reviews === 1 ? 'review' : 'reviews'} · ${intervalDays || 2}d SRS`
+          : 'Marked learned · Ready for SRS',
+      isMastered: false,
+    };
+  }
+
   if (rating === 'hard') {
     const percent = Math.min(40, 22 + Math.min(reviews, 4) * 4);
     return {
@@ -48,80 +98,92 @@ export function computeSrsMastery(card?: Partial<VocabCard> | null): SrsMasteryI
     };
   }
 
-  if (status === 'learned' && rating === 'easy' && (reviews >= 3 || (intervalDays >= 7 && reviews >= 2))) {
-    return {
-      reviews,
-      percent: 100,
-      stageEn: 'Mastered',
-      stageAr: 'مُتقَن',
-      strokeColor: '#2D3B22',
-      trackColor: '#DCE5D3',
-      accentColor: '#FACC15',
-      textColorClass: 'text-[#2D3B22]',
-      detailText: `${reviews} ${reviews === 1 ? 'review' : 'reviews'} · ${intervalDays || 7}d SRS`,
-      isMastered: true,
-    };
-  }
-
-  if (rating === 'easy' || (status === 'learned' && reviews >= 2)) {
-    const percent = Math.min(88, 64 + Math.min(reviews, 3) * 8);
-    return {
-      reviews,
-      percent,
-      stageEn: 'Strong',
-      stageAr: 'قوي',
-      strokeColor: '#3B4D2B',
-      trackColor: '#DCE5D3',
-      textColorClass: 'text-[#2D3B22]',
-      detailText: `${reviews} ${reviews === 1 ? 'review' : 'reviews'} · ${intervalDays || 7}d SRS`,
-      isMastered: false,
-    };
-  }
-
-  if (rating === 'good' || status === 'learned') {
-    const percent = Math.min(68, 45 + Math.min(reviews, 3) * 7);
-    return {
-      reviews,
-      percent,
-      stageEn: 'Learning',
-      stageAr: 'يتقدّم',
-      strokeColor: '#D4A338',
-      trackColor: '#FEF3C7',
-      textColorClass: 'text-[#7A560B]',
-      detailText:
-        reviews > 0
-          ? `${reviews} ${reviews === 1 ? 'review' : 'reviews'} · ${intervalDays || 2}d SRS`
-          : 'Learned · Ready for SRS',
-      isMastered: false,
-    };
-  }
-
   if (reviews > 0) {
-    const percent = Math.min(48, 20 + Math.min(reviews, 4) * 7);
+    const percent = Math.min(55, 28 + Math.min(reviews, 4) * 6);
     return {
       reviews,
       percent,
       stageEn: 'Reviewing',
-      stageAr: 'مراجعة',
+      stageAr: 'للمراجعة',
       strokeColor: '#D4A338',
       trackColor: '#FEF3C7',
       textColorClass: 'text-[#7A560B]',
-      detailText: `${reviews} ${reviews === 1 ? 'review' : 'reviews'}`,
+      detailText: `${reviews} ${reviews === 1 ? 'review' : 'reviews'} · Needs review`,
       isMastered: false,
     };
   }
 
   return {
     reviews: 0,
-    percent: 10,
-    stageEn: 'New',
-    stageAr: 'جديد',
-    strokeColor: '#94A3B8',
-    trackColor: '#EEF2E9',
-    textColorClass: 'text-[#5A6552]',
+    percent: 15,
+    stageEn: 'Needs Review',
+    stageAr: 'للمراجعة',
+    strokeColor: '#D4A338',
+    trackColor: '#FEF3C7',
+    textColorClass: 'text-[#7A560B]',
     detailText: '0 reviews · Needs review',
     isMastered: false,
   };
+}
+
+interface VocabStatusBadgeProps {
+  status?: PracticeStatus;
+  srsRating?: SrsRating;
+  compact?: boolean;
+  className?: string;
+}
+
+export function VocabStatusBadge({
+  status = 'needs_review',
+  srsRating,
+  compact = false,
+  className = '',
+}: VocabStatusBadgeProps) {
+  const isLearned = status === 'learned';
+
+  if (isLearned) {
+    return (
+      <span
+        aria-label="Proficiency status: Learned"
+        className={`inline-flex items-center gap-1.5 rounded-lg border border-[#A7C496] bg-[#EEF5E8] font-bold text-[#1F3A16] whitespace-nowrap ${
+          compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-[11px]'
+        } ${className}`}
+      >
+        <CheckCircle2
+          className={`${compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} shrink-0 text-[#2D3B22]`}
+          aria-hidden="true"
+        />
+        <span>Learned</span>
+        <span className="text-[#5A6552]" aria-hidden="true">
+          ·
+        </span>
+        <span dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#2D3B22]">
+          مُتقَن
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      aria-label={`Proficiency status: Needs Review${srsRating === 'hard' ? ' (Hard)' : ''}`}
+      className={`inline-flex items-center gap-1.5 rounded-lg border border-[#E5CE8F] bg-[#FBF3DC] font-bold text-[#7A560B] whitespace-nowrap ${
+        compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-[11px]'
+      } ${className}`}
+    >
+      <Clock
+        className={`${compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} shrink-0 text-[#B45309]`}
+        aria-hidden="true"
+      />
+      <span>Needs Review</span>
+      <span className="text-[#B68419]" aria-hidden="true">
+        ·
+      </span>
+      <span dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#7A560B]">
+        للمراجعة
+      </span>
+    </span>
+  );
 }
 
 interface SrsMasteryRingProps {

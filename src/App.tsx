@@ -15,6 +15,7 @@ import {
   Layers,
   LogIn,
   NotebookPen,
+  Pencil,
   Plus,
   Sparkles,
   Trash2,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import { AddLessonModal } from './components/AddLessonModal';
 import { AuthModal } from './components/AuthModal';
+import { EditLessonModal, type EditLessonSaveResult } from './components/EditLessonModal';
 import { ExamsView } from './components/ExamsView';
 import { FloatingNotesButton } from './components/FloatingNotesButton';
 import { LandingPage } from './components/LandingPage';
@@ -68,12 +70,19 @@ import {
   WordAnalysis,
 } from './types/arabic';
 import {
+  canEditLessons,
   getActiveUser,
   isAdminUser,
   logoutUser,
   refreshActiveUserFromCloud,
   syncAuthUserFromSupabaseSession,
 } from './utils/auth';
+import {
+  normalizeReadingTheme,
+  readStoredReadingTheme,
+  writeStoredReadingTheme,
+} from './utils/readerTheme';
+import { isValidUuid, toDeterministicUuid } from './utils/uuid';
 import {
   runDailyCurriculumAgent,
   runOnDemandCurriculumAgent,
@@ -90,6 +99,7 @@ import {
   deleteLessonFromCloudWithResult,
   deleteStudyNoteFromCloud,
   deleteVocabCardFromCloud,
+  deleteVocabCardsFromCloud,
   fetchLessonsFromCloudDetailed,
   fetchStudyNotesFromCloud,
   fetchUserProgressFromCloud,
@@ -152,6 +162,7 @@ const DEFAULT_PREFERENCES: ReaderPreferences = {
   fontSize: 32,
   fontStyle: 'scheherazade',
   speechRate: 1,
+  readingTheme: 'light',
 };
 
 function getLocalDateKey(date = new Date()): string {
@@ -482,6 +493,8 @@ export default function App() {
   const sessionScope = currentUser ? currentUser.id : 'guest-demo';
   // Role/Auth Access Control: only signed-in non-guest users can add/manage custom content
   const canAddContent = Boolean(currentUser && !currentUser.isGuest);
+  // Role/Auth Access Control: only admin or moderator roles can edit lessons across levels
+  const canEditAnyLesson = canEditLessons(currentUser);
 
   const [customLessons, setCustomLessons] = useLocalStorage<Lesson[]>(
     'qalam_custom_lessons',
@@ -563,6 +576,7 @@ export default function App() {
     seq: number;
   }>({ scope: 'all', seq: 0 });
   const [isAddLessonOpen, setIsAddLessonOpen] = useState(false);
+  const [editingLesson, setEditingLesson] = useState<Lesson | null>(null);
   const [isQuickStudyOpen, setIsQuickStudyOpen] = useState(false);
   const [isNotesOpen, setIsNotesOpen] = useState(false);
   const [isUserManagementOpen, setIsUserManagementOpen] = useState(false);
@@ -619,26 +633,34 @@ export default function App() {
 
   useEffect(() => {
     try {
+      let nextRate = normalizeSpeechRate(preferences.speechRate);
       const storedRaw = window.localStorage.getItem(SPEECH_RATE_STORAGE_KEY);
       if (storedRaw !== null) {
         const parsed = Number(storedRaw);
         if (Number.isFinite(parsed)) {
-          const normalized = normalizeSpeechRate(parsed);
-          setPreferences((prev) =>
-            prev.speechRate === normalized ? prev : { ...prev, speechRate: normalized }
-          );
-          return;
+          nextRate = normalizeSpeechRate(parsed);
         }
       }
-      const normalizedCurrent = normalizeSpeechRate(preferences.speechRate);
-      window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(normalizedCurrent));
-      if (preferences.speechRate !== normalizedCurrent) {
-        setPreferences((prev) => ({ ...prev, speechRate: normalizedCurrent }));
-      }
+      window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(nextRate));
+
+      const storedTheme = readStoredReadingTheme();
+      const nextTheme = storedTheme ?? normalizeReadingTheme(preferences.readingTheme);
+      writeStoredReadingTheme(nextTheme);
+
+      setPreferences((prev) => {
+        if (prev.speechRate === nextRate && prev.readingTheme === nextTheme) {
+          return prev;
+        }
+        return {
+          ...prev,
+          speechRate: nextRate,
+          readingTheme: nextTheme,
+        };
+      });
     } catch {
       // Ignore storage errors
     }
-    // Initialize speech rate persistence once on mount
+    // Initialize speech rate & reading theme persistence once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -647,14 +669,16 @@ export default function App() {
       setPreferences((prev) => {
         const next = typeof updater === 'function' ? updater(prev) : updater;
         const normalizedRate = normalizeSpeechRate(next.speechRate);
+        const normalizedTheme = normalizeReadingTheme(next.readingTheme);
         try {
           window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(normalizedRate));
         } catch {
           // Ignore storage errors
         }
-        return normalizedRate === next.speechRate
+        writeStoredReadingTheme(normalizedTheme);
+        return normalizedRate === next.speechRate && normalizedTheme === next.readingTheme
           ? next
-          : { ...next, speechRate: normalizedRate };
+          : { ...next, speechRate: normalizedRate, readingTheme: normalizedTheme };
       });
     },
     [setPreferences]
@@ -1119,9 +1143,17 @@ export default function App() {
             } catch {
               // Ignore storage errors
             }
+            const storedLocalTheme = readStoredReadingTheme();
+            const nextTheme =
+              storedLocalTheme ??
+              normalizeReadingTheme(
+                cloudProgress.readerPreferences.readingTheme ?? preferences.readingTheme
+              );
+            writeStoredReadingTheme(nextTheme);
             setPreferences({
               ...cloudProgress.readerPreferences,
               speechRate: nextRate,
+              readingTheme: nextTheme,
             });
           }
         } else {
@@ -1250,13 +1282,22 @@ export default function App() {
 
   const allLessons = useMemo(() => {
     const map = new Map<string, Lesson>();
+    const overriddenSampleKeys = new Set<string>();
     for (const lesson of customLessons) {
       if (canUserViewPublishedLesson(lesson, currentUser, resolvedCloudUserId)) {
         map.set(lesson.id, lesson);
+        overriddenSampleKeys.add(lesson.id);
+        if (lesson.sourceLessonId) {
+          overriddenSampleKeys.add(lesson.sourceLessonId);
+        }
       }
     }
     for (const sample of SAMPLE_LESSONS) {
-      if (!map.has(sample.id)) {
+      const deterministicSampleUuid = toDeterministicUuid(sample.id);
+      if (
+        !overriddenSampleKeys.has(sample.id) &&
+        !overriddenSampleKeys.has(deterministicSampleUuid)
+      ) {
         map.set(sample.id, { ...sample, isPublic: true, status: 'published' });
       }
     }
@@ -1282,10 +1323,19 @@ export default function App() {
     [allLessons, selectedLevel]
   );
 
-  const activeLesson = useMemo(
-    () => allLessons.find((l) => l.id === activeLessonId) ?? null,
-    [allLessons, activeLessonId]
-  );
+  const activeLesson = useMemo(() => {
+    if (!activeLessonId) return null;
+    const direct = allLessons.find((l) => l.id === activeLessonId);
+    if (direct) return direct;
+    const deterministicTarget = !isValidUuid(activeLessonId)
+      ? toDeterministicUuid(activeLessonId)
+      : activeLessonId;
+    return (
+      allLessons.find(
+        (l) => l.sourceLessonId === activeLessonId || l.id === deterministicTarget
+      ) ?? null
+    );
+  }, [allLessons, activeLessonId]);
 
   // Restore scroll position once after reload layout settles
   useEffect(() => {
@@ -1873,6 +1923,7 @@ export default function App() {
     setSectionSubStates(DEFAULT_SECTION_SUBSTATES);
     setActiveHeroSwitch(null);
     setIsAddLessonOpen(false);
+    setEditingLesson(null);
     setIsNotesOpen(false);
     setIsUserManagementOpen(false);
     setPublishNotice(null);
@@ -1881,6 +1932,142 @@ export default function App() {
     setWordSelection(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const handleEditLesson = useCallback(
+    async (
+      updatedLesson: Lesson,
+      previousLesson: Lesson
+    ): Promise<EditLessonSaveResult> => {
+      if (!canEditLessons(currentUser)) {
+        return {
+          ok: false,
+          error:
+            'صلاحيات المدير أو المشرف مطلوبة لتعديل الدروس · Admin or Moderator privileges are required.',
+        };
+      }
+
+      const words = countArabicWords(updatedLesson.textAr);
+      const readingTimeMinutes = Math.max(1, Math.ceil((words || 30) / 35));
+      const inferredSourceId =
+        previousLesson.sourceLessonId ||
+        (!isValidUuid(previousLesson.id) ? previousLesson.id : undefined);
+      const effectiveRole = currentUser?.role ?? previousLesson.authorRole ?? 'moderator';
+
+      const normalizedLesson: Lesson = {
+        ...updatedLesson,
+        sourceLessonId: inferredSourceId,
+        readingTimeMinutes,
+        isCustom: true,
+        status: previousLesson.status === 'draft' ? 'draft' : 'published',
+        isPublic:
+          previousLesson.status === 'draft'
+            ? false
+            : typeof previousLesson.isPublic === 'boolean'
+              ? previousLesson.isPublic
+              : resolveLessonPublicFlag(effectiveRole, 'published', true),
+        authorId: previousLesson.authorId || resolvedCloudUserId || currentUser?.id,
+        authorName: previousLesson.authorName || currentUser?.name || 'Instructor',
+        authorRole: previousLesson.authorRole || effectiveRole,
+        createdAt: previousLesson.createdAt || Date.now(),
+      };
+
+      let finalLesson = normalizedLesson;
+
+      if (isSupabaseConfigured()) {
+        const cloudRes = await upsertLessonToCloudWithResult(currentUser, normalizedLesson);
+        if (!cloudRes.ok) {
+          console.warn('[Qalam Lessons] Failed to update lesson in Supabase:', cloudRes.error);
+          return {
+            ok: false,
+            error:
+              cloudRes.error ||
+              'تعذّر حفظ تعديلات الدرس في Supabase. يرجى المحاولة مرة أخرى.',
+          };
+        }
+        if (cloudRes.userId) {
+          setResolvedCloudUserId(cloudRes.userId);
+        }
+        if (cloudRes.lesson) {
+          finalLesson = {
+            ...normalizedLesson,
+            id: cloudRes.lesson.id || normalizedLesson.id,
+            sourceLessonId: cloudRes.lesson.sourceLessonId || normalizedLesson.sourceLessonId,
+            authorId: cloudRes.lesson.authorId || normalizedLesson.authorId,
+            isPublic: cloudRes.lesson.isPublic ?? normalizedLesson.isPublic,
+            status: cloudRes.lesson.status || normalizedLesson.status,
+          };
+        }
+      }
+
+      const prevDeterministicId = !isValidUuid(previousLesson.id)
+        ? toDeterministicUuid(previousLesson.id)
+        : previousLesson.id;
+
+      setCustomLessons((prev) => {
+        const remaining = prev.filter(
+          (item) =>
+            item.id !== previousLesson.id &&
+            item.id !== finalLesson.id &&
+            item.id !== prevDeterministicId &&
+            (!inferredSourceId ||
+              (item.id !== inferredSourceId && item.sourceLessonId !== inferredSourceId))
+        );
+        return [finalLesson, ...remaining].sort(
+          (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+        );
+      });
+
+      setReadingHistory((prev) =>
+        prev.map((entry) => {
+          const matchesEntry =
+            entry.lessonId === previousLesson.id ||
+            entry.lessonId === finalLesson.id ||
+            entry.lessonId === prevDeterministicId ||
+            (inferredSourceId && entry.lessonId === inferredSourceId);
+          if (!matchesEntry) return entry;
+          return {
+            ...entry,
+            lessonId: finalLesson.id,
+            titleAr: finalLesson.titleAr,
+            titleEn: finalLesson.titleEn,
+            level: finalLesson.level,
+            totalWords: Math.max(1, words || entry.totalWords),
+          };
+        })
+      );
+
+      if (
+        activeLessonId === previousLesson.id ||
+        activeLessonId === prevDeterministicId ||
+        (inferredSourceId && activeLessonId === inferredSourceId)
+      ) {
+        setActiveLessonId(finalLesson.id);
+        setWordSelection(null);
+      }
+
+      if (previousLesson.level !== finalLesson.level) {
+        setSelectedLevel(finalLesson.level);
+      }
+
+      showLessonToast(
+        true,
+        isSupabaseConfigured()
+          ? `تم حفظ تعديلات الدرس «${finalLesson.titleAr || finalLesson.titleEn}» في Supabase بنجاح.`
+          : `تم حفظ تعديلات الدرس «${finalLesson.titleAr || finalLesson.titleEn}» محلياً بنجاح.`
+      );
+
+      return { ok: true, lesson: finalLesson };
+    },
+    [
+      activeLessonId,
+      currentUser,
+      resolvedCloudUserId,
+      setCustomLessons,
+      setReadingHistory,
+      setSelectedLevel,
+      showLessonToast,
+    ]
+  );
 
   const handleDeleteCustomLesson = async (lessonId: string) => {
     const target = customLessons.find((l) => l.id === lessonId);
@@ -2638,6 +2825,97 @@ export default function App() {
     );
   };
 
+  const handleAddVocabCard = useCallback(
+    async (newCard: VocabCard) => {
+      const normalizedKey =
+        newCard.normalizedKey ||
+        normalizeStandaloneArabicKey(newCard.wordWithTashkeel) ||
+        normalizeArabicWord(newCard.wordWithTashkeel || newCard.word);
+      const rawNormalized = normalizeArabicWord(newCard.wordWithTashkeel || newCard.word);
+
+      const existing = vocabCardsRef.current.find((c) => {
+        const cNorm = c.normalizedKey || normalizeStandaloneArabicKey(c.wordWithTashkeel);
+        const cRaw = normalizeArabicWord(c.wordWithTashkeel || c.word);
+        return (
+          (normalizedKey && (cNorm === normalizedKey || cRaw === normalizedKey)) ||
+          (rawNormalized && (cNorm === rawNormalized || cRaw === rawNormalized))
+        );
+      });
+
+      if (existing) {
+        showVocabToast({
+          wordAr: existing.wordWithTashkeel,
+          meaning: existing.englishMeaning || 'Saved in your flashcards',
+          alreadySaved: true,
+        });
+        throw new Error(
+          `هذه الكلمة موجودة بالفعل في بطاقاتك (${existing.wordWithTashkeel}) · Word already exists in your deck.`
+        );
+      }
+
+      const cardId =
+        newCard.id ||
+        `vocab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const cardToSave: VocabCard = {
+        ...newCard,
+        id: cardId,
+        userId:
+          currentUser && !currentUser.isGuest
+            ? resolvedCloudUserId || currentUser.id
+            : undefined,
+        normalizedKey: normalizedKey || newCard.normalizedKey,
+        createdAt: newCard.createdAt || Date.now(),
+        status: newCard.status || 'needs_review',
+      };
+
+      setVocabCards((prev) => [cardToSave, ...prev]);
+      recordStudyActivity('added', cardToSave.id);
+
+      if (
+        cardToSave.englishMeaning &&
+        !isFakePlaceholderTranslation({ englishMeaning: cardToSave.englishMeaning })
+      ) {
+        const level = cardToSave.level ?? selectedLevel;
+        const cacheKey = getCacheKey(
+          cardToSave.wordWithTashkeel,
+          cardToSave.examples[0]?.arabic || cardToSave.wordWithTashkeel,
+          level
+        );
+        setAnalysisCache((prev) => ({
+          ...prev,
+          [cacheKey]: {
+            word: cardToSave.word,
+            wordWithTashkeel: cardToSave.wordWithTashkeel,
+            vocalizedWord: cardToSave.vocalizedWord,
+            partOfSpeech: cardToSave.partOfSpeech,
+            wordType: cardToSave.wordType,
+            root: cardToSave.root,
+            transliteration: cardToSave.transliteration,
+            englishMeaning: cardToSave.englishMeaning,
+            examples: cardToSave.examples,
+            level,
+            source: cardToSave.source ?? 'cache',
+          },
+        }));
+      }
+
+      showVocabToast({
+        wordAr: cardToSave.wordWithTashkeel,
+        meaning: cardToSave.englishMeaning || 'Added to Flashcards',
+        alreadySaved: false,
+      });
+    },
+    [
+      currentUser,
+      recordStudyActivity,
+      resolvedCloudUserId,
+      selectedLevel,
+      setAnalysisCache,
+      setVocabCards,
+      showVocabToast,
+    ]
+  );
+
   const handleEditVocabCard = (updatedCard: VocabCard, previousCard: VocabCard) => {
     // Invalidate cached TTS audio for both previous and updated word & example sentences
     invalidateCachedArabicAudio(previousCard.wordWithTashkeel, 'word');
@@ -2716,6 +2994,60 @@ export default function App() {
       removeIdFromStorageSet(SYNCED_VOCAB_IDS_PREFIX, sessionScope, id);
       skipNextVocabAutoSyncRef.current = true;
       setVocabCards((prev) => prev.filter((card) => card.id !== id));
+      return { ok: true };
+    },
+    [currentUser, sessionScope, setVocabCards, showLessonToast]
+  );
+
+  const handleBatchUpdateVocabStatus = useCallback(
+    (ids: string[], status: PracticeStatus) => {
+      const idSet = new Set(ids.filter(Boolean));
+      if (idSet.size === 0) return;
+      const now = Date.now();
+      for (const id of idSet) {
+        recordStudyActivity('reviewed', id);
+      }
+      setVocabCards((prev) =>
+        prev.map((card) =>
+          idSet.has(card.id) ? { ...card, status, lastReviewedAt: now } : card
+        )
+      );
+    },
+    [recordStudyActivity, setVocabCards]
+  );
+
+  const handleBatchDeleteVocabCards = useCallback(
+    async (ids: string[]): Promise<{ ok: boolean; error?: string }> => {
+      const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+      if (uniqueIds.length === 0) {
+        return { ok: true };
+      }
+
+      if (vocabAutoSyncTimerRef.current !== null) {
+        window.clearTimeout(vocabAutoSyncTimerRef.current);
+        vocabAutoSyncTimerRef.current = null;
+      }
+
+      if (currentUser && !currentUser.isGuest && isSupabaseConfigured()) {
+        const cloudResult = await deleteVocabCardsFromCloud(currentUser, uniqueIds);
+        if (!cloudResult.ok) {
+          const message =
+            cloudResult.error ||
+            'Failed to delete selected flashcards from Supabase · تعذر حذف البطاقات المحددة من قاعدة البيانات.';
+          setVocabDeleteError(message);
+          showLessonToast(false, message);
+          return { ok: false, error: message };
+        }
+      }
+
+      const idSet = new Set(uniqueIds);
+      setVocabDeleteError(null);
+      for (const id of uniqueIds) {
+        addIdToStorageSet(DELETED_VOCAB_IDS_PREFIX, sessionScope, id);
+        removeIdFromStorageSet(SYNCED_VOCAB_IDS_PREFIX, sessionScope, id);
+      }
+      skipNextVocabAutoSyncRef.current = true;
+      setVocabCards((prev) => prev.filter((card) => !idSet.has(card.id)));
       return { ok: true };
     },
     [currentUser, sessionScope, setVocabCards, showLessonToast]
@@ -3107,6 +3439,8 @@ export default function App() {
                 onUpdateReadingHistory={handleUpdateReadingHistory}
                 notesCount={studyNotes.length}
                 onOpenNotes={(ctx) => handleOpenNotes(ctx)}
+                canEditLesson={canEditAnyLesson}
+                onEditLesson={(lessonToEdit) => setEditingLesson(lessonToEdit)}
               />
             ) : activeNavSection === 'levels' ? (
               <div className="space-y-6">
@@ -3304,15 +3638,31 @@ export default function App() {
                                 </div>
                               </div>
 
-                              {canUserDeleteLesson(lesson, currentUser, resolvedCloudUserId) && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteCustomLesson(lesson.id)}
-                                  aria-label={`Delete custom lesson ${lesson.titleEn}`}
-                                  className="inline-flex items-center gap-1 text-xs text-[#6B7861] hover:text-amber-800 cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
+                              {(canEditAnyLesson ||
+                                canUserDeleteLesson(lesson, currentUser, resolvedCloudUserId)) && (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {canEditAnyLesson && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingLesson(lesson)}
+                                      aria-label={`تعديل الدرس ${lesson.titleAr || lesson.titleEn}`}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-[#D4A338]/60 bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-bold text-[#1F2718] hover:bg-[#F5E7BC] transition-colors cursor-pointer"
+                                    >
+                                      <Pencil className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
+                                      <span className="font-arabic-cairo">تعديل</span>
+                                    </button>
+                                  )}
+                                  {canUserDeleteLesson(lesson, currentUser, resolvedCloudUserId) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteCustomLesson(lesson.id)}
+                                      aria-label={`Delete custom lesson ${lesson.titleEn}`}
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7861] hover:bg-[#FEF2E8] hover:text-amber-800 transition-colors cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
                               )}
                             </div>
 
@@ -4006,18 +4356,22 @@ export default function App() {
               speechRate={preferences.speechRate}
               onChangeSpeechRate={handleChangeSpeechRate}
               currentUser={currentUser}
+              selectedLevel={selectedLevel}
               analysisCache={analysisCache}
               initialScope={practiceScopeRequest.scope}
               scopeRequestSeq={practiceScopeRequest.seq}
               persistedState={sectionSubStates.vocabulary}
               onPersistedStateChange={handleVocabSubStateChange}
               onUpdateStatus={handleUpdateVocabStatus}
+              onBatchUpdateStatus={handleBatchUpdateVocabStatus}
               onToggleDifficult={handleToggleDifficultCard}
               onRateSrs={handleRateVocabCard}
+              onAddCard={handleAddVocabCard}
               onEditCard={handleEditVocabCard}
               onCardsRepaired={setVocabCards}
               onAnalysisCacheRepaired={setAnalysisCache}
               onDeleteCard={handleDeleteVocabCard}
+              onBatchDeleteCards={handleBatchDeleteVocabCards}
               onGoToLessons={handleSelectLevelsNav}
               onRecordReview={() => recordStudyActivity('reviewed')}
               notesCount={studyNotes.length}
@@ -4116,6 +4470,15 @@ export default function App() {
           onClose={() => setIsAddLessonOpen(false)}
           onAddLesson={handleAddLesson}
           onOpenAuth={() => handleOpenAuth('login')}
+        />
+      )}
+
+      {canEditAnyLesson && (
+        <EditLessonModal
+          isOpen={Boolean(editingLesson)}
+          lesson={editingLesson}
+          onClose={() => setEditingLesson(null)}
+          onSaveLesson={handleEditLesson}
         />
       )}
 

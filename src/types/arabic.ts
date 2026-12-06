@@ -79,8 +79,11 @@ export interface TranscriptSegment {
 
 export type LessonStatus = 'published' | 'draft';
 
+export type ReaderTheme = 'light' | 'sepia' | 'dark';
+
 export interface Lesson {
   id: string;
+  sourceLessonId?: string;
   titleEn: string;
   titleAr: string;
   level: ProficiencyLevel;
@@ -108,6 +111,7 @@ export interface ReaderPreferences {
   fontSize: number; // px, e.g. 24 to 46
   fontStyle: ArabicFontStyle;
   speechRate: number; // 0.75, 0.8, 0.85, 0.9, 1.0, 1.05, or 1.1
+  readingTheme?: ReaderTheme;
 }
 
 export interface StudyStreak {

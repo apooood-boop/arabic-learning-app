@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type TouchEvent } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   CheckCircle2,
   ClipboardCheck,
   Loader2,
   Minus,
+  Moon,
   NotebookPen,
+  Pencil,
   Play,
   Plus,
   Radio,
   RotateCcw,
   Sparkles,
   Square,
+  Sun,
   Video,
   Volume2,
   XCircle,
@@ -21,6 +25,7 @@ import {
   LessonQuizQuestion,
   NoteContextTag,
   ReaderPreferences,
+  ReaderTheme,
   ReadingHistoryItem,
   TranscriptSegment,
   VocabCard,
@@ -48,6 +53,7 @@ import {
   type SpeechSpeedValue,
 } from './SpeechSpeedControl';
 import { YouTubePlayer, VideoTimeSyncInfo } from './YouTubePlayer';
+import { normalizeReadingTheme } from '../utils/readerTheme';
 
 interface LessonReaderProps {
   lesson: Lesson;
@@ -62,7 +68,240 @@ interface LessonReaderProps {
   ) => void;
   notesCount?: number;
   onOpenNotes?: (context?: NoteContextTag) => void;
+  canEditLesson?: boolean;
+  onEditLesson?: (lesson: Lesson) => void;
 }
+
+interface ReaderThemeStyles {
+  article: string;
+  banner: string;
+  titleAr: string;
+  titleEn: string;
+  description: string;
+  toolbar: string;
+  toolbarBtn: string;
+  toolbarBtnActive: string;
+  toolbarGroup: string;
+  toolbarGroupIdle: string;
+  toolbarGroupActive: string;
+  fontSizeText: string;
+  fontSizeBtn: string;
+  canvasEmpty: string;
+  hintText: string;
+  videoSyncBadge: string;
+  legendReviewText: string;
+  legendReviewDot: string;
+  legendLearnedText: string;
+  legendLearnedDot: string;
+  prose: string;
+  videoSegActive: string;
+  videoSegIdle: string;
+  videoSegBtnActive: string;
+  videoSegBtnIdle: string;
+  activeSentence: string;
+  wordHover: string;
+  wordKaraoke: string;
+  wordSelected: string;
+  wordVideoSpoken: string;
+  wordLearned: string;
+  wordReview: string;
+  completionBar: string;
+  completedBadge: string;
+  completedSub: string;
+  quizSection: string;
+  quizIconBox: string;
+  quizHeadingEn: string;
+  quizHeadingAr: string;
+  quizCard: string;
+  quizQuestionNum: string;
+  quizCorrectText: string;
+  quizQuestionAr: string;
+  quizQuestionEn: string;
+  quizOptionIdle: string;
+  quizOptionCorrect: string;
+  quizOptionWrong: string;
+  quizOptionDim: string;
+  quizExplanation: string;
+  quizExplanationBold: string;
+  quizSummaryTitle: string;
+}
+
+const READER_THEME_PALETTES: Record<ReaderTheme, ReaderThemeStyles> = {
+  light: {
+    article: 'border-[#DCE5D3] bg-white',
+    banner: 'border-[#DCE5D3] bg-gradient-to-br from-white via-[#FAFBF8] to-[#EEF2E9]/70',
+    titleAr: 'text-[#2D3B22]',
+    titleEn: 'text-[#1F2718]',
+    description: 'text-[#5A6552]',
+    toolbar: 'border-[#DCE5D3] bg-[#EEF2E9]/70',
+    toolbarBtn: 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#FBF3DC]/70 hover:border-[#D4A338]',
+    toolbarBtnActive: 'bg-[#2D3B22] text-[#E8B948] shadow-xs ring-4 ring-[#DCE5D3]',
+    toolbarGroup: 'border-[#DCE5D3] bg-white',
+    toolbarGroupIdle: 'text-[#5A6552] hover:text-[#1F2718]',
+    toolbarGroupActive: 'bg-[#2D3B22] text-white',
+    fontSizeText: 'text-[#1F2718]',
+    fontSizeBtn: 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718]',
+    canvasEmpty: 'border-[#DCE5D3] bg-[#EEF2E9]/70 text-[#5A6552]',
+    hintText: 'text-[#5A6552]',
+    videoSyncBadge: 'border-[#DCE5D3] bg-[#EEF2E9] text-[#2D3B22]',
+    legendReviewText: 'text-[#9A6F14]',
+    legendReviewDot: 'bg-[#D4A338]',
+    legendLearnedText: 'text-[#2D3B22]',
+    legendLearnedDot: 'bg-[#2D3B22]',
+    prose: 'text-[#1F2718]',
+    videoSegActive:
+      'border-r-4 border-[#D4A338] bg-gradient-to-l from-[#FBF3DC]/75 via-[#FAFBF8] to-[#EEF2E9]/75 px-4 py-3.5 shadow-2xs ring-1 ring-[#D4A338]/40',
+    videoSegIdle:
+      'border-r-2 border-[#DCE5D3] px-4 py-2 hover:border-[#3E522D]/50 hover:bg-[#FAFBF8]',
+    videoSegBtnActive: 'bg-[#2D3B22] text-[#E8B948] shadow-2xs',
+    videoSegBtnIdle:
+      'border border-[#DCE5D3] bg-[#EEF2E9] text-[#2D3B22] hover:border-[#D4A338] hover:bg-[#FBF3DC] hover:text-[#9A6F14]',
+    activeSentence: 'bg-[#FBF3DC]/80 ring-1 ring-[#D4A338]/60 px-2 py-0.5',
+    wordHover: 'hover:bg-[#FBF3DC]/90 hover:text-[#2D3B22]',
+    wordKaraoke: 'bg-[#D4A338] text-[#1F2718] shadow-sm ring-2 ring-[#E8B948] scale-[1.03]',
+    wordSelected: 'bg-[#2D3B22] text-[#E8B948] ring-2 ring-[#D4A338]/60',
+    wordVideoSpoken: 'bg-[#EEF2E9] text-[#2D3B22] hover:bg-[#FBF3DC]/90 hover:text-[#9A6F14]',
+    wordLearned:
+      'bg-[#EEF2E9]/90 text-[#2D3B22] underline decoration-[#2D3B22]/50 decoration-dotted underline-offset-[10px] hover:bg-[#DCE5D3]/80',
+    wordReview:
+      'bg-[#FBF3DC]/90 text-[#9A6F14] underline decoration-[#D4A338]/80 decoration-dotted underline-offset-[10px] hover:bg-[#FBF3DC]',
+    completionBar: 'border-[#EEF2E9]',
+    completedBadge: 'border-[#DCE5D3] bg-[#EEF2E9] text-[#2D3B22]',
+    completedSub: 'text-[#5A6552]',
+    quizSection: 'border-[#DCE5D3] bg-gradient-to-br from-[#EEF2E9]/70 via-[#FAFBF8] to-[#FBF3DC]/40',
+    quizIconBox: 'bg-[#FBF3DC] text-[#9A6F14] border-[#E8D7A7]/60',
+    quizHeadingEn: 'text-[#1F2718]',
+    quizHeadingAr: 'text-[#2D3B22]',
+    quizCard: 'border-[#DCE5D3] bg-white',
+    quizQuestionNum: 'text-[#9A6F14]',
+    quizCorrectText: 'text-[#2D3B22]',
+    quizQuestionAr: 'text-[#1F2718]',
+    quizQuestionEn: 'text-[#3F4A37]',
+    quizOptionIdle: 'border-[#DCE5D3] bg-[#FAFBF8] text-[#1F2718] hover:border-[#D4A338] hover:bg-white',
+    quizOptionCorrect: 'border-[#2D3B22] bg-[#EEF2E9] text-[#2D3B22] font-semibold',
+    quizOptionWrong: 'border-[#C2410C] bg-[#FEF2E8] text-[#9A3412]',
+    quizOptionDim: 'border-[#DCE5D3] bg-white text-[#6B7861] opacity-75',
+    quizExplanation: 'bg-[#FAFBF8] border-[#DCE5D3] text-[#3F4A37]',
+    quizExplanationBold: 'text-[#1F2718]',
+    quizSummaryTitle: 'text-[#2D3B22]',
+  },
+  sepia: {
+    article: 'border-[#DFCFAF] bg-[#FBF4E4]',
+    banner: 'border-[#DFCFAF] bg-gradient-to-br from-[#FDF8EC] via-[#F7EED8] to-[#EFE2C4]/80',
+    titleAr: 'text-[#4A3219]',
+    titleEn: 'text-[#2F2114]',
+    description: 'text-[#6B543D]',
+    toolbar: 'border-[#DFCFAF] bg-[#F2E6CB]/90',
+    toolbarBtn: 'border-[#D9C7A3] bg-[#FDF8EC] text-[#3B2A1A] hover:bg-[#F3DFB6] hover:border-[#C58E2B]',
+    toolbarBtnActive: 'bg-[#5A3E24] text-[#FDE68A] shadow-xs ring-4 ring-[#E5D3AE]',
+    toolbarGroup: 'border-[#D9C7A3] bg-[#FDF8EC]',
+    toolbarGroupIdle: 'text-[#6B543D] hover:text-[#2F2114]',
+    toolbarGroupActive: 'bg-[#5A3E24] text-[#FDF8EC]',
+    fontSizeText: 'text-[#2F2114]',
+    fontSizeBtn: 'text-[#6B543D] hover:bg-[#EFE2C4] hover:text-[#2F2114]',
+    canvasEmpty: 'border-[#DFCFAF] bg-[#F3E7CC]/80 text-[#6B543D]',
+    hintText: 'text-[#6B543D]',
+    videoSyncBadge: 'border-[#D9C7A3] bg-[#F2E5C8] text-[#4A3219]',
+    legendReviewText: 'text-[#92400E]',
+    legendReviewDot: 'bg-[#C58E2B]',
+    legendLearnedText: 'text-[#3F5329]',
+    legendLearnedDot: 'bg-[#3F5329]',
+    prose: 'text-[#2F2114]',
+    videoSegActive:
+      'border-r-4 border-[#C58E2B] bg-gradient-to-l from-[#F3DEB3]/85 via-[#FDF8EC] to-[#EFE3C5]/80 px-4 py-3.5 shadow-2xs ring-1 ring-[#C58E2B]/45',
+    videoSegIdle:
+      'border-r-2 border-[#DFCFAF] px-4 py-2 hover:border-[#7B5934]/60 hover:bg-[#FDF8EC]/70',
+    videoSegBtnActive: 'bg-[#5A3E24] text-[#FDE68A] shadow-2xs',
+    videoSegBtnIdle:
+      'border border-[#D9C7A3] bg-[#F2E6CB] text-[#4A3219] hover:border-[#C58E2B] hover:bg-[#F7E5BE]',
+    activeSentence: 'bg-[#F3DFB6]/90 ring-1 ring-[#C58E2B]/65 px-2 py-0.5',
+    wordHover: 'hover:bg-[#EED9AE]/90 hover:text-[#2F2114]',
+    wordKaraoke: 'bg-[#D49A2A] text-[#1F150B] shadow-sm ring-2 ring-[#E8B948] scale-[1.03]',
+    wordSelected: 'bg-[#5A3E24] text-[#FDE68A] ring-2 ring-[#C58E2B]/75',
+    wordVideoSpoken: 'bg-[#EBE0C4] text-[#3B2A1A] hover:bg-[#F3DFB6] hover:text-[#92400E]',
+    wordLearned:
+      'bg-[#EAE5C9]/90 text-[#2E3F1E] underline decoration-[#3F5329]/55 decoration-dotted underline-offset-[10px] hover:bg-[#DFD9B8]',
+    wordReview:
+      'bg-[#F5E0B0]/95 text-[#854D0E] underline decoration-[#B45309]/80 decoration-dotted underline-offset-[10px] hover:bg-[#F1D596]',
+    completionBar: 'border-[#E6D6B5]',
+    completedBadge: 'border-[#D9C7A3] bg-[#F2E6CB] text-[#4A3219]',
+    completedSub: 'text-[#6B543D]',
+    quizSection: 'border-[#DFCFAF] bg-gradient-to-br from-[#F3E7CD]/85 via-[#FBF4E4] to-[#EFE0BC]/60',
+    quizIconBox: 'bg-[#F4DFB1] text-[#92400E] border-[#DFC48C]',
+    quizHeadingEn: 'text-[#2F2114]',
+    quizHeadingAr: 'text-[#4A3219]',
+    quizCard: 'border-[#DFCFAF] bg-[#FDF8EC]',
+    quizQuestionNum: 'text-[#92400E]',
+    quizCorrectText: 'text-[#3F5329]',
+    quizQuestionAr: 'text-[#2F2114]',
+    quizQuestionEn: 'text-[#4A3219]',
+    quizOptionIdle: 'border-[#DFCFAF] bg-[#FBF4E4] text-[#2F2114] hover:border-[#C58E2B] hover:bg-[#FDF8EC]',
+    quizOptionCorrect: 'border-[#3F5329] bg-[#E8E7CD] text-[#2E3F1E] font-semibold',
+    quizOptionWrong: 'border-[#C2410C] bg-[#FCE8DF] text-[#9A3412]',
+    quizOptionDim: 'border-[#E6D6B5] bg-[#FDF8EC] text-[#7D664D] opacity-75',
+    quizExplanation: 'bg-[#FBF4E4] border-[#DFCFAF] text-[#4A3219]',
+    quizExplanationBold: 'text-[#2F2114]',
+    quizSummaryTitle: 'text-[#4A3219]',
+  },
+  dark: {
+    article: 'border-[#2E3C23] bg-[#161D12]',
+    banner: 'border-[#2E3C23] bg-gradient-to-br from-[#1C2517] via-[#161D12] to-[#212C1A]',
+    titleAr: 'text-[#FACC15]',
+    titleEn: 'text-[#F3F6EE]',
+    description: 'text-[#B8C4AE]',
+    toolbar: 'border-[#2E3C23] bg-[#1E2719]',
+    toolbarBtn: 'border-[#38492D] bg-[#25301F] text-[#E6ECE0] hover:bg-[#2F3E27] hover:border-[#D4A338]',
+    toolbarBtnActive: 'bg-[#FACC15] text-[#182012] shadow-xs ring-4 ring-[#FACC15]/25',
+    toolbarGroup: 'border-[#38492D] bg-[#25301F]',
+    toolbarGroupIdle: 'text-[#B8C4AE] hover:text-white',
+    toolbarGroupActive: 'bg-[#FACC15] text-[#182012]',
+    fontSizeText: 'text-[#F3F6EE]',
+    fontSizeBtn: 'text-[#B8C4AE] hover:bg-[#324129] hover:text-white',
+    canvasEmpty: 'border-[#2E3C23] bg-[#1E2719] text-[#B8C4AE]',
+    hintText: 'text-[#A6B39B]',
+    videoSyncBadge: 'border-[#38492D] bg-[#24301D] text-[#FACC15]',
+    legendReviewText: 'text-[#FCD34D]',
+    legendReviewDot: 'bg-[#F59E0B]',
+    legendLearnedText: 'text-[#B7D69C]',
+    legendLearnedDot: 'bg-[#84A96C]',
+    prose: 'text-[#ECEFE6]',
+    videoSegActive:
+      'border-r-4 border-[#FACC15] bg-gradient-to-l from-[#332B15]/80 via-[#1E2719] to-[#24301D]/85 px-4 py-3.5 shadow-2xs ring-1 ring-[#FACC15]/40',
+    videoSegIdle:
+      'border-r-2 border-[#2E3C23] px-4 py-2 hover:border-[#4D633C] hover:bg-[#1C2517]',
+    videoSegBtnActive: 'bg-[#FACC15] text-[#182012] shadow-2xs',
+    videoSegBtnIdle:
+      'border border-[#38492D] bg-[#24301D] text-[#E6ECE0] hover:border-[#FACC15] hover:bg-[#2E3D25] hover:text-[#FACC15]',
+    activeSentence: 'bg-[#26321E] ring-1 ring-[#D4A338]/70 px-2 py-0.5',
+    wordHover: 'hover:bg-[#2B3923] hover:text-[#FEF08A]',
+    wordKaraoke: 'bg-[#FACC15] text-[#182012] shadow-sm ring-2 ring-[#FEF08A] scale-[1.03]',
+    wordSelected: 'bg-[#3B4D2B] text-[#FEF08A] ring-2 ring-[#FACC15]/85',
+    wordVideoSpoken: 'bg-[#24321D] text-[#DCE5D3] hover:bg-[#2F3F26] hover:text-[#FACC15]',
+    wordLearned:
+      'bg-[#23321C] text-[#CFE2B8] underline decoration-[#84A96C]/70 decoration-dotted underline-offset-[10px] hover:bg-[#2C3F23]',
+    wordReview:
+      'bg-[#3A2D14] text-[#FDE68A] underline decoration-[#F59E0B]/80 decoration-dotted underline-offset-[10px] hover:bg-[#493818]',
+    completionBar: 'border-[#2E3C23]',
+    completedBadge: 'border-[#38492D] bg-[#24321D] text-[#CFE2B8]',
+    completedSub: 'text-[#A6B39B]',
+    quizSection: 'border-[#2E3C23] bg-gradient-to-br from-[#1B2416] via-[#161D12] to-[#222B1B]',
+    quizIconBox: 'bg-[#3A2D14] text-[#FACC15] border-[#D4A338]/40',
+    quizHeadingEn: 'text-[#F3F6EE]',
+    quizHeadingAr: 'text-[#FACC15]',
+    quizCard: 'border-[#334329] bg-[#1E2719]',
+    quizQuestionNum: 'text-[#FACC15]',
+    quizCorrectText: 'text-[#B7D69C]',
+    quizQuestionAr: 'text-[#F3F6EE]',
+    quizQuestionEn: 'text-[#DCE5D3]',
+    quizOptionIdle: 'border-[#38492D] bg-[#25301F] text-[#ECEFE6] hover:border-[#FACC15] hover:bg-[#2D3B25]',
+    quizOptionCorrect: 'border-[#84A96C] bg-[#23351C] text-[#D9F2C2] font-semibold',
+    quizOptionWrong: 'border-[#EA580C] bg-[#3E1F16] text-[#FED7AA]',
+    quizOptionDim: 'border-[#2E3C23] bg-[#1A2215] text-[#8E9B84] opacity-75',
+    quizExplanation: 'bg-[#171F13] border-[#334329] text-[#DCE5D3]',
+    quizExplanationBold: 'text-[#FACC15]',
+    quizSummaryTitle: 'text-[#FACC15]',
+  },
+};
 
 interface SentenceWordRange {
   wordIndex: number;
@@ -158,7 +397,11 @@ export function LessonReader({
   onUpdateReadingHistory,
   notesCount = 0,
   onOpenNotes,
+  canEditLesson = false,
+  onEditLesson,
 }: LessonReaderProps) {
+  const activeReadingTheme = normalizeReadingTheme(preferences.readingTheme);
+  const themeStyles = READER_THEME_PALETTES[activeReadingTheme];
   const [showVideo, setShowVideo] = useState(Boolean(lesson.youtubeUrl));
 
   // Karaoke synchronized audio state
@@ -493,7 +736,14 @@ export function LessonReader({
         confettiTimerRef.current = null;
       }
     };
-  }, [lesson.id, lesson.youtubeUrl, lesson.videoDurationSeconds, stopKaraoke, clearFallbackTimer]);
+  }, [
+    lesson.id,
+    lesson.textAr,
+    lesson.youtubeUrl,
+    lesson.videoDurationSeconds,
+    stopKaraoke,
+    clearFallbackTimer,
+  ]);
 
   const triggerLessonCelebration = useCallback(
     (progressPercent: number) => {
@@ -906,10 +1156,10 @@ export function LessonReader({
         </div>
       </div>
 
-      {/* Main Reading Card in Dark Olive & Warm Cream */}
-      <article className="rounded-2xl border border-[#DCE5D3] bg-white shadow-2xs overflow-hidden">
+      {/* Main Reading Card with Light / Sepia / Dark Theme Support */}
+      <article className={`rounded-2xl border shadow-2xs overflow-hidden transition-colors duration-200 ${themeStyles.article}`}>
         {/* Lesson Title Banner */}
-        <div className="border-b border-[#DCE5D3] bg-gradient-to-br from-white via-[#FAFBF8] to-[#EEF2E9]/70 px-4 py-5 sm:px-10 sm:py-8">
+        <div className={`border-b px-4 py-5 sm:px-10 sm:py-8 transition-colors duration-200 ${themeStyles.banner}`}>
           {(() => {
             const cleanEn = stripTashkeel(lesson.titleEn || '').trim();
             const cleanAr = stripTashkeel(lesson.titleAr || '').trim();
@@ -927,13 +1177,13 @@ export function LessonReader({
                     lang={singleTitleIsArabic ? 'ar' : 'en'}
                     className={
                       singleTitleIsArabic
-                        ? `${arabicFontClass} text-[clamp(1.35rem,3vw,2.1rem)] font-bold text-[#2D3B22] leading-[1.65] text-right break-words`
-                        : 'font-display text-[clamp(1.25rem,2.4vw,1.875rem)] font-bold tracking-tight text-[#1F2718] leading-snug [text-wrap:balance]'
+                        ? `${arabicFontClass} text-[clamp(1.35rem,3vw,2.1rem)] font-bold ${themeStyles.titleAr} leading-[1.65] text-right break-words`
+                        : `font-display text-[clamp(1.25rem,2.4vw,1.875rem)] font-bold tracking-tight ${themeStyles.titleEn} leading-snug [text-wrap:balance]`
                     }
                   >
                     {singleTitleIsArabic ? displayArTitle : lesson.titleEn || lesson.titleAr}
                   </h1>
-                  <p className="text-sm text-[#5A6552] leading-relaxed max-w-3xl">
+                  <p className={`text-sm leading-relaxed max-w-3xl ${themeStyles.description}`}>
                     {lesson.description}
                   </p>
                 </div>
@@ -948,16 +1198,16 @@ export function LessonReader({
                   className="order-1 lg:order-2 lg:col-span-5 xl:col-span-5 min-w-0 text-right"
                 >
                   <h2
-                    className={`${arabicFontClass} text-[clamp(1.25rem,2.5vw,1.9rem)] font-bold text-[#2D3B22] leading-[1.65] break-words`}
+                    className={`${arabicFontClass} text-[clamp(1.25rem,2.5vw,1.9rem)] font-bold ${themeStyles.titleAr} leading-[1.65] break-words`}
                   >
                     {displayArTitle}
                   </h2>
                 </div>
                 <div className="order-2 lg:order-1 lg:col-span-7 xl:col-span-7 space-y-2 min-w-0">
-                  <h1 className="font-display text-[clamp(1.2rem,2.2vw,1.75rem)] font-bold tracking-tight text-[#1F2718] leading-snug [text-wrap:balance]">
+                  <h1 className={`font-display text-[clamp(1.2rem,2.2vw,1.75rem)] font-bold tracking-tight ${themeStyles.titleEn} leading-snug [text-wrap:balance]`}>
                     {lesson.titleEn}
                   </h1>
-                  <p className="text-sm text-[#5A6552] leading-relaxed">{lesson.description}</p>
+                  <p className={`text-sm leading-relaxed ${themeStyles.description}`}>{lesson.description}</p>
                 </div>
               </div>
             );
@@ -965,7 +1215,7 @@ export function LessonReader({
         </div>
 
         {/* Media & Reader Controls Toolbar */}
-        <div className="border-b border-[#DCE5D3] bg-[#EEF2E9]/70 px-4 py-3 sm:px-10 sm:py-3.5 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <div className={`border-b px-4 py-3 sm:px-10 sm:py-3.5 flex flex-wrap items-center justify-between gap-3 sm:gap-4 transition-colors duration-200 ${themeStyles.toolbar}`}>
           <div className="flex flex-wrap items-center gap-2.5">
             {wordCount > 0 && (
               <>
@@ -974,8 +1224,8 @@ export function LessonReader({
                   onClick={handleToggleSpeech}
                   className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
                     isSpeaking
-                      ? 'bg-[#2D3B22] text-[#E8B948] shadow-xs ring-4 ring-[#DCE5D3]'
-                      : 'border border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#FBF3DC]/70 hover:border-[#D4A338]'
+                      ? themeStyles.toolbarBtnActive
+                      : `border ${themeStyles.toolbarBtn}`
                   }`}
                 >
                   {isSpeaking && isLoadingSpeech ? (
@@ -1001,7 +1251,7 @@ export function LessonReader({
                     type="button"
                     onClick={stopKaraoke}
                     aria-label="Stop audio"
-                    className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 text-xs font-semibold text-[#5A6552] hover:text-[#1F2718] transition-colors cursor-pointer"
+                    className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${themeStyles.toolbarBtn}`}
                   >
                     <Square className="h-3 w-3" aria-hidden="true" />
                     <span>Stop</span>
@@ -1025,8 +1275,10 @@ export function LessonReader({
               }
               className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 preferences.showTashkeel
-                  ? 'border-[#D4A338] bg-[#FBF3DC] text-[#9A6F14]'
-                  : 'border-[#DCE5D3] bg-white text-[#5A6552] hover:text-[#1F2718]'
+                  ? activeReadingTheme === 'dark'
+                    ? 'border-[#FACC15]/70 bg-[#3A2D14] text-[#FDE68A]'
+                    : 'border-[#D4A338] bg-[#FBF3DC] text-[#9A6F14]'
+                  : themeStyles.toolbarBtn
               }`}
             >
               {preferences.showTashkeel ? 'Smart Tashkeel: On' : 'Tashkeel: Off'}
@@ -1035,15 +1287,15 @@ export function LessonReader({
             <div
               role="group"
               aria-label="Arabic textbook font family"
-              className="inline-flex rounded-xl border border-[#DCE5D3] bg-white p-0.5"
+              className={`inline-flex rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
             >
               <button
                 type="button"
                 onClick={() => onUpdatePreferences({ ...preferences, fontStyle: 'scheherazade' })}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   preferences.fontStyle === 'scheherazade' || (preferences.fontStyle as string) === 'cairo'
-                    ? 'bg-[#2D3B22] text-white'
-                    : 'text-[#5A6552] hover:text-[#1F2718]'
+                    ? themeStyles.toolbarGroupActive
+                    : themeStyles.toolbarGroupIdle
                 }`}
               >
                 Scheherazade New
@@ -1053,8 +1305,8 @@ export function LessonReader({
                 onClick={() => onUpdatePreferences({ ...preferences, fontStyle: 'amiri' })}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   preferences.fontStyle === 'amiri'
-                    ? 'bg-[#2D3B22] text-white'
-                    : 'text-[#5A6552] hover:text-[#1F2718]'
+                    ? themeStyles.toolbarGroupActive
+                    : themeStyles.toolbarGroupIdle
                 }`}
               >
                 Amiri
@@ -1064,15 +1316,15 @@ export function LessonReader({
                 onClick={() => onUpdatePreferences({ ...preferences, fontStyle: 'naskh' })}
                 className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   preferences.fontStyle === 'naskh'
-                    ? 'bg-[#2D3B22] text-white'
-                    : 'text-[#5A6552] hover:text-[#1F2718]'
+                    ? themeStyles.toolbarGroupActive
+                    : themeStyles.toolbarGroupIdle
                 }`}
               >
                 Noto Naskh
               </button>
             </div>
 
-            <div className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white px-2 py-1">
+            <div className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 ${themeStyles.toolbarGroup}`}>
               <button
                 type="button"
                 onClick={() =>
@@ -1082,12 +1334,12 @@ export function LessonReader({
                   })
                 }
                 aria-label="Decrease Arabic font size"
-                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-bold text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer"
+                className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-bold cursor-pointer ${themeStyles.fontSizeBtn}`}
               >
                 <span>A</span>
                 <Minus className="h-3 w-3" aria-hidden="true" />
               </button>
-              <span className="font-mono text-xs tabular-nums text-[#1F2718] px-1.5">
+              <span className={`font-mono text-xs tabular-nums px-1.5 ${themeStyles.fontSizeText}`}>
                 {preferences.fontSize}px
               </span>
               <button
@@ -1099,18 +1351,58 @@ export function LessonReader({
                   })
                 }
                 aria-label="Increase Arabic font size"
-                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-bold text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer"
+                className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-bold cursor-pointer ${themeStyles.fontSizeBtn}`}
               >
                 <span>A</span>
                 <Plus className="h-3 w-3" aria-hidden="true" />
               </button>
             </div>
 
+            {/* Reader Theme Selector: Light / Sepia / Dark */}
+            <div
+              role="group"
+              aria-label="Reading theme mode"
+              className={`inline-flex items-center rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
+            >
+              {(
+                [
+                  { value: 'light', label: 'Light', ar: 'نهاري', icon: Sun },
+                  { value: 'sepia', label: 'Sepia', ar: 'دافئ', icon: BookOpen },
+                  { value: 'dark', label: 'Dark', ar: 'ليلي', icon: Moon },
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const isSelected = activeReadingTheme === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={isSelected}
+                    title={`${opt.label} · ${opt.ar}`}
+                    onClick={() =>
+                      onUpdatePreferences({
+                        ...preferences,
+                        readingTheme: opt.value,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      isSelected
+                        ? themeStyles.toolbarGroupActive
+                        : themeStyles.toolbarGroupIdle
+                    }`}
+                  >
+                    <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             {hasVideoUrl && (
               <button
                 type="button"
                 onClick={() => setShowVideo((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1F2718] hover:bg-[#FBF3DC]/70 transition-colors cursor-pointer"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${themeStyles.toolbarBtn}`}
               >
                 <Video className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                 <span>{showVideo ? 'Hide Video' : 'Show Video'}</span>
@@ -1127,16 +1419,28 @@ export function LessonReader({
                     refId: lesson.id,
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#FBF3DC]/70 transition-colors cursor-pointer"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${themeStyles.toolbarBtn}`}
               >
                 <NotebookPen className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                 <span className="font-arabic-cairo">ملاحظاتي</span>
                 <span>· Notes</span>
                 {notesCount > 0 && (
-                  <span className="font-mono text-[11px] tabular-nums text-[#9A6F14]">
+                  <span className="font-mono text-[11px] tabular-nums text-[#D4A338]">
                     ({notesCount})
                   </span>
                 )}
+              </button>
+            )}
+
+            {canEditLesson && onEditLesson && (
+              <button
+                type="button"
+                onClick={() => onEditLesson(lesson)}
+                aria-label="تعديل الدرس"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-3.5 py-1.5 text-xs font-bold text-[#1F2718] hover:bg-[#F5E7BC] transition-colors cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                <span className="font-arabic-cairo">تعديل الدرس</span>
               </button>
             )}
           </div>
@@ -1158,25 +1462,25 @@ export function LessonReader({
         {/* Interactive LingQ-Style Arabic Reading Canvas with Karaoke Highlighting */}
         <div className="px-4 py-6 sm:px-12 sm:py-10">
           {parsedParagraphs.length === 0 ? (
-            <div className="rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/70 px-6 py-10 text-center text-sm text-[#5A6552]">
+            <div className={`rounded-xl border px-6 py-10 text-center text-sm ${themeStyles.canvasEmpty}`}>
               {hasVideoUrl
                 ? 'This video lesson has no transcript attached. Watch the YouTube lesson above to practice listening comprehension.'
                 : 'This reading lesson currently has no Arabic text content.'}
             </div>
           ) : (
             <>
-              <div className="mb-6 sm:mb-7 flex flex-wrap items-center justify-between gap-3 text-xs text-[#5A6552]">
+              <div className={`mb-6 sm:mb-7 flex flex-wrap items-center justify-between gap-3 text-xs ${themeStyles.hintText}`}>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span>
                     Tap, click, or hold any Arabic word for instant translation, partial tashkeel, and flashcards.
                   </span>
                   {hasVideoUrl && effectiveSegments.length > 0 && (
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] px-2.5 py-1 text-[11px] font-semibold text-[#2D3B22]">
+                    <span className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${themeStyles.videoSyncBadge}`}>
                       <Radio
                         className={`h-3 w-3 ${
                           isVideoSyncActive && videoSync.isPlaying
                             ? 'text-[#D4A338] animate-pulse'
-                            : 'text-[#2D3B22]'
+                            : ''
                         }`}
                         aria-hidden="true"
                       />
@@ -1189,12 +1493,12 @@ export function LessonReader({
                   )}
                 </div>
                 <div className="flex items-center gap-4">
-                  <span className="inline-flex items-center gap-1.5 text-[#9A6F14] font-semibold">
-                    <span className="h-2 w-2 rounded-full bg-[#D4A338]" aria-hidden="true" />
+                  <span className={`inline-flex items-center gap-1.5 font-semibold ${themeStyles.legendReviewText}`}>
+                    <span className={`h-2 w-2 rounded-full ${themeStyles.legendReviewDot}`} aria-hidden="true" />
                     Amber: Reviewing
                   </span>
-                  <span className="inline-flex items-center gap-1.5 text-[#2D3B22] font-semibold">
-                    <span className="h-2 w-2 rounded-full bg-[#2D3B22]" aria-hidden="true" />
+                  <span className={`inline-flex items-center gap-1.5 font-semibold ${themeStyles.legendLearnedText}`}>
+                    <span className={`h-2 w-2 rounded-full ${themeStyles.legendLearnedDot}`} aria-hidden="true" />
                     Olive: Learned
                   </span>
                 </div>
@@ -1203,7 +1507,7 @@ export function LessonReader({
               <div
                 dir="rtl"
                 lang="ar"
-                className={`${arabicFontClass} text-[#1F2718] space-y-6`}
+                className={`${arabicFontClass} ${themeStyles.prose} space-y-6`}
                 style={{
                   fontSize: `${preferences.fontSize}px`,
                   lineHeight: 2.25,
@@ -1225,8 +1529,8 @@ export function LessonReader({
                       className={`rounded-2xl transition-all duration-200 ${
                         segment
                           ? isActiveVideoSegment
-                            ? 'border-r-4 border-[#D4A338] bg-gradient-to-l from-[#FBF3DC]/75 via-[#FAFBF8] to-[#EEF2E9]/75 px-4 py-3.5 shadow-2xs ring-1 ring-[#D4A338]/40'
-                            : 'border-r-2 border-[#DCE5D3] px-4 py-2 hover:border-[#3E522D]/50 hover:bg-[#FAFBF8]'
+                            ? themeStyles.videoSegActive
+                            : themeStyles.videoSegIdle
                           : ''
                       }`}
                     >
@@ -1239,8 +1543,8 @@ export function LessonReader({
                             title={`Jump video to ${formatTimestamp(segment.startSec)}`}
                             className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
                               isActiveVideoSegment
-                                ? 'bg-[#2D3B22] text-[#E8B948] shadow-2xs'
-                                : 'border border-[#DCE5D3] bg-[#EEF2E9] text-[#2D3B22] hover:border-[#D4A338] hover:bg-[#FBF3DC] hover:text-[#9A6F14]'
+                                ? themeStyles.videoSegBtnActive
+                                : themeStyles.videoSegBtnIdle
                             }`}
                           >
                             <Play className="h-2.5 w-2.5" aria-hidden="true" />
@@ -1249,7 +1553,7 @@ export function LessonReader({
                             </span>
                           </button>
                           {isActiveVideoSegment && (
-                            <span className="font-arabic-cairo text-[11px] font-semibold text-[#9A6F14]">
+                            <span className={`font-arabic-cairo text-[11px] font-semibold ${themeStyles.legendReviewText}`}>
                               {videoSync.isPlaying ? 'يُعرَض الآن · Syncing' : 'المقطع الحالي'}
                             </span>
                           )}
@@ -1265,9 +1569,7 @@ export function LessonReader({
                             <span
                               key={sentence.sentenceIndex}
                               className={`transition-colors duration-200 rounded-xl ${
-                                isActiveSentence
-                                  ? 'bg-[#FBF3DC]/80 ring-1 ring-[#D4A338]/60 px-2 py-0.5'
-                                  : ''
+                                isActiveSentence ? themeStyles.activeSentence : ''
                               }`}
                             >
                               {sentence.tokens.map((token) => {
@@ -1300,23 +1602,17 @@ export function LessonReader({
                                   activeVideoWordTarget !== null &&
                                   currentWordOrder < activeVideoWordTarget.flatWordOrder;
 
-                                let wordHighlightClass =
-                                  'hover:bg-[#FBF3DC]/90 hover:text-[#2D3B22]';
+                                let wordHighlightClass = themeStyles.wordHover;
                                 if (isKaraokeWord || isVideoActiveWord) {
-                                  wordHighlightClass =
-                                    'bg-[#D4A338] text-[#1F2718] shadow-sm ring-2 ring-[#E8B948] scale-[1.03]';
+                                  wordHighlightClass = themeStyles.wordKaraoke;
                                 } else if (isWordSelected) {
-                                  wordHighlightClass =
-                                    'bg-[#2D3B22] text-[#E8B948] ring-2 ring-[#D4A338]/60';
+                                  wordHighlightClass = themeStyles.wordSelected;
                                 } else if (isVideoSpokenWord) {
-                                  wordHighlightClass =
-                                    'bg-[#EEF2E9] text-[#2D3B22] hover:bg-[#FBF3DC]/90 hover:text-[#9A6F14]';
+                                  wordHighlightClass = themeStyles.wordVideoSpoken;
                                 } else if (status === 'learned') {
-                                  wordHighlightClass =
-                                    'bg-[#EEF2E9]/90 text-[#2D3B22] underline decoration-[#2D3B22]/50 decoration-dotted underline-offset-[10px] hover:bg-[#DCE5D3]/80';
+                                  wordHighlightClass = themeStyles.wordLearned;
                                 } else if (status === 'needs_review') {
-                                  wordHighlightClass =
-                                    'bg-[#FBF3DC]/90 text-[#9A6F14] underline decoration-[#D4A338]/80 decoration-dotted underline-offset-[10px] hover:bg-[#FBF3DC]';
+                                  wordHighlightClass = themeStyles.wordReview;
                                 }
 
                                 return (
@@ -1337,7 +1633,7 @@ export function LessonReader({
                                       onTouchMove={handleWordTouchMove}
                                       onTouchEnd={handleWordTouchEnd}
                                       onTouchCancel={handleWordTouchEnd}
-                                      className={`touch-word-btn inline rounded-lg px-1.5 py-0.5 transition-all duration-150 cursor-pointer active:scale-95 active:bg-[#FBF3DC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${wordHighlightClass}`}
+                                      className={`touch-word-btn inline rounded-lg px-1.5 py-0.5 transition-all duration-150 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${wordHighlightClass}`}
                                     >
                                       {displayWord}
                                     </button>
@@ -1355,15 +1651,15 @@ export function LessonReader({
                 })}
               </div>
               {wordCount > 0 && (
-                <div className="mt-8 pt-5 border-t border-[#EEF2E9] flex flex-wrap items-center justify-between gap-3">
+                <div className={`mt-8 pt-5 border-t flex flex-wrap items-center justify-between gap-3 ${themeStyles.completionBar}`}>
                   {isLessonCompleted ? (
-                    <div className="inline-flex items-center gap-2 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-4 py-2.5 text-xs font-semibold text-[#2D3B22]">
+                    <div className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold ${themeStyles.completedBadge}`}>
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-[#3E522D]" aria-hidden="true" />
                       <span className="font-arabic-cairo">أحسنت! أتممت قراءة الدرس</span>
-                      <span className="text-[#5A6552] font-normal">· Lesson Completed</span>
+                      <span className={`font-normal ${themeStyles.completedSub}`}>· Lesson Completed</span>
                     </div>
                   ) : (
-                    <p className="text-xs text-[#5A6552]">
+                    <p className={`text-xs ${themeStyles.hintText}`}>
                       Finished reading this passage? Mark it complete to record your progress.
                     </p>
                   )}
@@ -1387,25 +1683,25 @@ export function LessonReader({
 
         {/* AI Comprehension Quiz (اختبر فهمك) Section */}
         {wordCount > 0 && (
-          <div className="border-t border-[#DCE5D3] bg-gradient-to-br from-[#EEF2E9]/70 via-[#FAFBF8] to-[#FBF3DC]/40 px-4 py-6 sm:px-12 sm:py-8">
+          <div className={`border-t px-4 py-6 sm:px-12 sm:py-8 transition-colors duration-200 ${themeStyles.quizSection}`}>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8D7A7]/60">
+                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${themeStyles.quizIconBox}`}>
                     <ClipboardCheck className="h-5 w-5 text-[#D4A338]" aria-hidden="true" />
                   </div>
-                  <h2 className="font-display text-xl font-bold text-[#1F2718]">
+                  <h2 className={`font-display text-xl font-bold ${themeStyles.quizHeadingEn}`}>
                     Reading Comprehension Check
                   </h2>
                   <span
                     dir="rtl"
                     lang="ar"
-                    className="font-arabic-scheherazade text-2xl font-bold text-[#2D3B22]"
+                    className={`font-arabic-scheherazade text-2xl font-bold ${themeStyles.quizHeadingAr}`}
                   >
                     اختبارُ الفهمِ
                   </span>
                 </div>
-                <p className="text-xs text-[#5A6552]">
+                <p className={`text-xs ${themeStyles.hintText}`}>
                   Test your understanding of this passage with 3 targeted multiple-choice questions.
                 </p>
               </div>
@@ -1447,12 +1743,12 @@ export function LessonReader({
                 {[0, 1, 2].map((i) => (
                   <div
                     key={i}
-                    className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-3"
+                    className={`rounded-2xl border p-5 space-y-3 ${themeStyles.quizCard}`}
                   >
-                    <div className="h-4 w-2/3 rounded bg-[#DCE5D3] animate-pulse" />
+                    <div className="h-4 w-2/3 rounded bg-[#DCE5D3]/40 animate-pulse" />
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div className="h-10 rounded-xl bg-[#EEF2E9] animate-pulse" />
-                      <div className="h-10 rounded-xl bg-[#EEF2E9] animate-pulse" />
+                      <div className="h-10 rounded-xl bg-[#EEF2E9]/40 animate-pulse" />
+                      <div className="h-10 rounded-xl bg-[#EEF2E9]/40 animate-pulse" />
                     </div>
                   </div>
                 ))}
@@ -1469,17 +1765,17 @@ export function LessonReader({
                   return (
                     <div
                       key={q.id}
-                      className="rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-2xs space-y-4"
+                      className={`rounded-2xl border p-5 sm:p-6 shadow-2xs space-y-4 ${themeStyles.quizCard}`}
                     >
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs text-[#5A6552]">
-                          <span className="font-mono font-bold text-[#9A6F14]">
+                        <div className={`flex items-center justify-between gap-2 text-xs ${themeStyles.hintText}`}>
+                          <span className={`font-mono font-bold ${themeStyles.quizQuestionNum}`}>
                             Question 0{qIdx + 1} / 0{quizQuestions.length}
                           </span>
                           {isAnswered && (
                             <span
                               className={`inline-flex items-center gap-1 font-semibold ${
-                                isCorrect ? 'text-[#2D3B22]' : 'text-[#C2410C]'
+                                isCorrect ? themeStyles.quizCorrectText : 'text-[#EA580C]'
                               }`}
                             >
                               {isCorrect ? (
@@ -1500,11 +1796,11 @@ export function LessonReader({
                         <p
                           dir="rtl"
                           lang="ar"
-                          className={`${arabicFontClass} text-xl sm:text-2xl font-bold text-[#1F2718] text-right leading-[2.0]`}
+                          className={`${arabicFontClass} text-xl sm:text-2xl font-bold ${themeStyles.quizQuestionAr} text-right leading-[2.0]`}
                         >
                           {applySmartPartialTashkeel(q.questionAr)}
                         </p>
-                        <p className="text-sm font-semibold text-[#3F4A37]">{q.questionEn}</p>
+                        <p className={`text-sm font-semibold ${themeStyles.quizQuestionEn}`}>{q.questionEn}</p>
                       </div>
 
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1512,16 +1808,14 @@ export function LessonReader({
                           const isSelected = chosen === optIdx;
                           const isRightOption = q.correctIndex === optIdx;
 
-                          let btnStyle =
-                            'border-[#DCE5D3] bg-[#FAFBF8] text-[#1F2718] hover:border-[#D4A338] hover:bg-white';
+                          let btnStyle = themeStyles.quizOptionIdle;
                           if (isAnswered) {
                             if (isRightOption) {
-                              btnStyle =
-                                'border-[#2D3B22] bg-[#EEF2E9] text-[#2D3B22] font-semibold';
+                              btnStyle = themeStyles.quizOptionCorrect;
                             } else if (isSelected) {
-                              btnStyle = 'border-[#C2410C] bg-[#FEF2E8] text-[#9A3412]';
+                              btnStyle = themeStyles.quizOptionWrong;
                             } else {
-                              btnStyle = 'border-[#DCE5D3] bg-white text-[#6B7861] opacity-75';
+                              btnStyle = themeStyles.quizOptionDim;
                             }
                           }
 
@@ -1541,13 +1835,13 @@ export function LessonReader({
                               </span>
                               {isAnswered && isRightOption && (
                                 <CheckCircle2
-                                  className="h-4 w-4 shrink-0 text-[#2D3B22]"
+                                  className={`h-4 w-4 shrink-0 ${themeStyles.quizCorrectText}`}
                                   aria-hidden="true"
                                 />
                               )}
                               {isAnswered && isSelected && !isRightOption && (
                                 <XCircle
-                                  className="h-4 w-4 shrink-0 text-[#C2410C]"
+                                  className="h-4 w-4 shrink-0 text-[#EA580C]"
                                   aria-hidden="true"
                                 />
                               )}
@@ -1557,8 +1851,8 @@ export function LessonReader({
                       </div>
 
                       {isAnswered && q.explanation && (
-                        <p className="rounded-xl bg-[#FAFBF8] border border-[#DCE5D3] px-3.5 py-2.5 text-xs text-[#3F4A37] leading-relaxed">
-                          <span className="font-semibold text-[#1F2718]">Passage Note: </span>
+                        <p className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${themeStyles.quizExplanation}`}>
+                          <span className={`font-semibold ${themeStyles.quizExplanationBold}`}>Passage Note: </span>
                           {q.explanation}
                         </p>
                       )}
@@ -1567,12 +1861,12 @@ export function LessonReader({
                 })}
 
                 {quizCompleted && (
-                  <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between shadow-2xs">
+                  <div className={`rounded-2xl border p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between shadow-2xs ${themeStyles.quizCard}`}>
                     <div className="space-y-1">
-                      <p className="font-display text-lg font-bold text-[#2D3B22]">
+                      <p className={`font-display text-lg font-bold ${themeStyles.quizSummaryTitle}`}>
                         Score: {correctCount} / {quizQuestions.length} Correct
                       </p>
-                      <p className="text-xs text-[#5A6552]">
+                      <p className={`text-xs ${themeStyles.hintText}`}>
                         {correctCount === quizQuestions.length
                           ? 'ممتاز! Excellent comprehension of the Arabic passage. Recorded to reading history.'
                           : 'جيد جداً! Review the highlighted passage notes above and try again anytime.'}

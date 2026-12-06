@@ -65,6 +65,12 @@ export function isAdminUser(user: AuthUser | null | undefined): boolean {
   return user.role === 'admin' || isPrimaryOwnerEmail(user.email);
 }
 
+export function canEditLessons(user: AuthUser | null | undefined): boolean {
+  if (!user || user.isGuest) return false;
+  const effectiveRole = resolveAccountRole(user.email || '', user.role);
+  return effectiveRole === 'admin' || effectiveRole === 'moderator';
+}
+
 function generateSalt(): string {
   if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
     const bytes = new Uint8Array(16);

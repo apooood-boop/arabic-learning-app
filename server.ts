@@ -22,12 +22,14 @@ import type {
 } from './src/types/arabic.ts';
 import {
   applySmartPartialTashkeel,
+  formatAiSmartPartialTashkeel,
   formatMinimalArabicRoot,
   formatTimestamp,
   inferArabicWordType,
   normalizeArabicWord,
   parsePastedTranscriptSegments,
   sanitizeArabicForSpeech,
+  sanitizeArabicTashkeel,
   stripFinalIrabForSpeech,
   stripTashkeel,
 } from './src/utils/arabic.ts';
@@ -988,21 +990,108 @@ app.post('/api/lesson/youtube-captions', async (req, res) => {
   });
 });
 
+const SMART_TASHKEEL_SYSTEM_INSTRUCTION =
+  'You are an authoritative Modern Standard Arabic (الفصحى) grammarian, morphologist, and textbook editor. Apply syntactically accurate Smart Partial Tashkeel (التشكيل الجزئي الذكي) strictly anchored to valid Arabic letters according to full-sentence grammatical analysis without changing, adding, deleting, or reordering any words, punctuation marks, numbers, spaces, or line breaks.';
+
+function buildSmartPartialTashkeelPrompt(params: {
+  passage: string;
+  targetLevel: string;
+  includeDescription?: boolean;
+}): string {
+  return `Apply syntactically and morphologically accurate Smart Partial Tashkeel (التشكيل الجزئي الذكي) to the following Arabic passage for a ${params.targetLevel} learner.
+
+Arabic Text:
+"""
+${params.passage}
+"""
+
+Mandatory Grammatical & Morphological Rules (الضبط النحوي والصرفي الدقيق):
+1. Analyze the COMPLETE sentence and clause context before marking any word ending (حركة الإعراب):
+   - المبتدأ والخبر والفاعل ونائب الفاعل: mark with accurate nominative endings (الرفع، مثل: الصّورةُ الغالبةُ).
+   - التبعية (النعت والعطف والتوكيد والبدل): strictly match the case ending of the word they follow (مثل: الصّورةُ الغالبةُ، في المركزِ الثّقافيِّ).
+   - النواصب والجوازم: mark present verbs after (أنْ، لنْ، كيْ، حتّى) as subjunctive mansub (فتحة، مثل: أنْ يعبأَ، لنْ يتأخّرَ)، and after (لمْ، لمّا، لا النّاهية) as jussive majzum (سكون أو حذف حرف العلّة/النّون).
+   - الإضافة وحروف الجر: mark every مضاف إليه and مجرور بحرف الجر accurately in the genitive (الجرّ، مثل: إيقاعِ التّصديقِ، في الصّباحِ الباكرِ).
+   - النواسخ والمفاعيل والحال والتمييز: accurately distinguish اسم إنّ المنصوب، خبر كان المنصوب، المفعول به المنصوب، جمع المؤنّث السّالم المنصوب بالكسرة، والممنوع من الصّرف.
+   - Tanwin Fath placement: place ً on the consonant BEFORE trailing Alef/Alef Maqsura (مثل: كتابًا، مبكّرًا), never on Alef itself.
+2. Morphology & Partial Style (التشكيل الجزئي الواضح غير المزدحم):
+   - Add essential Shaddah (الشّدّة) on doubled letters, sun letters after الـ (الشّمسُ، التّصديقِ), and nisba endings (ـيّ/ـيّة).
+   - Add essential Sukun on diphthongs (بيْت، يوْم، خيْر) and short particles (مِنْ، عَنْ، لَمْ، أَنْ، قَدْ).
+   - Keep internal disambiguation marks ONLY where ambiguity could occur (such as passive voice المبني للمجهول مثل كُتِبَ، أو ضمّ مضارع الرّباعي مثل يُعلِّمُ، أو اسم الفاعل مُدرِّسٌ) and leave clear internal letters uncluttered.
+3. Strict Text & Character Integrity (حفظ النص ومنع التشكيل على المسافات وعلامات الترقيم):
+   - Preserve EVERY Arabic word, spelling, hamza (أ إ آ ؤ ئ ء), punctuation mark (، ؛ ؟ . : ! « » -), number, space, double space, and line break verbatim.
+   - NEVER place any diacritic mark on whitespace, newlines, punctuation (، ؛ ؟ . : !), digits, tatweel, or at the beginning of a line/sentence. Every diacritic must attach strictly to a valid Arabic base letter.
+   - Do not guess uncertain marks—only mark words with clear grammatical justification.${
+     params.includeDescription
+       ? '\n4. Also provide descriptionEn: a concise 1-sentence English summary of the passage.'
+       : ''
+   }`;
+}
+
+function splitArabicTextIntoBalancedChunks(text: string, maxChunkChars = 2200): string[] {
+  if (text.length <= maxChunkChars) return [text];
+
+  const blocks = text.split(/(\n\s*\n)/);
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const block of blocks) {
+    if ((current + block).length <= maxChunkChars) {
+      current += block;
+    } else {
+      if (current) chunks.push(current);
+      if (block.length <= maxChunkChars) {
+        current = block;
+      } else {
+        // Long single paragraph: split cleanly at sentence boundaries without losing separators
+        const sentences = block.split(/(?<=[.؟!؛\n])\s+/);
+        let subChunk = '';
+        for (const sent of sentences) {
+          const candidate = subChunk ? `${subChunk} ${sent}` : sent;
+          if (candidate.length <= maxChunkChars) {
+            subChunk = candidate;
+          } else {
+            if (subChunk) chunks.push(subChunk);
+            subChunk = sent;
+          }
+        }
+        if (subChunk) chunks.push(subChunk);
+        current = '';
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.filter((c) => c.length > 0);
+}
+
 app.post('/api/lesson/process', async (req, res) => {
-  const { contentType, title, level, textAr, youtubeUrl } = req.body as {
+  const { contentType, title, level, textAr, youtubeUrl, apiKey: clientApiKey } = req.body as {
     contentType?: 'text' | 'video';
     title?: string;
     subtitle?: string;
     level?: string;
     textAr?: string;
     youtubeUrl?: string;
+    apiKey?: string;
   };
 
   const cleanTitle = title?.trim() || '';
-  const cleanText = textAr?.trim() || '';
+  const rawText = typeof textAr === 'string' ? textAr : '';
+  const cleanText = rawText.trim();
   const cleanUrl = youtubeUrl?.trim() || '';
   const targetLevel = level || 'intermediate';
-  const apiKey = getConfiguredApiKey();
+  const usingClientOverride = Boolean(
+    clientApiKey && clientApiKey.trim() && clientApiKey.trim() !== 'MY_GEMINI_API_KEY'
+  );
+  const apiKey = usingClientOverride ? clientApiKey!.trim() : getConfiguredApiKey();
+
+  const lessonTextModels = [
+    'gemini-4-hydrogen',
+    ...SERVER_TEXT_MODEL_FALLBACK_ORDER,
+  ].filter((m) => usingClientOverride || !serverUnavailableGeminiModels.has(m));
+  const activeModels =
+    lessonTextModels.length > 0
+      ? lessonTextModels
+      : ['gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
   if (contentType === 'video') {
     if (!cleanUrl || !extractYouTubeVideoId(cleanUrl)) {
@@ -1046,49 +1135,59 @@ ${numberedInput}
 
 Rules:
 - Return EXACTLY ${batch.length} items in "items" matching the exact order above.
-- ${pastedHasArabic ? 'Keep the original Arabic words intact; lightly normalize punctuation and apply Smart Partial Tashkeel (التشكيل الجزئي الذكي: vowelize final letters, essential Shaddah, and critical Sukun).' : `Translate each segment faithfully into natural Modern Standard Arabic (${targetLevel} level) and apply Smart Partial Tashkeel.`}
+- ${pastedHasArabic ? 'Keep the original Arabic words, punctuation, and spacing intact; apply syntactically accurate Smart Partial Tashkeel (الإعراب الصحيح لأواخر الكلمات حسب السياق، النواصب والجوازم، الإضافة، التبعية، الشّدّة والسكون). NEVER place diacritics on spaces or punctuation marks.' : `Translate each segment faithfully into natural Modern Standard Arabic (${targetLevel} level) and apply syntactically accurate Smart Partial Tashkeel.`}
 ${batchIdx === 0 ? '- Also provide descriptionEn: a concise 1-sentence English summary.' : ''}`;
 
-              const timeoutPromise = new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('TIMEOUT_UPSTREAM')), 8500)
-              );
+              for (const modelName of activeModels) {
+                try {
+                  const timeoutPromise = new Promise<never>((_, reject) =>
+                    setTimeout(() => reject(new Error('TIMEOUT_UPSTREAM')), 16000)
+                  );
 
-              const response = await Promise.race([
-                ai.models.generateContent({
-                  model: 'gemini-3.1-flash-lite',
-                  contents: prompt,
-                  config: {
-                    thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-                    systemInstruction:
-                      'You are an Arabic editor. Format pasted transcripts faithfully with Smart Partial Tashkeel without inventing or adding unstated dialogue.',
-                    responseMimeType: 'application/json',
-                    responseSchema: {
-                      type: Type.OBJECT,
-                      properties: {
-                        items: {
-                          type: Type.ARRAY,
-                          items: {
-                            type: Type.OBJECT,
-                            properties: {
-                              textAr: { type: Type.STRING },
+                  const response = await Promise.race([
+                    ai.models.generateContent({
+                      model: modelName,
+                      contents: prompt,
+                      config: {
+                        systemInstruction: SMART_TASHKEEL_SYSTEM_INSTRUCTION,
+                        responseMimeType: 'application/json',
+                        responseSchema: {
+                          type: Type.OBJECT,
+                          properties: {
+                            items: {
+                              type: Type.ARRAY,
+                              items: {
+                                type: Type.OBJECT,
+                                properties: {
+                                  textAr: { type: Type.STRING },
+                                },
+                                required: ['textAr'],
+                              },
                             },
-                            required: ['textAr'],
+                            descriptionEn: { type: Type.STRING },
                           },
+                          required: ['items'],
                         },
-                        descriptionEn: { type: Type.STRING },
                       },
-                      required: ['items'],
-                    },
-                  },
-                }),
-                timeoutPromise,
-              ]);
+                    }),
+                    timeoutPromise,
+                  ]);
 
-              const parsed = JSON.parse((response?.text ?? '').trim()) as {
-                items?: Array<{ textAr: string }>;
-                descriptionEn?: string;
-              };
-              return { offset, batch, parsed };
+                  const raw = (response?.text ?? '').trim();
+                  if (!raw) continue;
+                  const parsed = JSON.parse(raw) as {
+                    items?: Array<{ textAr: string }>;
+                    descriptionEn?: string;
+                  };
+                  return { offset, batch, parsed };
+                } catch (modelErr) {
+                  const msg = modelErr instanceof Error ? modelErr.message : String(modelErr);
+                  if (/404|not found/i.test(msg) && !usingClientOverride) {
+                    serverUnavailableGeminiModels.add(modelName);
+                  }
+                }
+              }
+              return { offset, batch, parsed: {} as { items?: Array<{ textAr: string }>; descriptionEn?: string } };
             })
           );
 
@@ -1099,13 +1198,15 @@ ${batchIdx === 0 ? '- Also provide descriptionEn: a concise 1-sentence English s
               description = resBatch.parsed.descriptionEn.trim();
             }
             if (Array.isArray(resBatch.parsed.items)) {
-              resBatch.batch.forEach((_seg, idxInBatch) => {
+              resBatch.batch.forEach((origSeg, idxInBatch) => {
                 const aiText = resBatch.parsed.items?.[idxInBatch]?.textAr?.trim();
                 if (aiText) {
                   anySuccess = true;
                   updated[resBatch.offset + idxInBatch] = {
                     ...updated[resBatch.offset + idxInBatch],
-                    textAr: applySmartPartialTashkeel(aiText),
+                    textAr: pastedHasArabic
+                      ? formatAiSmartPartialTashkeel(origSeg.textAr, aiText)
+                      : sanitizeArabicTashkeel(applySmartPartialTashkeel(aiText)),
                   };
                 }
               });
@@ -1169,50 +1270,60 @@ ${numberedInput}
 
 Rules:
 - Return EXACTLY ${batch.length} items in the "items" array matching the exact order and indices above.
-- For each segment: if the input is English or non-Arabic, translate it faithfully into natural Modern Standard Arabic (${targetLevel} level); if already Arabic, clean punctuation lightly without altering meaning.
-- Apply Smart Partial Tashkeel (التشكيل الجزئي الذكي): vowelize final case/verb endings, essential Shaddah, and critical Sukun.
+- For each segment: if the input is English or non-Arabic, translate it faithfully into natural Modern Standard Arabic (${targetLevel} level); if already Arabic, preserve words and punctuation cleanly.
+- Apply syntactically accurate Smart Partial Tashkeel (الإعراب الصحيح لأواخر الكلمات حسب السياق، الشّدّة، والسكون). NEVER place diacritics on spaces or punctuation.
 ${batchIdx === 0 ? '- Also include descriptionEn: a concise 1-sentence English summary of the full video.' : ''}`;
 
-              const timeoutPromise = new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('TIMEOUT_UPSTREAM')), 8500)
-              );
+              for (const modelName of activeModels) {
+                try {
+                  const timeoutPromise = new Promise<never>((_, reject) =>
+                    setTimeout(() => reject(new Error('TIMEOUT_UPSTREAM')), 16000)
+                  );
 
-              const response = await Promise.race([
-                ai.models.generateContent({
-                  model: 'gemini-3.1-flash-lite',
-                  contents: prompt,
-                  config: {
-                    thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-                    systemInstruction:
-                      'You are an Arabic curriculum editor. Preserve 1-to-1 segment correspondence and format every segment with Smart Partial Tashkeel.',
-                    responseMimeType: 'application/json',
-                    responseSchema: {
-                      type: Type.OBJECT,
-                      properties: {
-                        items: {
-                          type: Type.ARRAY,
-                          items: {
-                            type: Type.OBJECT,
-                            properties: {
-                              textAr: { type: Type.STRING },
+                  const response = await Promise.race([
+                    ai.models.generateContent({
+                      model: modelName,
+                      contents: prompt,
+                      config: {
+                        systemInstruction: SMART_TASHKEEL_SYSTEM_INSTRUCTION,
+                        responseMimeType: 'application/json',
+                        responseSchema: {
+                          type: Type.OBJECT,
+                          properties: {
+                            items: {
+                              type: Type.ARRAY,
+                              items: {
+                                type: Type.OBJECT,
+                                properties: {
+                                  textAr: { type: Type.STRING },
+                                },
+                                required: ['textAr'],
+                              },
                             },
-                            required: ['textAr'],
+                            descriptionEn: { type: Type.STRING },
                           },
+                          required: ['items'],
                         },
-                        descriptionEn: { type: Type.STRING },
                       },
-                      required: ['items'],
-                    },
-                  },
-                }),
-                timeoutPromise,
-              ]);
+                    }),
+                    timeoutPromise,
+                  ]);
 
-              const parsed = JSON.parse((response?.text ?? '').trim()) as {
-                items?: Array<{ textAr: string }>;
-                descriptionEn?: string;
-              };
-              return { offset, batch, parsed };
+                  const raw = (response?.text ?? '').trim();
+                  if (!raw) continue;
+                  const parsed = JSON.parse(raw) as {
+                    items?: Array<{ textAr: string }>;
+                    descriptionEn?: string;
+                  };
+                  return { offset, batch, parsed };
+                } catch (modelErr) {
+                  const msg = modelErr instanceof Error ? modelErr.message : String(modelErr);
+                  if (/404|not found/i.test(msg) && !usingClientOverride) {
+                    serverUnavailableGeminiModels.add(modelName);
+                  }
+                }
+              }
+              return { offset, batch, parsed: {} as { items?: Array<{ textAr: string }>; descriptionEn?: string } };
             })
           );
 
@@ -1223,13 +1334,15 @@ ${batchIdx === 0 ? '- Also include descriptionEn: a concise 1-sentence English s
               description = resBatch.parsed.descriptionEn.trim();
             }
             if (Array.isArray(resBatch.parsed.items)) {
-              resBatch.batch.forEach((_seg, idxInBatch) => {
+              resBatch.batch.forEach((origSeg, idxInBatch) => {
                 const aiText = resBatch.parsed.items?.[idxInBatch]?.textAr?.trim();
                 if (aiText) {
                   anySuccess = true;
                   updated[resBatch.offset + idxInBatch] = {
                     ...updated[resBatch.offset + idxInBatch],
-                    textAr: applySmartPartialTashkeel(aiText),
+                    textAr: isArabicCaptions
+                      ? formatAiSmartPartialTashkeel(origSeg.text, aiText)
+                      : sanitizeArabicTashkeel(applySmartPartialTashkeel(aiText)),
                   };
                 }
               });
@@ -1269,7 +1382,7 @@ ${batchIdx === 0 ? '- Also include descriptionEn: a concise 1-sentence English s
     });
   }
 
-  // Written Text lesson: apply Smart Partial Tashkeel via Gemini AI + internal formatter
+  // Written Text lesson: apply grammatical Smart Partial Tashkeel via Gemini AI + strict alignment & sanitization
   if (!cleanText) {
     return res.status(400).json({ error: 'Arabic reading text content is required.' });
   }
@@ -1277,64 +1390,94 @@ ${batchIdx === 0 ? '- Also include descriptionEn: a concise 1-sentence English s
   if (apiKey) {
     try {
       const ai = createServerGeminiClient(apiKey);
+      const chunks = splitArabicTextIntoBalancedChunks(cleanText, 2200);
+      let description = '';
+      let anyAiChunkSucceeded = false;
 
-      const prompt = `Apply Smart Partial Tashkeel (التشكيل الجزئي الذكي) to the following Arabic reading passage for a ${targetLevel} learner without changing any words or meaning.
+      const formattedChunks: string[] = [];
 
-Arabic Text:
-"""
-${cleanText.slice(0, 4000)}
-"""
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        const isFirstChunk = i === 0;
+        const prompt = buildSmartPartialTashkeelPrompt({
+          passage: chunk,
+          targetLevel,
+          includeDescription: isFirstChunk,
+        });
 
-Smart Partial Tashkeel Rules:
-- Vowelize final letters of words (حركة الإعراب / التنوين) accurately based on Arabic grammar.
-- Keep essential Shaddah (الشدة) and critical Sukun on diphthongs (e.g., بيْت، يوْم) and final silent endings.
-- Leave unproblematic middle letters clean and uncluttered like a modern Arabic textbook.
-- Preserve paragraph breaks.
-- Also provide a concise 1-sentence English description summarizing the passage.`;
+        const responseSchema = isFirstChunk
+          ? {
+              type: Type.OBJECT,
+              properties: {
+                formattedTextAr: { type: Type.STRING },
+                descriptionEn: { type: Type.STRING },
+              },
+              required: ['formattedTextAr', 'descriptionEn'],
+            }
+          : {
+              type: Type.OBJECT,
+              properties: {
+                formattedTextAr: { type: Type.STRING },
+              },
+              required: ['formattedTextAr'],
+            };
 
-      const responseSchema = {
-        type: Type.OBJECT,
-        properties: {
-          formattedTextAr: { type: Type.STRING },
-          descriptionEn: { type: Type.STRING },
-        },
-        required: ['formattedTextAr', 'descriptionEn'],
-      };
+        let chunkFormatted: string | null = null;
+        for (const modelName of activeModels) {
+          try {
+            const timeoutPromise = new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('TIMEOUT_UPSTREAM')), 24000)
+            );
 
-      const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('TIMEOUT_UPSTREAM')), 5500)
-      );
+            const response = await Promise.race([
+              ai.models.generateContent({
+                model: modelName,
+                contents: prompt,
+                config: {
+                  systemInstruction: SMART_TASHKEEL_SYSTEM_INSTRUCTION,
+                  responseMimeType: 'application/json',
+                  responseSchema,
+                },
+              }),
+              timeoutPromise,
+            ]);
 
-      const response = await Promise.race([
-        ai.models.generateContent({
-          model: 'gemini-3.1-flash-lite',
-          contents: prompt,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-            systemInstruction:
-              'You are an Arabic grammarian and textbook editor. Apply accurate Smart Partial Tashkeel (التشكيل الجزئي الذكي) to Arabic texts without altering words.',
-            responseMimeType: 'application/json',
-            responseSchema,
-          },
-        }),
-        timeoutPromise,
-      ]);
-
-      const rawJson = (response?.text ?? '').trim();
-      if (rawJson) {
-        const parsed = JSON.parse(rawJson) as {
-          formattedTextAr?: string;
-          descriptionEn?: string;
-        };
-        if (parsed.formattedTextAr?.trim()) {
-          return res.json({
-            formattedTextAr: applySmartPartialTashkeel(parsed.formattedTextAr.trim()),
-            description:
-              parsed.descriptionEn?.trim() ||
-              'Reading passage formatted with Smart Partial Tashkeel for interactive word lookup.',
-            source: 'gemini',
-          });
+            const rawJson = (response?.text ?? '').trim();
+            if (!rawJson) continue;
+            const parsed = JSON.parse(rawJson) as {
+              formattedTextAr?: string;
+              descriptionEn?: string;
+            };
+            if (parsed.formattedTextAr?.trim()) {
+              chunkFormatted = formatAiSmartPartialTashkeel(
+                chunk,
+                parsed.formattedTextAr
+              );
+              if (isFirstChunk && parsed.descriptionEn?.trim()) {
+                description = parsed.descriptionEn.trim();
+              }
+              anyAiChunkSucceeded = true;
+              break;
+            }
+          } catch (modelErr) {
+            const msg = modelErr instanceof Error ? modelErr.message : String(modelErr);
+            if (/404|not found/i.test(msg) && !usingClientOverride) {
+              serverUnavailableGeminiModels.add(modelName);
+            }
+          }
         }
+
+        formattedChunks.push(chunkFormatted ?? applySmartPartialTashkeel(chunk));
+      }
+
+      if (anyAiChunkSucceeded) {
+        return res.json({
+          formattedTextAr: sanitizeArabicTashkeel(formattedChunks.join('')),
+          description:
+            description ||
+            'Reading passage formatted with Smart Partial Tashkeel for interactive word lookup.',
+          source: 'gemini',
+        });
       }
     } catch {
       // Fall through to deterministic Smart Partial Tashkeel formatter
@@ -1342,7 +1485,7 @@ Smart Partial Tashkeel Rules:
   }
 
   return res.json({
-    formattedTextAr: applySmartPartialTashkeel(cleanText),
+    formattedTextAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(cleanText)),
     description: 'Reading passage formatted with Smart Partial Tashkeel for interactive word lookup.',
     source: 'fallback',
   });

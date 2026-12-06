@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUpDown,
   Bell,
   BookOpen,
   Check,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   Download,
   Eye,
@@ -39,12 +39,14 @@ import {
   AuthUser,
   NoteContextTag,
   PracticeStatus,
+  ProficiencyLevel,
   SrsRating,
   VocabCard,
   WordAnalysis,
 } from '../types/arabic';
 import {
   applySmartPartialTashkeel,
+  LEVEL_LABELS,
   speakArabic,
   stripTashkeel,
   unlockArabicAudioContext,
@@ -74,25 +76,20 @@ import {
   sanitizeVocabularySubState,
   validateVocabularySubStateForData,
   VocabularySubState,
+  VocabSortMode,
   VocabSrsScope,
 } from '../utils/navigationState';
+import { AddVocabCardModal } from './AddVocabCardModal';
 import { EditVocabCardModal } from './EditVocabCardModal';
 import { Flashcard3D } from './Flashcard3D';
 import { PracticeMode, PracticeScope } from './PracticeMode';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
-import { computeSrsMastery, SrsMasteryRing } from './SrsMasteryRing';
+import { computeSrsMastery, SrsMasteryRing, VocabStatusBadge } from './SrsMasteryRing';
 import { QuizMode, SpeedMatchGame } from './VocabGames';
+import { VocabSortDropdown } from './VocabSortDropdown';
 
 type VocabStudyMode = 'cards' | 'srs' | 'quiz' | 'match';
 type CardsViewMode = 'grid' | 'focus';
-type VocabSortOption = 'newest' | 'oldest' | 'hardest' | 'due_soon';
-
-const SORT_OPTION_LABELS: Record<VocabSortOption, { ar: string; en: string }> = {
-  newest: { ar: 'الأحدث', en: 'Newest' },
-  oldest: { ar: 'الأقدم', en: 'Oldest' },
-  hardest: { ar: 'الأصعب / الأقل إتقاناً', en: 'Hardest / Lowest Mastery' },
-  due_soon: { ar: 'الأقرب للمراجعة', en: 'Due Soonest' },
-};
 
 function isSameVocabSubState(a: VocabularySubState, b: VocabularySubState): boolean {
   return (
@@ -109,6 +106,7 @@ interface VocabularyViewProps {
   speechRate: number;
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   currentUser?: AuthUser | null;
+  selectedLevel?: ProficiencyLevel;
   analysisCache?: Record<string, WordAnalysis>;
   initialScope?: PracticeScope;
   scopeRequestSeq?: number;
@@ -116,12 +114,17 @@ interface VocabularyViewProps {
   persistedState?: Partial<VocabularySubState>;
   onPersistedStateChange?: (next: VocabularySubState) => void;
   onUpdateStatus: (id: string, status: PracticeStatus) => void;
+  onBatchUpdateStatus?: (ids: string[], status: PracticeStatus) => void | Promise<void>;
   onToggleDifficult?: (id: string) => void;
   onRateSrs?: (id: string, rating: SrsRating) => void;
+  onAddCard?: (newCard: VocabCard) => void | Promise<void>;
   onEditCard?: (updatedCard: VocabCard, previousCard: VocabCard) => void;
   onCardsRepaired?: (nextCards: VocabCard[]) => void;
   onAnalysisCacheRepaired?: (nextCache: Record<string, WordAnalysis>) => void;
   onDeleteCard: (id: string) => void;
+  onBatchDeleteCards?: (
+    ids: string[]
+  ) => Promise<{ ok: boolean; error?: string } | void> | { ok: boolean; error?: string } | void;
   onGoToLessons: () => void;
   onRecordReview: () => void;
   notesCount?: number;
@@ -133,6 +136,7 @@ export function VocabularyView({
   speechRate,
   onChangeSpeechRate,
   currentUser = null,
+  selectedLevel = 'intermediate',
   analysisCache,
   initialScope = 'all',
   scopeRequestSeq = 0,
@@ -140,12 +144,15 @@ export function VocabularyView({
   persistedState,
   onPersistedStateChange,
   onUpdateStatus,
+  onBatchUpdateStatus,
   onToggleDifficult,
   onRateSrs,
+  onAddCard,
   onEditCard,
   onCardsRepaired,
   onAnalysisCacheRepaired,
   onDeleteCard,
+  onBatchDeleteCards,
   onGoToLessons,
   onRecordReview,
   notesCount = 0,
@@ -177,16 +184,19 @@ export function VocabularyView({
   );
   const [srsScope, setSrsScope] = useState<VocabSrsScope>(initialResolvedRef.current.srsScope);
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<VocabSortOption>(initialResolvedRef.current.sortBy);
-  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [sortBy, setSortBy] = useState<VocabSortMode>(initialResolvedRef.current.sortBy);
   const [tagFilterMenuOpen, setTagFilterMenuOpen] = useState(false);
   const [tagPopoverCardId, setTagPopoverCardId] = useState<string | null>(null);
   const [quickTagInput, setQuickTagInput] = useState('');
   const [query, setQuery] = useState('');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportedFormat, setExportedFormat] = useState<'csv' | 'json' | null>(null);
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<VocabCard | null>(null);
   const [deletingCardId, setDeletingCardId] = useState<string | null>(null);
+  const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
+  const [batchActionLoading, setBatchActionLoading] = useState<'learn' | 'delete' | null>(null);
+  const [batchActionError, setBatchActionError] = useState<string | null>(null);
 
   // Compact Airy Grid: track expanded example drawer, flipped translation visibility, & audio state
   const [expandedGridCardId, setExpandedGridCardId] = useState<string | null>(null);
@@ -208,7 +218,6 @@ export function VocabularyView({
   const [slideKey, setSlideKey] = useState(0);
 
   const exportMenuRef = useRef<HTMLDivElement>(null);
-  const sortMenuRef = useRef<HTMLDivElement>(null);
   const tagFilterMenuRef = useRef<HTMLDivElement>(null);
   const tagPopoverRef = useRef<HTMLDivElement>(null);
   const prevReqSeqRef = useRef(scopeRequestSeq);
@@ -295,14 +304,11 @@ export function VocabularyView({
   }, [filter, onPersistedStateChange, sortBy, srsScope, studyMode, viewMode]);
 
   useEffect(() => {
-    if (!exportMenuOpen && !sortMenuOpen && !tagFilterMenuOpen && !tagPopoverCardId) return;
+    if (!exportMenuOpen && !tagFilterMenuOpen && !tagPopoverCardId) return;
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as Node;
       if (exportMenuOpen && exportMenuRef.current && !exportMenuRef.current.contains(target)) {
         setExportMenuOpen(false);
-      }
-      if (sortMenuOpen && sortMenuRef.current && !sortMenuRef.current.contains(target)) {
-        setSortMenuOpen(false);
       }
       if (
         tagFilterMenuOpen &&
@@ -319,7 +325,6 @@ export function VocabularyView({
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setExportMenuOpen(false);
-        setSortMenuOpen(false);
         setTagFilterMenuOpen(false);
         setTagPopoverCardId(null);
         setQuickTagInput('');
@@ -331,7 +336,7 @@ export function VocabularyView({
       window.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEscape);
     };
-  }, [exportMenuOpen, sortMenuOpen, tagFilterMenuOpen, tagPopoverCardId]);
+  }, [exportMenuOpen, tagFilterMenuOpen, tagPopoverCardId]);
 
   const handleExport = (format: 'csv' | 'json') => {
     if (cards.length === 0) return;
@@ -492,7 +497,6 @@ export function VocabularyView({
     setSelectedTagFilter('all');
     setQuery('');
     setSortBy('newest');
-    setSortMenuOpen(false);
     setTagFilterMenuOpen(false);
   }, []);
 
@@ -545,6 +549,33 @@ export function VocabularyView({
       sorted.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     } else if (sortBy === 'oldest') {
       sorted.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    } else if (sortBy === 'alphabetical_ar') {
+      const normalizeForArabicSort = (card: VocabCard) =>
+        stripTashkeel(card.wordWithTashkeel || card.word || '')
+          .replace(/[\u0640\s]+/g, ' ')
+          .trim();
+      sorted.sort((a, b) => {
+        const cmp = normalizeForArabicSort(a).localeCompare(
+          normalizeForArabicSort(b),
+          'ar',
+          { sensitivity: 'base' }
+        );
+        if (cmp !== 0) return cmp;
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+    } else if (sortBy === 'proficiency_level') {
+      const LEVEL_RANK: Record<string, number> = {
+        beginner: 0,
+        intermediate: 1,
+        advanced: 2,
+      };
+      const getLevelRank = (card: VocabCard) =>
+        card.level && card.level in LEVEL_RANK ? LEVEL_RANK[card.level] : 3;
+      sorted.sort((a, b) => {
+        const levelDiff = getLevelRank(a) - getLevelRank(b);
+        if (levelDiff !== 0) return levelDiff;
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
     } else if (sortBy === 'hardest') {
       sorted.sort((a, b) => {
         const aHard = a.srsRating === 'hard' ? 0 : 1;
@@ -588,6 +619,118 @@ export function VocabularyView({
     setFocusFlipped(false);
   }, [filteredCards.length, focusIndex]);
 
+  // Keep selectedCardIds pruned to cards that still exist in the deck
+  useEffect(() => {
+    setSelectedCardIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(cards.map((c) => c.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [cards]);
+
+  const allVisibleSelected =
+    filteredCards.length > 0 &&
+    filteredCards.every((card) => selectedCardIds.has(card.id));
+
+  const toggleCardSelection = useCallback((cardId: string) => {
+    setBatchActionError(null);
+    setSelectedCardIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(cardId)) {
+        next.delete(cardId);
+      } else {
+        next.add(cardId);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleSelectAllVisible = useCallback(() => {
+    setBatchActionError(null);
+    setSelectedCardIds((prev) => {
+      const next = new Set(prev);
+      const currentlyAllVisible =
+        filteredCards.length > 0 && filteredCards.every((c) => prev.has(c.id));
+      if (currentlyAllVisible) {
+        for (const c of filteredCards) {
+          next.delete(c.id);
+        }
+      } else {
+        for (const c of filteredCards) {
+          next.add(c.id);
+        }
+      }
+      return next;
+    });
+  }, [filteredCards]);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedCardIds(new Set());
+    setBatchActionError(null);
+  }, []);
+
+  const handleBatchMarkLearned = useCallback(async () => {
+    if (selectedCardIds.size === 0 || batchActionLoading !== null) return;
+    const ids = Array.from(selectedCardIds);
+    setBatchActionLoading('learn');
+    setBatchActionError(null);
+    try {
+      if (onBatchUpdateStatus) {
+        await Promise.resolve(onBatchUpdateStatus(ids, 'learned'));
+      } else {
+        for (const id of ids) {
+          onUpdateStatus(id, 'learned');
+        }
+      }
+      setSelectedCardIds(new Set());
+    } finally {
+      setBatchActionLoading(null);
+    }
+  }, [batchActionLoading, onBatchUpdateStatus, onUpdateStatus, selectedCardIds]);
+
+  const handleBatchDeleteSelected = useCallback(async () => {
+    if (selectedCardIds.size === 0 || batchActionLoading !== null) return;
+    const ids = Array.from(selectedCardIds);
+    stopAllAppAudio();
+    setGridAudioState(null);
+    setSpeakingTranslationId(null);
+    setBatchActionLoading('delete');
+    setBatchActionError(null);
+    try {
+      if (onBatchDeleteCards) {
+        const res = await Promise.resolve(onBatchDeleteCards(ids));
+        if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
+          setBatchActionError(
+            res.error || 'تعذر حذف البطاقات المحددة · Could not delete selected cards.'
+          );
+          return;
+        }
+      } else {
+        for (const id of ids) {
+          await Promise.resolve(onDeleteCard(id));
+        }
+      }
+      setSelectedCardIds(new Set());
+    } catch (err) {
+      setBatchActionError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر حذف البطاقات المحددة · Could not delete selected cards.'
+      );
+    } finally {
+      setBatchActionLoading(null);
+    }
+  }, [batchActionLoading, onBatchDeleteCards, onDeleteCard, selectedCardIds]);
+
   // Stop any playing audio when switching study mode, card view mode, or opening the card editor
   useEffect(() => {
     stopAllAppAudio();
@@ -618,6 +761,7 @@ export function VocabularyView({
       if (
         hasSystemModifierKey(e) ||
         isEditableKeyboardTarget(e.target) ||
+        isAddModalOpen ||
         editingCard !== null ||
         tagPopoverCardId !== null ||
         hasActiveModalDialog()
@@ -640,6 +784,7 @@ export function VocabularyView({
     filteredCards.length,
     focusIndex,
     jumpToFocusCard,
+    isAddModalOpen,
     editingCard,
     tagPopoverCardId,
   ]);
@@ -791,6 +936,20 @@ export function VocabularyView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onAddCard && (
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllAppAudio();
+                  setIsAddModalOpen(true);
+                }}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-3.5 py-2 text-xs font-bold text-[#1F2718] shadow-xs hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
+              >
+                <Plus className="h-4 w-4 text-[#1F2718]" aria-hidden="true" />
+                <span className="font-arabic-cairo">إضافة كلمة</span>
+              </button>
+            )}
+
             {onOpenNotes && (
               <button
                 type="button"
@@ -928,13 +1087,28 @@ export function VocabularyView({
             <span className="font-semibold text-[#1F2718]">Add to My Vocabulary</span> to build
             contextual flashcards, SRS decks, quizzes, and speed match games.
           </p>
-          <button
-            type="button"
-            onClick={onGoToLessons}
-            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] transition-colors cursor-pointer"
-          >
-            <span>Browse Arabic Lessons</span>
-          </button>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {onAddCard && (
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllAppAudio();
+                  setIsAddModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-5 py-2.5 text-sm font-bold text-[#1F2718] shadow-xs hover:brightness-105 transition-all cursor-pointer"
+              >
+                <Plus className="h-4 w-4 text-[#1F2718]" aria-hidden="true" />
+                <span className="font-arabic-cairo">إضافة كلمة · New Card</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onGoToLessons}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] transition-colors cursor-pointer"
+            >
+              <span>Browse Arabic Lessons</span>
+            </button>
+          </div>
         </div>
       ) : (
         <>
@@ -1071,93 +1245,52 @@ export function VocabularyView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    {/* Sort Dropdown */}
-                    <div className="relative" ref={sortMenuRef}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSortMenuOpen((prev) => !prev);
-                          setTagFilterMenuOpen(false);
-                        }}
-                        aria-expanded={sortMenuOpen}
-                        aria-haspopup="listbox"
-                        aria-label="Sort vocabulary cards"
-                        className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap cursor-pointer ${
-                          sortBy !== 'newest'
-                            ? 'border-[#3B4D2B] bg-[#2D3B22] text-white hover:bg-[#3B4D2B]'
-                            : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
+                    {/* Quick Filter Toggle: All Cards vs Needs Review Only */}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={filter === 'needs_review'}
+                      aria-label="Show only cards needing review"
+                      onClick={() =>
+                        setFilter((prev) =>
+                          prev === 'needs_review' ? 'all' : 'needs_review'
+                        )
+                      }
+                      title={
+                        filter === 'needs_review'
+                          ? 'Showing Needs Review cards only — click to show all cards'
+                          : 'Switch to show only cards that still need review'
+                      }
+                      className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs transition-all whitespace-nowrap cursor-pointer ${
+                        filter === 'needs_review'
+                          ? 'border-[#B68419] bg-gradient-to-r from-[#D4A338] to-[#E8B948] text-[#1F2718]'
+                          : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                          filter === 'needs_review' ? 'bg-[#2D3B22]' : 'bg-[#DCE5D3]'
                         }`}
                       >
-                        <ArrowUpDown
-                          className={`h-3.5 w-3.5 shrink-0 ${
-                            sortBy !== 'newest' ? 'text-[#FACC15]' : 'text-[#9A6F14]'
+                        <span
+                          className={`inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+                            filter === 'needs_review' ? 'translate-x-3.5' : 'translate-x-0.5'
                           }`}
-                          aria-hidden="true"
                         />
-                        <span className="font-arabic-cairo">ترتيب:</span>
-                        <span className="font-arabic-cairo font-bold">
-                          {SORT_OPTION_LABELS[sortBy].ar}
-                        </span>
-                        <ChevronDown
-                          className={`h-3.5 w-3.5 transition-transform ${
-                            sortMenuOpen ? 'rotate-180' : ''
-                          } ${sortBy !== 'newest' ? 'text-[#FEF08A]' : 'text-[#5A6552]'}`}
-                          aria-hidden="true"
-                        />
-                      </button>
+                      </span>
+                      <span className="font-arabic-cairo">تحتاج مراجعة</span>
+                      <span className="font-semibold">
+                        Needs Review ({reviewCount})
+                      </span>
+                    </button>
 
-                      {sortMenuOpen && (
-                        <div
-                          role="listbox"
-                          aria-label="Sort options"
-                          className="animate-popover-in absolute left-0 sm:right-0 sm:left-auto top-11 z-30 w-64 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl space-y-1"
-                        >
-                          <div className="px-2.5 py-1">
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6552]">
-                              ترتيب البطاقات · Sort By
-                            </span>
-                          </div>
-                          {(Object.keys(SORT_OPTION_LABELS) as VocabSortOption[]).map((optionKey) => {
-                            const isSelected = sortBy === optionKey;
-                            const label = SORT_OPTION_LABELS[optionKey];
-                            return (
-                              <button
-                                key={optionKey}
-                                type="button"
-                                role="option"
-                                aria-selected={isSelected}
-                                onClick={() => {
-                                  setSortBy(optionKey);
-                                  setSortMenuOpen(false);
-                                }}
-                                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                                  isSelected
-                                    ? 'bg-[#2D3B22] text-white'
-                                    : 'text-[#1F2718] hover:bg-[#EEF2E9]'
-                                }`}
-                              >
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <Check
-                                    className={`h-3.5 w-3.5 shrink-0 ${
-                                      isSelected ? 'text-[#FACC15]' : 'opacity-0'
-                                    }`}
-                                    aria-hidden="true"
-                                  />
-                                  <span className="font-arabic-cairo truncate">{label.ar}</span>
-                                </span>
-                                <span
-                                  className={`text-[10px] shrink-0 ${
-                                    isSelected ? 'text-[#FEF08A]' : 'text-[#5A6552]'
-                                  }`}
-                                >
-                                  {label.en}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
+                    {/* Sort Dropdown */}
+                    <VocabSortDropdown
+                      value={sortBy}
+                      onChange={setSortBy}
+                      onBeforeOpen={() => setTagFilterMenuOpen(false)}
+                    />
 
                     {/* Filter by Tags Dropdown */}
                     <div className="relative" ref={tagFilterMenuRef}>
@@ -1165,7 +1298,6 @@ export function VocabularyView({
                         type="button"
                         onClick={() => {
                           setTagFilterMenuOpen((prev) => !prev);
-                          setSortMenuOpen(false);
                         }}
                         aria-expanded={tagFilterMenuOpen}
                         aria-haspopup="listbox"
@@ -1465,6 +1597,31 @@ export function VocabularyView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+                    {filteredCards.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleToggleSelectAllVisible}
+                        aria-pressed={allVisibleSelected}
+                        className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          allVisibleSelected
+                            ? 'border-[#3B4D2B] bg-[#2D3B22] text-[#FEF08A]'
+                            : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:bg-[#EEF2E9]'
+                        }`}
+                      >
+                        <CheckSquare
+                          className={`h-3.5 w-3.5 ${
+                            allVisibleSelected ? 'text-[#FACC15]' : 'text-[#9A6F14]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {allVisibleSelected
+                            ? 'Deselect All'
+                            : `Select All (${filteredCards.length})`}
+                        </span>
+                      </button>
+                    )}
+
                     <span className="font-mono text-[11px] font-semibold tabular-nums text-[#5A6552]">
                       {filteredCards.length === cards.length
                         ? `${cards.length} cards`
@@ -1484,6 +1641,95 @@ export function VocabularyView({
                   </div>
                 </div>
               </div>
+
+              {selectedCardIds.size > 0 && (
+                <div
+                  role="region"
+                  aria-label="Batch card actions"
+                  className="sticky top-3 z-20 rounded-2xl border border-[#3B4D2B] bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-4 py-3 text-white shadow-lg animate-fade-slide-up space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#16200F]/75 border border-[#FACC15]/35 px-3 py-1 text-xs font-bold text-[#FEF08A]">
+                        <CheckSquare className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                        <span className="font-mono tabular-nums">{selectedCardIds.size}</span>
+                        <span>selected</span>
+                        <span className="text-white/40" aria-hidden="true">·</span>
+                        <span className="font-arabic-cairo">تم تحديد {selectedCardIds.size}</span>
+                      </span>
+
+                      {filteredCards.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleToggleSelectAllVisible}
+                          disabled={batchActionLoading !== null}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-white/25 bg-white/10 px-3 py-1 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {allVisibleSelected
+                            ? 'Deselect Visible'
+                            : `Select All (${filteredCards.length})`}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleClearSelection}
+                        disabled={batchActionLoading !== null}
+                        aria-label="Clear selection"
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold text-[#DCE5D3] hover:bg-white/10 hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Clear</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleBatchMarkLearned()}
+                        disabled={batchActionLoading !== null}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-3.5 py-1.5 text-xs font-bold text-[#1F2718] shadow-xs hover:brightness-105 disabled:opacity-55 transition-all cursor-pointer touch-manipulation"
+                      >
+                        {batchActionLoading === 'learn' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>Mark as Learned</span>
+                        <span className="hidden sm:inline font-arabic-cairo text-[11px] font-bold">
+                          · تعيين كمُتقَن
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleBatchDeleteSelected()}
+                        disabled={batchActionLoading !== null}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-300/45 bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-rose-700 disabled:opacity-55 transition-colors cursor-pointer touch-manipulation"
+                      >
+                        {batchActionLoading === 'delete' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>Delete Selected</span>
+                        <span className="hidden sm:inline font-arabic-cairo text-[11px] font-bold">
+                          · حذف المحدد
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {batchActionError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-800"
+                    >
+                      {batchActionError}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {translationSpeechNotice && (
                 <div
@@ -1652,13 +1898,15 @@ export function VocabularyView({
               {filteredCards.length === 0 ? (
                 <div className="rounded-2xl border border-[#DCE5D3] bg-white p-10 text-center text-sm text-[#5A6552] space-y-3">
                   <p>
-                    {filter === 'hard' && !query && selectedTagFilter === 'all'
-                      ? 'No flashcards are rated Hard yet. Tap the flame icon or rate a card صعب / Hard during review.'
-                      : filter === 'medium' && !query && selectedTagFilter === 'all'
-                        ? 'No flashcards are rated Medium (Good) yet. Rate a card جيد / Good during flashcard review to see it here.'
-                        : filter === 'easy' && !query && selectedTagFilter === 'all'
-                          ? 'No flashcards are rated Easy yet. Rate a card سهل / Easy during flashcard review to see it here.'
-                          : 'No flashcards match your current search or filter.'}
+                    {filter === 'needs_review' && !query && selectedTagFilter === 'all'
+                      ? 'All caught up! Every card in your deck is marked Learned — switch back to view all cards.'
+                      : filter === 'hard' && !query && selectedTagFilter === 'all'
+                        ? 'No flashcards are rated Hard yet. Tap the flame icon or rate a card صعب / Hard during review.'
+                        : filter === 'medium' && !query && selectedTagFilter === 'all'
+                          ? 'No flashcards are rated Medium (Good) yet. Rate a card جيد / Good during flashcard review to see it here.'
+                          : filter === 'easy' && !query && selectedTagFilter === 'all'
+                            ? 'No flashcards are rated Easy yet. Rate a card سهل / Easy during flashcard review to see it here.'
+                            : 'No flashcards match your current search or filter.'}
                   </p>
                   {hasActiveFilters && (
                     <button
@@ -1667,7 +1915,11 @@ export function VocabularyView({
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-3.5 py-1.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#DCE5D3] cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                      <span className="font-arabic-cairo">إعادة ضبط الفلاتر</span>
+                      <span className="font-arabic-cairo">
+                        {filter === 'needs_review' && !query && selectedTagFilter === 'all'
+                          ? 'عرض جميع البطاقات · Show All Cards'
+                          : 'إعادة ضبط الفلاتر'}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -1697,19 +1949,40 @@ export function VocabularyView({
                     );
 
                     const masteryInfo = computeSrsMastery(card);
+                    const isSelected = selectedCardIds.has(card.id);
                     return (
                       <article
                         key={card.id}
                         style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
-                        className={`animate-fade-slide-up group relative min-w-0 flex flex-col justify-between rounded-2xl border bg-white p-4 sm:p-5 shadow-2xs transition-all duration-200 hover:-translate-y-1 hover:border-[#3B4D2B]/55 hover:shadow-md ${
-                          masteryInfo.isMastered
-                            ? 'border-[#3B4D2B]/45 ring-1 ring-[#FACC15]/45'
-                            : 'border-[#DCE5D3]'
+                        className={`animate-fade-slide-up group relative min-w-0 flex flex-col justify-between rounded-2xl border p-4 sm:p-5 shadow-2xs transition-all duration-200 hover:-translate-y-1 hover:shadow-md ${
+                          isSelected
+                            ? 'border-[#2D3B22] bg-[#F4F8EF] ring-2 ring-[#2D3B22]/30 hover:border-[#2D3B22]'
+                            : masteryInfo.isMastered
+                              ? 'border-[#3B4D2B]/55 bg-[#FCFDFB] ring-1 ring-[#FACC15]/50 hover:border-[#3B4D2B]/70'
+                              : card.status === 'learned'
+                                ? 'border-[#A7C496] bg-[#FCFDFB] hover:border-[#3B4D2B]/65'
+                                : 'border-[#DCE5D3] bg-white hover:border-[#D4A338]/75'
                         } ${isTagPopoverOpen ? 'z-20' : 'overflow-hidden'}`}
                       >
-                        {/* Top row: SRS mastery progress ring + word type + quick actions */}
+                        {/* Top row: selection checkbox + SRS mastery progress ring + word type + quick actions */}
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF2E9] pb-3 min-w-0">
                           <div className="flex items-center gap-2 min-w-0">
+                            <label
+                              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer touch-manipulation ${
+                                isSelected
+                                  ? 'border-[#2D3B22] bg-[#2D3B22]/10'
+                                  : 'border-[#DCE5D3] bg-[#FAFBF8] hover:border-[#3B4D2B]/50'
+                              }`}
+                              title={isSelected ? 'Deselect card' : 'Select card'}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleCardSelection(card.id)}
+                                aria-label={`Select ${card.wordWithTashkeel}`}
+                                className="h-4 w-4 rounded border-[#B7C7AA] accent-[#2D3B22] cursor-pointer"
+                              />
+                            </label>
                             <SrsMasteryRing card={card} size="sm" showLabel showDetail />
                             {wordType && (
                               <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#5A6552] shrink-0">
@@ -1773,6 +2046,26 @@ export function VocabularyView({
                               >
                                 <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Visual Proficiency Status Badge & Level Strip */}
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
+                          <VocabStatusBadge
+                            status={card.status}
+                            srsRating={card.srsRating}
+                          />
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {wordType && (
+                              <span className="xl:hidden rounded-md border border-[#DCE5D3] bg-[#FAFBF8] px-2 py-0.5 font-arabic-cairo text-[10px] font-semibold text-[#5A6552]">
+                                {wordType}
+                              </span>
+                            )}
+                            {card.level && (
+                              <span className="rounded-md border border-[#DCE5D3] bg-[#FAFBF8] px-2 py-0.5 text-[10px] font-semibold text-[#5A6552]">
+                                {LEVEL_LABELS[card.level].en}
+                              </span>
                             )}
                           </div>
                         </div>
@@ -2195,16 +2488,36 @@ export function VocabularyView({
                       <span>Previous</span>
                     </button>
 
-                    <div className="text-center">
-                      <span className="font-mono text-xs font-bold tabular-nums text-[#2D3B22]">
-                        Card {focusIndex + 1} of {filteredCards.length}
-                      </span>
-                      <span className="mx-2 text-[#DCE5D3]" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="font-arabic-cairo text-xs font-semibold text-[#9A6F14]">
-                        بطاقة التركيز
-                      </span>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 text-center">
+                      {activeFocusCard && (
+                        <label
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                            selectedCardIds.has(activeFocusCard.id)
+                              ? 'border-[#2D3B22] bg-[#EEF2E9] text-[#2D3B22]'
+                              : 'border-[#DCE5D3] bg-white text-[#5A6552] hover:border-[#3B4D2B]/50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedCardIds.has(activeFocusCard.id)}
+                            onChange={() => toggleCardSelection(activeFocusCard.id)}
+                            aria-label={`Select ${activeFocusCard.wordWithTashkeel}`}
+                            className="h-3.5 w-3.5 rounded border-[#B7C7AA] accent-[#2D3B22] cursor-pointer"
+                          />
+                          <span>Select</span>
+                        </label>
+                      )}
+                      <div>
+                        <span className="font-mono text-xs font-bold tabular-nums text-[#2D3B22]">
+                          Card {focusIndex + 1} of {filteredCards.length}
+                        </span>
+                        <span className="mx-2 text-[#DCE5D3]" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="font-arabic-cairo text-xs font-semibold text-[#9A6F14]">
+                          بطاقة التركيز
+                        </span>
+                      </div>
                     </div>
 
                     <button
@@ -2269,20 +2582,36 @@ export function VocabularyView({
                       >
                         {filteredCards.map((c, i) => {
                           const isCurrent = i === focusIndex;
+                          const isLearnedCard = c.status === 'learned';
                           return (
                             <button
                               key={c.id}
                               type="button"
                               onClick={() => jumpToFocusCard(i)}
-                              className={`font-arabic-scheherazade rounded-xl border px-3.5 py-1.5 text-lg font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                              title={`${c.wordWithTashkeel} · ${isLearnedCard ? 'Learned' : 'Needs Review'}`}
+                              className={`inline-flex items-center gap-1.5 font-arabic-scheherazade rounded-xl border px-3.5 py-1.5 text-lg font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                                 isCurrent
                                   ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A] shadow-xs scale-[1.03]'
-                                  : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:border-[#D4A338] hover:bg-[#FBF3DC]/60'
+                                  : isLearnedCard
+                                    ? 'border-[#A7C496] bg-[#EEF5E8]/60 text-[#1F2718] hover:border-[#2D3B22] hover:bg-[#EEF2E9]'
+                                    : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:border-[#D4A338] hover:bg-[#FBF3DC]/60'
                               }`}
                             >
-                              {c.hasCustomEdits
-                                ? c.wordWithTashkeel
-                                : applySmartPartialTashkeel(c.wordWithTashkeel)}
+                              <span
+                                aria-hidden="true"
+                                className={`h-2 w-2 rounded-full shrink-0 ${
+                                  isLearnedCard
+                                    ? isCurrent
+                                      ? 'bg-[#86EFAC]'
+                                      : 'bg-[#2D3B22]'
+                                    : 'bg-[#D4A338]'
+                                }`}
+                              />
+                              <span>
+                                {c.hasCustomEdits
+                                  ? c.wordWithTashkeel
+                                  : applySmartPartialTashkeel(c.wordWithTashkeel)}
+                              </span>
                             </button>
                           );
                         })}
@@ -2336,6 +2665,22 @@ export function VocabularyView({
             />
           )}
         </>
+      )}
+
+      {onAddCard && (
+        <AddVocabCardModal
+          isOpen={isAddModalOpen}
+          existingCards={cards}
+          speechRate={speechRate}
+          onChangeSpeechRate={onChangeSpeechRate}
+          availableTags={allTagNames}
+          defaultLevel={selectedLevel}
+          onClose={() => setIsAddModalOpen(false)}
+          onAddCard={async (newCard) => {
+            await Promise.resolve(onAddCard(newCard));
+            setIsAddModalOpen(false);
+          }}
+        />
       )}
 
       {editingCard && onEditCard && (

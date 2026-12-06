@@ -904,6 +904,105 @@ export async function deleteVocabCardFromCloud(
   }
 }
 
+export async function deleteVocabCardsFromCloud(
+  user: Pick<AuthUser, 'id' | 'name' | 'email' | 'role' | 'isGuest'> | string,
+  cardIds: string[]
+): Promise<VocabCloudSyncResult> {
+  const uniqueIds = Array.from(
+    new Set(
+      (Array.isArray(cardIds) ? cardIds : [])
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter(Boolean)
+    )
+  );
+  if (uniqueIds.length === 0) {
+    return { ok: true, syncedCount: 0 };
+  }
+
+  const client = getSupabaseClient();
+  const userId = typeof user === 'string' ? user : user?.id;
+  if (!client || !userId || userId === 'guest-demo') {
+    return {
+      ok: false,
+      syncedCount: 0,
+      error: 'Cloud deletion skipped (offline or guest mode).',
+    };
+  }
+
+  const resolved = await resolveCloudProfileUserId(client, user, 'vocabulary_cards');
+  if (!resolved.userId) {
+    return {
+      ok: false,
+      syncedCount: 0,
+      error: resolved.error || 'No authenticated user found.',
+    };
+  }
+
+  try {
+    const { error } = await client
+      .from(TABLE_VOCAB_CARDS)
+      .delete()
+      .in('id', uniqueIds)
+      .eq('user_id', resolved.userId);
+
+    if (error) {
+      const isNetErr = isSupabaseNetworkError(error);
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to batch delete vocabulary_cards:', error);
+      return {
+        ok: false,
+        syncedCount: 0,
+        error: isNetErr
+          ? 'Could not reach Supabase right now (network/CORS or paused project). · تعذر الوصول إلى قاعدة البيانات لحذف البطاقات.'
+          : error.message || 'Failed to delete selected flashcards from Supabase.',
+      };
+    }
+
+    const { data: remaining, error: verifyError } = await client
+      .from(TABLE_VOCAB_CARDS)
+      .select('id')
+      .in('id', uniqueIds)
+      .eq('user_id', resolved.userId);
+
+    if (verifyError) {
+      const isNetErr = isSupabaseNetworkError(verifyError);
+      const logFn = isNetErr ? console.warn : console.error;
+      logFn('[Qalam Supabase] Failed to verify batch vocabulary_cards deletion:', verifyError);
+      return {
+        ok: false,
+        syncedCount: 0,
+        error: isNetErr
+          ? 'Could not verify flashcard deletion in Supabase (network error). · تعذر التحقق من حذف البطاقات.'
+          : verifyError.message || 'Failed to verify batch deletion in Supabase.',
+      };
+    }
+
+    if (Array.isArray(remaining) && remaining.length > 0) {
+      return {
+        ok: false,
+        syncedCount: 0,
+        error:
+          'Some selected flashcards could not be deleted from Supabase (permission mismatch). · تعذر حذف بعض البطاقات نهائياً من قاعدة البيانات.',
+      };
+    }
+
+    return { ok: true, syncedCount: uniqueIds.length, userId: resolved.userId };
+  } catch (err) {
+    const isNetErr = isSupabaseNetworkError(err);
+    const logFn = isNetErr ? console.warn : console.error;
+    logFn('[Qalam Supabase] Exception batch deleting vocabulary_cards:', err);
+    return {
+      ok: false,
+      syncedCount: 0,
+      error: isNetErr
+        ? 'Could not reach Supabase right now (network/CORS or paused project). · تعذر الوصول إلى قاعدة البيانات لحذف البطاقات.'
+        : err instanceof Error
+          ? err.message
+          : 'Unexpected error deleting selected flashcards.',
+    };
+  }
+}
+
 // ==============================================================================
 // 3. Study Notes Cloud Operations
 // ==============================================================================
@@ -1305,6 +1404,15 @@ export function canUserDeleteLesson(
   );
 }
 
+export function canUserEditLesson(
+  _lesson: Lesson,
+  user: AuthUser | null | undefined
+): boolean {
+  if (!user || user.isGuest) return false;
+  const effectiveRole = resolveAccountRole(user.email || '', user.role);
+  return isPrivilegedLessonRole(effectiveRole);
+}
+
 function serializeLessonTitle(lesson: Lesson): string {
   const titleAr = (lesson.titleAr || '').trim();
   const titleEn = (lesson.titleEn || '').trim();
@@ -1342,8 +1450,13 @@ function serializeLessonContent(lesson: Lesson): string {
   const hasCurriculumMeta = Boolean(
     lesson.isDailyCurriculum || lesson.curriculumDate || lesson.topicKey
   );
+  const hasRichMeta = Boolean(
+    (lesson.description && lesson.description.trim()) ||
+      lesson.sourceLessonId ||
+      lesson.authorName
+  );
 
-  if (isVideo || hasCurriculumMeta) {
+  if (isVideo || hasCurriculumMeta || hasRichMeta) {
     return JSON.stringify({
       __qalam_v1: true,
       contentType: isVideo ? 'video' : 'text',
@@ -1354,7 +1467,8 @@ function serializeLessonContent(lesson: Lesson): string {
         isVideo && Array.isArray(lesson.transcriptSegments)
           ? lesson.transcriptSegments
           : undefined,
-      description: lesson.description || undefined,
+      description: lesson.description?.trim() || undefined,
+      sourceLessonId: lesson.sourceLessonId || undefined,
       isDailyCurriculum: lesson.isDailyCurriculum || undefined,
       curriculumDate: lesson.curriculumDate || undefined,
       topicKey: lesson.topicKey || undefined,
@@ -1382,6 +1496,7 @@ function parseLessonContent(
   videoDurationSeconds?: number;
   transcriptSegments?: Lesson['transcriptSegments'];
   description: string;
+  sourceLessonId?: string;
   readingTimeMinutes: number;
   isDailyCurriculum?: boolean;
   curriculumDate?: string;
@@ -1399,6 +1514,7 @@ function parseLessonContent(
         videoDurationSeconds?: number;
         transcriptSegments?: Lesson['transcriptSegments'];
         description?: string;
+        sourceLessonId?: string;
         isDailyCurriculum?: boolean;
         curriculumDate?: string;
         topicKey?: string;
@@ -1424,6 +1540,10 @@ function parseLessonContent(
               : contentType === 'video'
                 ? 'YouTube video lesson with Arabic transcript.'
                 : `Curated ${level} Arabic reading passage with interactive word lookup.`,
+          sourceLessonId:
+            typeof parsed.sourceLessonId === 'string' && parsed.sourceLessonId.trim()
+              ? parsed.sourceLessonId.trim()
+              : undefined,
           readingTimeMinutes: estimateReadingMinutes(textAr),
           isDailyCurriculum: Boolean(parsed.isDailyCurriculum),
           curriculumDate:
@@ -1488,6 +1608,7 @@ function mapCloudRowToLesson(row: Record<string, unknown>): Lesson {
 
   return {
     id,
+    sourceLessonId: parsedContent.sourceLessonId,
     titleEn,
     titleAr,
     level,
@@ -1645,15 +1766,16 @@ export async function upsertLessonsBatchToCloud(
       const explicitOwner =
         lesson.authorId &&
         lesson.authorId !== 'guest-demo' &&
-        lesson.authorId !== 'system-curriculum-agent'
+        lesson.authorId !== 'system-curriculum-agent' &&
+        isValidUuid(lesson.authorId)
           ? lesson.authorId
           : null;
 
-      // Always prefer explicit override or resolved Supabase Auth/Profile ID when available
+      // Always prefer explicit override, otherwise preserve valid existing UUID owner or use resolved Supabase Auth/Profile ID
       const authorId =
         overrideAuthorId !== undefined
           ? overrideAuthorId
-          : resolvedUserId || explicitOwner || null;
+          : explicitOwner || resolvedUserId || null;
       const createdAtMs = Math.trunc(lesson.createdAt || Date.now());
       const rowId =
         forceUuidIds || !isValidUuid(lesson.id)

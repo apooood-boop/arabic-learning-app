@@ -23,7 +23,7 @@ import {
 } from '../utils/arabic';
 import { stopAllAppAudio } from '../utils/audioManager';
 import { normalizeVocabTags } from '../utils/vocabTags';
-import { computeSrsMastery, SrsMasteryRing } from './SrsMasteryRing';
+import { computeSrsMastery, SrsMasteryRing, VocabStatusBadge } from './SrsMasteryRing';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
 interface Flashcard3DProps {
@@ -329,7 +329,10 @@ export function Flashcard3D({
           } ${isFlipped ? 'pointer-events-none' : 'pointer-events-auto'}`}
         >
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE5D3]/80 pb-3 select-none">
-            <SrsMasteryRing card={card} size="sm" showLabel showDetail />
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <SrsMasteryRing card={card} size="sm" showLabel showDetail />
+              <VocabStatusBadge status={card.status} srsRating={card.srsRating} compact />
+            </div>
 
             <div className="flex items-center gap-1.5">
               {onEdit && (
@@ -619,9 +622,7 @@ export function Flashcard3D({
               onClick={(e) => e.stopPropagation()}
               className="shrink-0 flex items-center justify-between gap-2 border-t border-[#DCE5D3]/80 pt-2 pb-1.5 select-none"
             >
-              <span className="text-[11px] font-medium text-[#5A6552]">
-                {card.status === 'learned' ? 'Status: Learned' : 'Status: Needs Review'}
-              </span>
+              <VocabStatusBadge status={card.status} srsRating={card.srsRating} compact />
               <button
                 type="button"
                 disabled={isDeleting}

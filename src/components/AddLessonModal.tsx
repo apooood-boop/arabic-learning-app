@@ -6,6 +6,8 @@ import {
   Captions,
   CheckCircle2,
   Loader2,
+  RotateCcw,
+  Sparkles,
   Video,
   X,
 } from 'lucide-react';
@@ -20,10 +22,14 @@ import {
   applySmartPartialTashkeel,
   countArabicWords,
   extractYouTubeVideoId,
+  isValidArabicTashkeelAnchor,
   parsePastedTranscriptSegments,
+  sanitizeArabicTashkeel,
+  stripTashkeel,
 } from '../utils/arabic';
 import { createRandomUuid } from '../utils/uuid';
 import {
+  applySmartPartialTashkeelWithAiClient,
   extractArabicTextFromImageClient,
   fetchYouTubeOEmbedClient,
   processLessonClient,
@@ -40,6 +46,21 @@ interface AddLessonModalProps {
 
 const ARABIC_CHAR_TEST = /[\u0600-\u06FF]/;
 
+const TASHKEEL_QUICK_MARKS: Array<{ mark: string; display: string; label: string }> = [
+  { mark: '\u064E', display: 'ـَ', label: 'فتحة' },
+  { mark: '\u064F', display: 'ـُ', label: 'ضمة' },
+  { mark: '\u0650', display: 'ـِ', label: 'كسرة' },
+  { mark: '\u0652', display: 'ـْ', label: 'سكون' },
+  { mark: '\u0651', display: 'ـّ', label: 'شدة' },
+  { mark: '\u064B', display: 'ـً', label: 'تنوين فتح' },
+  { mark: '\u064C', display: 'ـٌ', label: 'تنوين ضم' },
+  { mark: '\u064D', display: 'ـٍ', label: 'تنوين كسر' },
+];
+
+function normalizeSkeletonForReviewCheck(text: string): string {
+  return stripTashkeel(text).replace(/\s+/g, ' ').trim();
+}
+
 export function AddLessonModal({
   isOpen,
   defaultLevel,
@@ -54,8 +75,13 @@ export function AddLessonModal({
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [textAr, setTextAr] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isVocalizing, setIsVocalizing] = useState(false);
   const [isExtractingPhoto, setIsExtractingPhoto] = useState(false);
   const [photoNotice, setPhotoNotice] = useState<string | null>(null);
+  const [tashkeelNotice, setTashkeelNotice] = useState<string | null>(null);
+  const [preTashkeelBackup, setPreTashkeelBackup] = useState<string | null>(null);
+  const [reviewedBaseSkeleton, setReviewedBaseSkeleton] = useState<string | null>(null);
+  const [reviewedAiDescription, setReviewedAiDescription] = useState<string | null>(null);
   const [captionStatus, setCaptionStatus] = useState<'idle' | 'loading' | 'fetched' | 'blocked'>('idle');
   const [captionNotice, setCaptionNotice] = useState<string | null>(null);
   const [detectedDuration, setDetectedDuration] = useState<number | undefined>(undefined);
@@ -67,8 +93,13 @@ export function AddLessonModal({
     if (isOpen) {
       setError(null);
       setIsProcessing(false);
+      setIsVocalizing(false);
       setIsExtractingPhoto(false);
       setPhotoNotice(null);
+      setTashkeelNotice(null);
+      setPreTashkeelBackup(null);
+      setReviewedBaseSkeleton(null);
+      setReviewedAiDescription(null);
       setCaptionStatus('idle');
       setCaptionNotice(null);
       setDetectedDuration(undefined);
@@ -82,13 +113,13 @@ export function AddLessonModal({
   useEffect(() => {
     if (!isOpen) return;
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isProcessing && !isExtractingPhoto) {
+      if (e.key === 'Escape' && !isProcessing && !isVocalizing && !isExtractingPhoto) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleEscape);
     return () => window.removeEventListener('keydown', handleEscape);
-  }, [isOpen, isProcessing, isExtractingPhoto, onClose]);
+  }, [isOpen, isProcessing, isVocalizing, isExtractingPhoto, onClose]);
 
   if (!isOpen || !currentUser || currentUser.isGuest) return null;
 
@@ -101,8 +132,13 @@ export function AddLessonModal({
     setContentType('text');
     setYoutubeUrl('');
     setTextAr('');
+    setIsVocalizing(false);
     setIsExtractingPhoto(false);
     setPhotoNotice(null);
+    setTashkeelNotice(null);
+    setPreTashkeelBackup(null);
+    setReviewedBaseSkeleton(null);
+    setReviewedAiDescription(null);
     setCaptionStatus('idle');
     setCaptionNotice(null);
     setDetectedDuration(undefined);
@@ -241,6 +277,79 @@ export function AddLessonModal({
     }
   };
 
+  const handleAutoTashkeelPreview = async () => {
+    const cleanText = textAr.trim();
+    if (!cleanText || !ARABIC_CHAR_TEST.test(cleanText) || isVocalizing || isProcessing) {
+      return;
+    }
+
+    setError(null);
+    setTashkeelNotice(null);
+    setIsVocalizing(true);
+
+    try {
+      const result = await applySmartPartialTashkeelWithAiClient({
+        text: textAr,
+        level: level || 'intermediate',
+        title: title.trim() || undefined,
+      });
+
+      setPreTashkeelBackup(textAr);
+      setTextAr(result.formattedTextAr);
+      setReviewedBaseSkeleton(normalizeSkeletonForReviewCheck(result.formattedTextAr));
+      setReviewedAiDescription(result.description);
+      setTashkeelNotice(
+        result.source === 'gemini'
+          ? 'تم تطبيق التشكيل الجزئي الذكي وفق السياق النحوي — يمكنك مراجعة الحركات أو تعديلها يدوياً قبل الحفظ.'
+          : 'تم تطبيق التنسيق الأساسي للحركات — يمكنك مراجعة التشكيل وتعديله يدوياً قبل الحفظ.'
+      );
+      window.requestAnimationFrame(() => transcriptBoxRef.current?.focus());
+    } catch {
+      const sanitizedFallback = sanitizeArabicTashkeel(applySmartPartialTashkeel(textAr));
+      setPreTashkeelBackup(textAr);
+      setTextAr(sanitizedFallback);
+      setReviewedBaseSkeleton(normalizeSkeletonForReviewCheck(sanitizedFallback));
+      setTashkeelNotice('تم تنسيق الحركات الأساسية — يمكنك التعديل يدوياً قبل الحفظ.');
+    } finally {
+      setIsVocalizing(false);
+    }
+  };
+
+  const handleUndoAutoTashkeel = () => {
+    if (!preTashkeelBackup || isVocalizing || isProcessing) return;
+    setTextAr(preTashkeelBackup);
+    setPreTashkeelBackup(null);
+    setReviewedBaseSkeleton(null);
+    setReviewedAiDescription(null);
+    setTashkeelNotice(null);
+  };
+
+  const handleInsertTashkeel = (mark: string) => {
+    if (isProcessing || isVocalizing || isExtractingPhoto) return;
+    const area = transcriptBoxRef.current;
+    const start = area?.selectionStart ?? textAr.length;
+    const end = area?.selectionEnd ?? textAr.length;
+
+    if (!isValidArabicTashkeelAnchor(textAr, start)) {
+      setTashkeelNotice('ضع المؤشر مباشرة بعد حرف عربي لإضافة الحركة دون وضعها على مسافة أو علامة ترقيم.');
+      window.requestAnimationFrame(() => area?.focus());
+      return;
+    }
+
+    const rawNext = textAr.slice(0, start) + mark + textAr.slice(end);
+    const sanitizedNext = sanitizeArabicTashkeel(rawNext);
+    const delta = sanitizedNext.length - textAr.length;
+    const nextCursor = Math.max(0, start + Math.max(0, delta));
+    setTextAr(sanitizedNext);
+
+    window.requestAnimationFrame(() => {
+      if (area) {
+        area.focus();
+        area.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
   const publishFinalLesson = (params: {
     cleanTitle: string;
     cleanSubtitle: string;
@@ -254,9 +363,9 @@ export function AddLessonModal({
   }) => {
     const titleHasArabic = ARABIC_CHAR_TEST.test(params.cleanTitle);
     const titleAr = titleHasArabic
-      ? applySmartPartialTashkeel(params.cleanTitle)
+      ? sanitizeArabicTashkeel(applySmartPartialTashkeel(params.cleanTitle))
       : params.cleanSubtitle && ARABIC_CHAR_TEST.test(params.cleanSubtitle)
-        ? applySmartPartialTashkeel(params.cleanSubtitle)
+        ? sanitizeArabicTashkeel(applySmartPartialTashkeel(params.cleanSubtitle))
         : params.cleanTitle;
     const titleEn = !titleHasArabic ? params.cleanTitle : params.cleanSubtitle || params.cleanTitle;
 
@@ -338,10 +447,31 @@ export function AddLessonModal({
       return;
     }
 
+    // If user already previewed Smart Partial Tashkeel and only adjusted diacritics manually,
+    // preserve their exact reviewed harakat while strictly sanitizing whitespace/punctuation marks.
+    if (
+      contentType === 'text' &&
+      reviewedBaseSkeleton &&
+      normalizeSkeletonForReviewCheck(cleanText) === reviewedBaseSkeleton
+    ) {
+      publishFinalLesson({
+        cleanTitle,
+        cleanSubtitle,
+        targetLevel: level,
+        finalContentType: 'text',
+        cleanVideo,
+        formattedTextAr: sanitizeArabicTashkeel(cleanText),
+        description:
+          reviewedAiDescription ||
+          'Reading passage formatted with Smart Partial Tashkeel for interactive word lookup.',
+      });
+      return;
+    }
+
     setError(null);
     setIsProcessing(true);
 
-    let formattedTextAr = cleanText ? applySmartPartialTashkeel(cleanText) : '';
+    let formattedTextAr = cleanText ? sanitizeArabicTashkeel(applySmartPartialTashkeel(cleanText)) : '';
     let transcriptSegments: TranscriptSegment[] | undefined;
     let videoDurationSeconds: number | undefined = detectedDuration;
     let generatedDescription =
@@ -377,14 +507,14 @@ export function AddLessonModal({
       }
 
       if (data.formattedTextAr?.trim()) {
-        formattedTextAr = applySmartPartialTashkeel(data.formattedTextAr.trim());
+        formattedTextAr = sanitizeArabicTashkeel(data.formattedTextAr.trim());
       }
       if (Array.isArray(data.transcriptSegments) && data.transcriptSegments.length > 0) {
         transcriptSegments = data.transcriptSegments.map((seg, idx) => ({
           id: seg.id || `seg-${idx + 1}`,
           startSec: Number(seg.startSec) || 0,
           endSec: Math.max((Number(seg.startSec) || 0) + 1, Number(seg.endSec) || 10),
-          textAr: applySmartPartialTashkeel(seg.textAr),
+          textAr: sanitizeArabicTashkeel(seg.textAr),
         }));
       }
       if (data.description?.trim()) {
@@ -403,9 +533,9 @@ export function AddLessonModal({
         }
         const parsed = parsePastedTranscriptSegments(cleanText, detectedDuration || 240);
         transcriptSegments = parsed;
-        formattedTextAr = parsed.map((s) => s.textAr).join('\n\n');
+        formattedTextAr = sanitizeArabicTashkeel(parsed.map((s) => s.textAr).join('\n\n'));
       } else {
-        formattedTextAr = applySmartPartialTashkeel(cleanText);
+        formattedTextAr = sanitizeArabicTashkeel(applySmartPartialTashkeel(cleanText));
       }
     } finally {
       setIsProcessing(false);
@@ -414,7 +544,7 @@ export function AddLessonModal({
     if (contentType === 'video' && cleanText && (!transcriptSegments || transcriptSegments.length === 0)) {
       const parsed = parsePastedTranscriptSegments(cleanText, videoDurationSeconds || 240);
       transcriptSegments = parsed;
-      formattedTextAr = parsed.map((s) => s.textAr).join('\n\n');
+      formattedTextAr = sanitizeArabicTashkeel(parsed.map((s) => s.textAr).join('\n\n'));
     }
 
     publishFinalLesson({
@@ -437,7 +567,7 @@ export function AddLessonModal({
       aria-modal="true"
       aria-labelledby="add-lesson-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isProcessing && !isExtractingPhoto) {
+        if (e.target === e.currentTarget && !isProcessing && !isVocalizing && !isExtractingPhoto) {
           onClose();
         }
       }}
@@ -460,7 +590,7 @@ export function AddLessonModal({
           <button
             type="button"
             onClick={onClose}
-            disabled={isProcessing || isExtractingPhoto}
+            disabled={isProcessing || isVocalizing || isExtractingPhoto}
             aria-label="Close modal"
             className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718] disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
           >
@@ -671,7 +801,7 @@ export function AddLessonModal({
                   : 'Arabic Reading Text (Smart Partial Tashkeel applied automatically) *'}
               </label>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {contentType === 'text' && (
                   <>
                     <input
@@ -685,7 +815,7 @@ export function AddLessonModal({
                     />
                     <button
                       type="button"
-                      disabled={isProcessing || isExtractingPhoto}
+                      disabled={isProcessing || isVocalizing || isExtractingPhoto}
                       onClick={() => cameraInputRef.current?.click()}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-3 py-1.5 text-xs font-bold text-[#1F2718] hover:bg-[#F5E7BC] disabled:opacity-60 transition-colors cursor-pointer touch-manipulation"
                     >
@@ -703,6 +833,43 @@ export function AddLessonModal({
                         </>
                       )}
                     </button>
+
+                    <button
+                      type="button"
+                      disabled={
+                        isProcessing ||
+                        isVocalizing ||
+                        isExtractingPhoto ||
+                        !textAr.trim() ||
+                        !ARABIC_CHAR_TEST.test(textAr)
+                      }
+                      onClick={handleAutoTashkeelPreview}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-3 py-1.5 text-xs font-bold text-[#2D3B22] hover:bg-[#DCE5D3]/70 disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
+                    >
+                      {isVocalizing ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2D3B22]" aria-hidden="true" />
+                          <span className="font-arabic-cairo">جاري التشكيل...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                          <span className="font-arabic-cairo">تشكيل جزئي تلقائي</span>
+                        </>
+                      )}
+                    </button>
+
+                    {preTashkeelBackup !== null && (
+                      <button
+                        type="button"
+                        disabled={isProcessing || isVocalizing || isExtractingPhoto}
+                        onClick={handleUndoAutoTashkeel}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#4A5543] hover:bg-[#FAFBF8] disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span className="font-arabic-cairo">تراجع</span>
+                      </button>
+                    )}
                   </>
                 )}
 
@@ -723,20 +890,57 @@ export function AddLessonModal({
               </div>
             )}
 
+            {tashkeelNotice && (
+              <div
+                dir="rtl"
+                lang="ar"
+                className="mb-2 flex items-start gap-2 rounded-xl border border-[#E8D7A7] bg-[#FBF3DC]/70 px-3.5 py-2 text-xs font-medium text-[#2D3B22]"
+              >
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#D4A338]" aria-hidden="true" />
+                <span>{tashkeelNotice}</span>
+              </div>
+            )}
+
+            {/* Quick Tashkeel Helper Bar */}
+            <div
+              dir="rtl"
+              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-1.5"
+            >
+              <span className="font-arabic-cairo text-[11px] font-semibold text-[#5A6552]">
+                شريط حركات سريع (عند المؤشر):
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                {TASHKEEL_QUICK_MARKS.map((item) => (
+                  <button
+                    key={item.mark}
+                    type="button"
+                    disabled={isProcessing || isVocalizing || isExtractingPhoto}
+                    title={item.label}
+                    aria-label={`إدراج ${item.label}`}
+                    onClick={() => handleInsertTashkeel(item.mark)}
+                    className="min-w-[30px] rounded-lg border border-[#DCE5D3] bg-white px-2 py-0.5 font-arabic-scheherazade text-base font-bold text-[#2D3B22] hover:border-[#D4A338] hover:bg-[#FBF3DC] disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {item.display}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <textarea
               ref={transcriptBoxRef}
               id="lesson-text-ar"
               rows={6}
               dir="rtl"
               lang="ar"
+              disabled={isProcessing || isVocalizing}
               value={textAr}
               onChange={(e) => setTextAr(e.target.value)}
               placeholder={
                 contentType === 'video'
                   ? 'الصق نص الفيديو الحقيقي المنسوخ من يوتيوب هنا (يدعم الطوابع الزمنية مثل 0:15 أو الفقرات العادية)، أو اضغط «Fetch Real Captions» أعلاه لمحاولة استخراجه تلقائيًا...'
-                  : 'اكتبِ النّصَّ العربيَّ هنا أو اضغط «التقاط صورة» لتصوير نصٍّ من كتابٍ... سيتمُّ تنسيقُهُ تلقائيًّا بالتّشكيلِ الجزئيِّ الذّكيِّ.'
+                  : 'اكتبِ النّصَّ العربيَّ هنا أو اضغط «التقاط صورة» لتصوير نصٍّ من كتابٍ... يمكنك الضغط على «تشكيل جزئي تلقائي» للمراجعة والتعديل قبل الحفظ.'
               }
-              className={`w-full rounded-xl border bg-white px-4 py-3 font-arabic-scheherazade text-xl leading-[2.2] text-[#1F2718] focus:border-[#2D3B22] focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15 ${
+              className={`w-full rounded-xl border bg-white px-4 py-3 font-arabic-scheherazade text-xl leading-[2.2] text-[#1F2718] focus:border-[#2D3B22] focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15 disabled:bg-[#FAFBF8] ${
                 captionStatus === 'blocked' && !textAr.trim()
                   ? 'border-[#D4A338] ring-2 ring-[#D4A338]/30'
                   : 'border-[#DCE5D3]'
@@ -748,14 +952,14 @@ export function AddLessonModal({
             <button
               type="button"
               onClick={onClose}
-              disabled={isProcessing || isExtractingPhoto}
+              disabled={isProcessing || isVocalizing || isExtractingPhoto}
               className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-sm font-semibold text-[#3F4A37] hover:bg-[#EEF2E9] disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={isProcessing || isExtractingPhoto || captionStatus === 'loading'}
+              disabled={isProcessing || isVocalizing || isExtractingPhoto || captionStatus === 'loading'}
               className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-sm font-semibold text-white hover:bg-[#3E522D] disabled:opacity-70 transition-colors cursor-pointer touch-manipulation"
             >
               {isProcessing ? (
