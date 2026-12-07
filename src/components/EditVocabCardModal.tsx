@@ -38,6 +38,7 @@ interface EditVocabCardModalProps {
 
 type FocusedArabicTarget =
   | { kind: 'word' }
+  | { kind: 'arabicMeaning' }
   | { kind: 'example'; index: number };
 
 const TASHKEEL_BUTTONS: Array<{ mark: string; labelAr: string; labelEn: string }> = [
@@ -59,7 +60,12 @@ export function EditVocabCardModal({
   onSave,
   onClose,
 }: EditVocabCardModalProps) {
+  const supportsSimpleArabicMeaning =
+    card.level === 'intermediate' || card.level === 'advanced';
   const [wordAr, setWordAr] = useState(card.wordWithTashkeel);
+  const [simpleArabicMeaning, setSimpleArabicMeaning] = useState(() =>
+    supportsSimpleArabicMeaning ? card.simpleArabicMeaning || '' : ''
+  );
   const [englishMeaning, setEnglishMeaning] = useState(card.englishMeaning);
   const [transliteration, setTransliteration] = useState(card.transliteration);
   const [tags, setTags] = useState<string[]>(() => normalizeVocabTags(card.tags));
@@ -75,6 +81,7 @@ export function EditVocabCardModal({
 
   const activeTargetRef = useRef<FocusedArabicTarget>({ kind: 'word' });
   const wordInputRef = useRef<HTMLInputElement | null>(null);
+  const arabicMeaningInputRef = useRef<HTMLInputElement | null>(null);
   const exampleRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
 
   useEffect(() => {
@@ -109,6 +116,23 @@ export function EditVocabCardModal({
       return;
     }
 
+    if (target.kind === 'arabicMeaning') {
+      const input = arabicMeaningInputRef.current;
+      const start = input?.selectionStart ?? simpleArabicMeaning.length;
+      const end = input?.selectionEnd ?? simpleArabicMeaning.length;
+      const next =
+        simpleArabicMeaning.slice(0, start) + mark + simpleArabicMeaning.slice(end);
+      setSimpleArabicMeaning(next);
+      window.requestAnimationFrame(() => {
+        if (input) {
+          input.focus();
+          const pos = start + mark.length;
+          input.setSelectionRange(pos, pos);
+        }
+      });
+      return;
+    }
+
     const idx = target.index;
     const area = exampleRefs.current[idx];
     const currentText = examples[idx]?.arabic ?? '';
@@ -132,6 +156,9 @@ export function EditVocabCardModal({
     if (target.kind === 'word') {
       setWordAr((prev) => stripTashkeel(prev));
       wordInputRef.current?.focus();
+    } else if (target.kind === 'arabicMeaning') {
+      setSimpleArabicMeaning((prev) => stripTashkeel(prev));
+      arabicMeaningInputRef.current?.focus();
     } else {
       const idx = target.index;
       setExamples((prev) =>
@@ -245,10 +272,14 @@ export function EditVocabCardModal({
 
     const pendingTags = tagInput.trim() ? parseTagInput(tagInput) : [];
     const finalTags = normalizeVocabTags([...tags, ...pendingTags]);
+    const finalSimpleArabicMeaning = supportsSimpleArabicMeaning
+      ? simpleArabicMeaning.trim() || undefined
+      : undefined;
     const finalMeaning = englishMeaning.trim() || card.englishMeaning;
     const finalTranslit = transliteration.trim() || card.transliteration;
     const textContentChanged =
       cleanedWord !== card.wordWithTashkeel ||
+      (finalSimpleArabicMeaning || '') !== (card.simpleArabicMeaning || '') ||
       finalMeaning !== card.englishMeaning ||
       finalTranslit !== card.transliteration ||
       JSON.stringify(cleanedExamples) !== JSON.stringify(card.examples);
@@ -264,6 +295,7 @@ export function EditVocabCardModal({
         partOfSpeech: card.partOfSpeech,
       }),
       normalizedKey: normalizeStandaloneArabicKey(cleanedWord) || card.normalizedKey,
+      simpleArabicMeaning: finalSimpleArabicMeaning,
       englishMeaning: finalMeaning,
       transliteration: finalTranslit,
       examples: cleanedExamples,
@@ -344,7 +376,7 @@ export function EditVocabCardModal({
                 title="Remove tashkeel from the active Arabic field"
               >
                 <Eraser className="h-3 w-3" aria-hidden="true" />
-                <span>Clear marks</span>
+                <span>إزالة التشكيل · Clear</span>
               </button>
             </div>
             <div dir="rtl" className="flex flex-wrap items-center gap-1.5">
@@ -394,9 +426,9 @@ export function EditVocabCardModal({
                   <span>
                     {previewTarget === 'word'
                       ? previewPhase === 'loading'
-                        ? 'جاري التحميل... · Cancel'
+                        ? 'تحميل... · Cancel'
                         : 'إيقاف · Stop'
-                      : 'Test Audio · استمع'}
+                      : 'استمع · Test'}
                   </span>
                 </button>
                 {onChangeSpeechRate && (
@@ -425,6 +457,42 @@ export function EditVocabCardModal({
               className="font-arabic-scheherazade w-full rounded-xl border border-[#DCE5D3] bg-white px-4 py-2.5 text-3xl font-bold text-[#1F2718] focus:border-[#2D3B22] focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15"
             />
           </div>
+
+          {/* Simple Arabic Meaning (Intermediate & Advanced Only) */}
+          {supportsSimpleArabicMeaning && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="edit-meaning-ar"
+                  className="text-xs font-semibold text-[#2D3B22] flex items-center gap-1.5"
+                >
+                  <span className="font-arabic-cairo text-[#2D3B22]">
+                    معنى الكلمة (بالعربية المبسطة)
+                  </span>
+                  <span className="text-[11px] font-normal text-[#5A6552]">
+                    · Simple Arabic Meaning
+                  </span>
+                </label>
+                <span className="rounded-md bg-[#FBF3DC] border border-[#E5CE8F] px-2 py-0.5 text-[10px] font-semibold text-[#7A5B10]">
+                  {card.level === 'advanced' ? 'Advanced · متقدم' : 'Intermediate · متوسط'}
+                </span>
+              </div>
+              <input
+                id="edit-meaning-ar"
+                ref={arabicMeaningInputRef}
+                type="text"
+                dir="rtl"
+                lang="ar"
+                value={simpleArabicMeaning}
+                onFocus={() => {
+                  activeTargetRef.current = { kind: 'arabicMeaning' };
+                }}
+                onChange={(e) => setSimpleArabicMeaning(e.target.value)}
+                placeholder="تفسير مختصر ومبسّط للكلمة بالعربية الفصحى السهلة..."
+                className="font-arabic-cairo w-full rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-sm font-medium text-[#1F2718] placeholder:text-[#8E9B84] focus:border-[#2D3B22] focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15"
+              />
+            </div>
+          )}
 
           {/* Meaning & Transliteration */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -522,7 +590,7 @@ export function EditVocabCardModal({
                 className="inline-flex items-center gap-1 rounded-xl border border-[#3B4D2B] bg-[#2D3B22] px-3 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] disabled:opacity-45 transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span>Add Tag</span>
+                <span>وسم · Add Tag</span>
               </button>
             </div>
 
@@ -571,7 +639,7 @@ export function EditVocabCardModal({
                   className="inline-flex items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] cursor-pointer"
                 >
                   <Plus className="h-3 w-3" aria-hidden="true" />
-                  <span>Add Example</span>
+                  <span>إضافة مثال · Add Example</span>
                 </button>
               )}
             </div>
@@ -617,9 +685,9 @@ export function EditVocabCardModal({
                             <span>
                               {isPlayingEx
                                 ? previewPhase === 'loading'
-                                  ? 'تحميل...'
-                                  : 'إيقاف'
-                                : 'Test · استمع'}
+                                  ? 'تحميل... · Loading'
+                                  : 'إيقاف · Stop'
+                                : 'استمع · Test'}
                             </span>
                           </button>
                           {onChangeSpeechRate && (

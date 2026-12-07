@@ -435,7 +435,7 @@ export function PracticeMode({
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
                   >
                     <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                    <span className="font-arabic-cairo">ملاحظاتي</span>
+                    <span className="font-arabic-cairo">ملاحظاتي · Notes</span>
                     {notesCount > 0 && (
                       <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
                         ({notesCount})
@@ -455,7 +455,7 @@ export function PracticeMode({
                           : 'text-[#DCE5D3] hover:text-white'
                       }`}
                     >
-                      All Cards ({cards.length})
+                      <span className="font-arabic-cairo">الكل · All ({cards.length})</span>
                     </button>
                     <button
                       type="button"
@@ -470,7 +470,7 @@ export function PracticeMode({
                         className={`h-3 w-3 ${scope === 'hard' ? 'text-white' : 'text-[#FACC15]'}`}
                         aria-hidden="true"
                       />
-                      <span>Difficult / Hard ({hardCount})</span>
+                      <span className="font-arabic-cairo">صعب · Hard ({hardCount})</span>
                     </button>
                     <button
                       type="button"
@@ -482,7 +482,7 @@ export function PracticeMode({
                           : 'text-[#DCE5D3] hover:text-white'
                       }`}
                     >
-                      Due / Review ({dueOrHardCount})
+                      <span className="font-arabic-cairo">للمراجعة · Due ({dueOrHardCount})</span>
                     </button>
                   </div>
                 )}
@@ -508,7 +508,7 @@ export function PracticeMode({
               }`}
             >
               <Layers className="h-3.5 w-3.5 text-[#2D3B22]" aria-hidden="true" />
-              <span>Spaced Repetition Cards</span>
+              <span className="font-arabic-cairo">تكرار متباعد · SRS</span>
             </button>
 
             <button
@@ -523,7 +523,7 @@ export function PracticeMode({
               }`}
             >
               <HelpCircle className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-              <span>Quiz Mode</span>
+              <span className="font-arabic-cairo">اختبار · Quiz</span>
             </button>
 
             <button
@@ -538,7 +538,7 @@ export function PracticeMode({
               }`}
             >
               <Zap className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-              <span>Speed Match</span>
+              <span className="font-arabic-cairo">مطابقة · Match</span>
             </button>
           </div>
         </div>
@@ -596,14 +596,14 @@ export function PracticeMode({
                   className="inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] px-5 py-2.5 text-sm font-semibold text-white hover:brightness-110 shadow-xs transition-all cursor-pointer"
                 >
                   <Layers className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
-                  <span>Practice All Saved Words ({cards.length})</span>
+                  <span className="font-arabic-cairo">تدرّب على الكل · Practice All ({cards.length})</span>
                 </button>
                 <button
                   type="button"
                   onClick={onGoToVocabulary}
-                  className="rounded-xl border border-[#DCE5D3] bg-white px-5 py-2.5 text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] transition-colors cursor-pointer"
+                  className="rounded-xl border border-[#DCE5D3] bg-white px-5 py-2.5 text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] transition-colors cursor-pointer font-arabic-cairo"
                 >
-                  Open My Vocabulary
+                  مفرداتي · Vocab
                 </button>
               </div>
             </div>
@@ -653,14 +653,14 @@ export function PracticeMode({
                   className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] transition-colors cursor-pointer"
                 >
                   <RotateCcw className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
-                  <span>Start Next Round</span>
+                  <span className="font-arabic-cairo">جولة جديدة · Next Round</span>
                 </button>
                 <button
                   type="button"
                   onClick={onGoToVocabulary}
-                  className="rounded-xl border border-[#DCE5D3] bg-white px-5 py-2.5 text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] transition-colors cursor-pointer"
+                  className="rounded-xl border border-[#DCE5D3] bg-white px-5 py-2.5 text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] transition-colors cursor-pointer font-arabic-cairo"
                 >
-                  Back to My Vocabulary
+                  مفرداتي · Vocab
                 </button>
               </div>
             </div>
@@ -729,7 +729,7 @@ export function PracticeMode({
                         className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2.5 text-xs font-semibold text-[#1F2718] hover:bg-[#EEF2E9] disabled:opacity-40 transition-colors cursor-pointer touch-manipulation"
                       >
                         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Previous</span>
+                        <span className="font-arabic-cairo">السابق · Prev</span>
                       </button>
                       <button
                         type="button"
@@ -766,14 +766,14 @@ export function PracticeMode({
                         }}
                         className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-all cursor-pointer touch-manipulation ${
                           wordAudioState !== 'idle'
-                            ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] ring-4 ring-[#DCE5D3]'
+                            ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
                             : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#FBF3DC]'
                         }`}
                       >
                         {wordAudioState === 'loading' ? (
                           <>
                             <Loader2 className="h-3.5 w-3.5 text-[#FACC15] animate-spin" aria-hidden="true" />
-                            <span>Loading...</span>
+                            <span className="font-arabic-cairo">تحميل... · Loading</span>
                           </>
                         ) : (
                           <>
@@ -783,7 +783,9 @@ export function PracticeMode({
                               }`}
                               aria-hidden="true"
                             />
-                            <span>{wordAudioState === 'playing' ? 'Playing (L)' : 'Listen (L)'}</span>
+                            <span className="font-arabic-cairo">
+                              {wordAudioState === 'playing' ? 'يعمل · Playing (L)' : 'استمع · Listen (L)'}
+                            </span>
                           </>
                         )}
                       </button>
@@ -802,7 +804,7 @@ export function PracticeMode({
                       className="inline-flex flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#3B4D2B] shadow-xs transition-colors cursor-pointer touch-manipulation"
                     >
                       <RotateCw className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
-                      <span>Flip Card</span>
+                      <span className="font-arabic-cairo">اقلب · Flip</span>
                     </button>
                   </div>
                 ) : (

@@ -173,6 +173,21 @@ input,
   animation: fadeSlideUp 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes fadeSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-slide-down {
+  animation: fadeSlideDown 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 .animate-delay-75 {
   animation-delay: 75ms;
 }
@@ -497,6 +512,7 @@ input,
   .card-flip,
   .qalam-switch-btn,
   .animate-fade-slide-up,
+  .animate-fade-slide-down,
   .animate-card-reveal,
   .animate-popover-in,
   .animate-game-shake,

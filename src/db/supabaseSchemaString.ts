@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS public.vocabulary_cards (
   word_with_tashkeel TEXT NOT NULL,
   vocalized_word TEXT,
   normalized_key TEXT NOT NULL,
+  simple_arabic_meaning TEXT,
   english_meaning TEXT NOT NULL,
   transliteration TEXT DEFAULT '',
   part_of_speech TEXT DEFAULT 'Noun',
@@ -127,6 +128,9 @@ CREATE TABLE IF NOT EXISTS public.vocabulary_cards (
 
 ALTER TABLE public.vocabulary_cards
   ADD COLUMN IF NOT EXISTS tags JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE public.vocabulary_cards
+  ADD COLUMN IF NOT EXISTS simple_arabic_meaning TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_vocab_cards_user_id ON public.vocabulary_cards(user_id);
 CREATE INDEX IF NOT EXISTS idx_vocab_cards_status ON public.vocabulary_cards(user_id, status);

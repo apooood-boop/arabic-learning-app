@@ -565,7 +565,7 @@ export function NotesDrawer({
                   className="sm:hidden inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#2D3B22] px-3 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-arabic-cairo">جديدة</span>
+                  <span className="font-arabic-cairo">جديدة · New</span>
                 </button>
               </div>
 
@@ -580,7 +580,7 @@ export function NotesDrawer({
                         : 'text-[#5A6552] hover:text-[#1F2718]'
                     }`}
                   >
-                    All Notes ({notes.length})
+                    كل الملاحظات · All ({notes.length})
                   </button>
                   <button
                     type="button"
@@ -591,7 +591,7 @@ export function NotesDrawer({
                         : 'text-[#5A6552] hover:text-[#1F2718]'
                     }`}
                   >
-                    This Context ({contextMatchCount})
+                    هذا السياق · Context ({contextMatchCount})
                   </button>
                 </div>
               )}
@@ -758,7 +758,7 @@ export function NotesDrawer({
                       className="md:hidden inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-1.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span className="font-arabic-cairo">الملاحظات</span>
+                      <span className="font-arabic-cairo">الملاحظات · Notes</span>
                     </button>
 
                     <span className="text-sm font-bold text-[#1F2718] truncate">
@@ -775,7 +775,7 @@ export function NotesDrawer({
                         onClick={handleCancelCompose}
                         className="min-h-[40px] sm:min-h-[36px] rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                       >
-                        Cancel · إلغاء
+                        إلغاء · Cancel
                       </button>
                     )}
 
@@ -787,19 +787,17 @@ export function NotesDrawer({
                       {isSaving ? (
                         <>
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          <span>Saving...</span>
+                          <span>حفظ... · Saving</span>
                         </>
                       ) : editingId ? (
                         <>
                           <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span className="font-arabic-cairo">حفظ التعديل</span>
-                          <span>· Save</span>
+                          <span className="font-arabic-cairo">حفظ التعديل · Save</span>
                         </>
                       ) : (
                         <>
                           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span className="font-arabic-cairo">حفظ الملاحظة</span>
-                          <span>· Save</span>
+                          <span className="font-arabic-cairo">حفظ · Save</span>
                         </>
                       )}
                     </button>
@@ -840,7 +838,7 @@ export function NotesDrawer({
                             onClick={() => setAttachedContext(activeContext)}
                             className="font-semibold text-[#2D3B22] hover:underline cursor-pointer"
                           >
-                            + Attach current context
+                            + ربط السياق · Attach
                           </button>
                         )}
                       </div>
@@ -892,7 +890,7 @@ export function NotesDrawer({
                       className="md:hidden inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-1.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span className="font-arabic-cairo">كل الملاحظات</span>
+                      <span className="font-arabic-cairo">كل الملاحظات · All</span>
                     </button>
 
                     <button
@@ -901,7 +899,7 @@ export function NotesDrawer({
                       className="md:hidden inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#2D3B22] px-3 py-1.5 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span className="font-arabic-cairo">جديدة</span>
+                      <span className="font-arabic-cairo">جديدة · New</span>
                     </button>
 
                     <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-[#5A6552] font-mono tabular-nums">
@@ -929,14 +927,14 @@ export function NotesDrawer({
                           onClick={() => void handleConfirmDelete(selectedNote.id)}
                           className="min-h-[40px] sm:min-h-[36px] rounded-xl bg-[#C2410C] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#9A3412] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                         >
-                          {deletingId === selectedNote.id ? 'Deleting...' : 'Confirm Delete'}
+                          {deletingId === selectedNote.id ? 'حذف... · Deleting' : 'تأكيد الحذف · Delete'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
                           className="min-h-[40px] sm:min-h-[36px] rounded-xl border border-[#DCE5D3] bg-white px-3 py-1.5 text-xs font-semibold text-[#5A6552] hover:bg-[#EEF2E9] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                         >
-                          Cancel
+                          إلغاء · Cancel
                         </button>
                       </div>
                     ) : (
@@ -946,7 +944,7 @@ export function NotesDrawer({
                         className="inline-flex min-h-[40px] sm:min-h-[36px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#6B7861] hover:border-orange-300 hover:bg-[#FEF2E8] hover:text-[#C2410C] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span className="font-arabic-cairo">حذف</span>
+                        <span className="font-arabic-cairo">حذف · Delete</span>
                       </button>
                     )}
                   </div>
@@ -1036,7 +1034,7 @@ export function NotesDrawer({
               className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#DCE5D3] bg-[#F4F7EF] px-4 py-2 text-xs font-bold text-[#2D3B22] active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer touch-manipulation"
             >
               <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="font-arabic-cairo">العودة للقائمة</span>
+              <span className="font-arabic-cairo">القائمة · List</span>
             </button>
           ) : (
             <button
@@ -1045,7 +1043,7 @@ export function NotesDrawer({
               className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer touch-manipulation shadow-xs"
             >
               <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="font-arabic-cairo">ملاحظة جديدة</span>
+              <span className="font-arabic-cairo">ملاحظة جديدة · New</span>
             </button>
           )}
 
@@ -1056,7 +1054,7 @@ export function NotesDrawer({
             className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-2 text-xs font-bold text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
           >
             <X className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="font-arabic-cairo">إغلاق</span>
+            <span className="font-arabic-cairo">إغلاق · Close</span>
           </button>
         </footer>
       </section>

@@ -9,7 +9,7 @@ export type NavSection =
   | 'listening';
 
 export type VocabStudyMode = 'cards' | 'srs' | 'quiz' | 'match';
-export type VocabCardsViewMode = 'grid' | 'focus';
+export type VocabCardsViewMode = 'grid' | 'list' | 'focus';
 export type VocabFilterMode =
   | 'all'
   | 'needs_review'
@@ -93,9 +93,11 @@ export const DEFAULT_NAVIGATION_ROUTE: AppNavigationRoute = {
   lessonId: null,
 };
 
+export const VOCAB_VIEW_MODE_STORAGE_KEY = 'qalam_vocab_view_mode_v1';
+
 export const DEFAULT_VOCABULARY_SUBSTATE: VocabularySubState = {
   studyMode: 'cards',
-  viewMode: 'grid',
+  viewMode: 'list',
   filter: 'all',
   sortBy: 'newest',
   srsScope: 'all',
@@ -135,7 +137,7 @@ const VALID_TABS = new Set<ActiveTab>([
 
 const VALID_LEVELS = new Set<ProficiencyLevel>(['beginner', 'intermediate', 'advanced']);
 const VALID_VOCAB_STUDY_MODES = new Set<VocabStudyMode>(['cards', 'srs', 'quiz', 'match']);
-const VALID_VOCAB_VIEW_MODES = new Set<VocabCardsViewMode>(['grid', 'focus']);
+const VALID_VOCAB_VIEW_MODES = new Set<VocabCardsViewMode>(['grid', 'list', 'focus']);
 const VALID_VOCAB_FILTERS = new Set<VocabFilterMode>([
   'all',
   'needs_review',
@@ -192,6 +194,32 @@ const NAV_ROUTE_STORAGE_PREFIX = 'qalam_nav_route_v1::';
 const NAV_SUBSTATE_STORAGE_PREFIX = 'qalam_nav_substate_v1::';
 const NAV_SCROLL_STORAGE_PREFIX = 'qalam_nav_scroll_v1::';
 const MAX_STORED_SCROLL_ENTRIES = 24;
+
+export function readExplicitSavedVocabViewMode(): VocabCardsViewMode | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(VOCAB_VIEW_MODE_STORAGE_KEY);
+    if (!raw) return null;
+    const normalized = raw.trim() as VocabCardsViewMode;
+    return VALID_VOCAB_VIEW_MODES.has(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readSavedVocabViewMode(): VocabCardsViewMode {
+  return readExplicitSavedVocabViewMode() ?? DEFAULT_VOCABULARY_SUBSTATE.viewMode;
+}
+
+export function saveVocabViewMode(viewMode: VocabCardsViewMode): void {
+  if (typeof window === 'undefined') return;
+  if (!VALID_VOCAB_VIEW_MODES.has(viewMode)) return;
+  try {
+    window.localStorage.setItem(VOCAB_VIEW_MODE_STORAGE_KEY, viewMode);
+  } catch {
+    // Ignore storage errors (private browsing / quota)
+  }
+}
 
 export function sanitizeVocabularySubState(
   raw?: Partial<VocabularySubState> | null
@@ -426,14 +454,14 @@ export function validateVocabularySubStateForData(
   if (data.totalCards <= 0) {
     if (
       next.studyMode !== 'cards' ||
-      next.viewMode !== 'grid' ||
+      next.viewMode !== 'list' ||
       next.filter !== 'all' ||
       next.srsScope !== 'all'
     ) {
       fellBack = true;
     }
     next.studyMode = 'cards';
-    next.viewMode = 'grid';
+    next.viewMode = 'list';
     next.filter = 'all';
     next.srsScope = 'all';
     return { state: next, fellBack };
@@ -873,18 +901,36 @@ export function readSavedSectionSubStates(scope: string): {
   states: SectionSubStates;
   fellBack: boolean;
 } {
+  const preferredViewMode = readSavedVocabViewMode();
   if (typeof window === 'undefined') {
-    return { states: sanitizeSectionSubStates(null).states, fellBack: false };
+    return {
+      states: sanitizeSectionSubStates({
+        vocabulary: { ...DEFAULT_VOCABULARY_SUBSTATE, viewMode: preferredViewMode },
+      }).states,
+      fellBack: false,
+    };
   }
   try {
     const raw = window.sessionStorage.getItem(`${NAV_SUBSTATE_STORAGE_PREFIX}${scope}`);
     if (!raw) {
-      return { states: sanitizeSectionSubStates(null).states, fellBack: false };
+      return {
+        states: sanitizeSectionSubStates({
+          vocabulary: { ...DEFAULT_VOCABULARY_SUBSTATE, viewMode: preferredViewMode },
+        }).states,
+        fellBack: false,
+      };
     }
     const parsed = JSON.parse(raw) as Partial<SectionSubStates>;
-    return sanitizeSectionSubStates(parsed);
+    const sanitized = sanitizeSectionSubStates(parsed);
+    sanitized.states.vocabulary.viewMode = preferredViewMode;
+    return sanitized;
   } catch {
-    return { states: sanitizeSectionSubStates(null).states, fellBack: true };
+    return {
+      states: sanitizeSectionSubStates({
+        vocabulary: { ...DEFAULT_VOCABULARY_SUBSTATE, viewMode: preferredViewMode },
+      }).states,
+      fellBack: true,
+    };
   }
 }
 
@@ -1042,9 +1088,11 @@ export function resolveInitialNavigation(
       typeof window !== 'undefined' &&
       Boolean(window.location.hash) &&
       !isSupabaseAuthHash(window.location.hash);
+    const defaultSubStates = sanitizeSectionSubStates(null).states;
+    defaultSubStates.vocabulary.viewMode = readSavedVocabViewMode();
     return {
       route: DEFAULT_NAVIGATION_ROUTE,
-      subStates: sanitizeSectionSubStates(null).states,
+      subStates: defaultSubStates,
       restoreScrollY: 0,
       shouldReplaceHash: false,
       shouldClearHash: hasAuthHash,

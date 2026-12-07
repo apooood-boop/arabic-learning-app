@@ -447,12 +447,12 @@ export function EditLessonModal({
                 {isSubmitting ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" aria-hidden="true" />
-                    <span className="font-arabic-cairo">جاري الحفظ...</span>
+                    <span className="font-arabic-cairo">جاري الحفظ... · Saving</span>
                   </>
                 ) : (
                   <>
                     <Save className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
-                    <span className="font-arabic-cairo">حفظ التعديلات</span>
+                    <span className="font-arabic-cairo">حفظ التعديلات · Save</span>
                   </>
                 )}
               </button>

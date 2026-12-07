@@ -904,7 +904,7 @@ export function QuizMode({
               className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] transition-colors cursor-pointer"
             >
               <RotateCcw className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
-              <span>Practice Missed Words ({wrongCardIds.length})</span>
+              <span>تدرّب على الأخطاء · Missed ({wrongCardIds.length})</span>
             </button>
           )}
           <button
@@ -913,7 +913,7 @@ export function QuizMode({
             className="inline-flex items-center gap-2 rounded-xl bg-[#D4A338] px-5 py-2.5 text-sm font-bold text-[#1F2718] hover:bg-[#E8B948] transition-colors cursor-pointer"
           >
             <Shuffle className="h-4 w-4" aria-hidden="true" />
-            <span>New Random Quiz</span>
+            <span>جولة جديدة · New Quiz</span>
           </button>
         </div>
         <QuizConfettiOverlay burst={confettiBurst} />
@@ -933,7 +933,7 @@ export function QuizMode({
             onClick={() => setQuizTagFilter('all')}
             className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
           >
-            <span>Quiz All Tags ({cards.length})</span>
+            <span>كل التصنيفات · All ({cards.length})</span>
           </button>
         </div>
       );
@@ -961,7 +961,7 @@ export function QuizMode({
               onClick={onSwitchToAll}
               className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] transition-colors cursor-pointer"
             >
-              <span>Practice All Saved Words ({cards.length})</span>
+              <span>كل الكلمات · All ({cards.length})</span>
             </button>
           )}
         </div>
@@ -1005,7 +1005,7 @@ export function QuizMode({
             }`}
           >
             <Sparkles className="h-3 w-3" aria-hidden="true" />
-            <span>Mixed</span>
+            <span>مختلط · Mixed</span>
           </button>
           <button
             type="button"
@@ -1017,7 +1017,7 @@ export function QuizMode({
             }`}
           >
             <HelpCircle className="h-3 w-3" aria-hidden="true" />
-            <span>Multiple Choice</span>
+            <span>اختيار متعدد · MC</span>
           </button>
           <button
             type="button"
@@ -1029,7 +1029,7 @@ export function QuizMode({
             }`}
           >
             <Pencil className="h-3 w-3" aria-hidden="true" />
-            <span>Fill in the Blank</span>
+            <span>أكمل الفراغ · Blank</span>
           </button>
         </div>
 
@@ -1072,7 +1072,7 @@ export function QuizMode({
                       : 'text-[#5A6552] hover:text-[#1F2718]'
                   }`}
                 >
-                  {sz === 'all' ? 'All' : `${sz} Qs`}
+                  {sz === 'all' ? 'الكل · All' : `${sz} س · ${sz} Qs`}
                 </button>
               ))}
             </div>
@@ -1119,7 +1119,7 @@ export function QuizMode({
               ) : (
                 <VolumeX className="h-3.5 w-3.5 text-[#4A5543]" aria-hidden="true" />
               )}
-              <span>{soundEffectsEnabled ? 'SFX On' : 'SFX Off'}</span>
+              <span>{soundEffectsEnabled ? 'صوت: تشغيل · SFX On' : 'صامت · SFX Off'}</span>
             </button>
 
             <button
@@ -1128,7 +1128,7 @@ export function QuizMode({
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer whitespace-nowrap shrink-0 touch-manipulation"
             >
               <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>New Random Round</span>
+              <span>جولة جديدة · New</span>
             </button>
           </div>
         </div>
@@ -1227,7 +1227,7 @@ export function QuizMode({
                   {wordAudioState === 'loading' ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 text-[#E8B948] animate-spin" aria-hidden="true" />
-                      <span>Loading...</span>
+                      <span>تحميل... · Loading</span>
                     </>
                   ) : (
                     <>
@@ -1237,7 +1237,7 @@ export function QuizMode({
                         }`}
                         aria-hidden="true"
                       />
-                      <span>{wordAudioState === 'playing' ? 'Playing (L)' : 'Listen (L)'}</span>
+                      <span>{wordAudioState === 'playing' ? 'يعمل (L) · Playing' : 'استمع (L) · Listen'}</span>
                     </>
                   )}
                 </button>
@@ -1256,7 +1256,7 @@ export function QuizMode({
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] transition-colors cursor-pointer"
                   >
                     <BookOpen className="h-3.5 w-3.5 text-[#2D3B22]" aria-hidden="true" />
-                    <span>{showContextHint ? 'Hide Context Clue' : 'Show Context Clue'}</span>
+                    <span>{showContextHint ? 'إخفاء السياق · Hide Clue' : 'سياق · Context'}</span>
                   </button>
                 )}
 
@@ -1398,7 +1398,7 @@ export function QuizMode({
                   ) : (
                     <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                   )}
-                  <span>{wordAudioState === 'playing' ? 'Playing Audio Clue' : 'Audio Clue'}</span>
+                  <span>{wordAudioState === 'playing' ? 'يعمل · Playing' : 'استمع · Audio Clue'}</span>
                 </button>
                 {onChangeSpeechRate && (
                   <SpeechSpeedControl
@@ -1433,7 +1433,7 @@ export function QuizMode({
                         : 'border-[#DCE5D3] bg-white text-[#5A6552] hover:text-[#1F2718]'
                     }`}
                   >
-                    <span>{showWordBank ? 'Hide Word Bank' : 'Word Bank'}</span>
+                    <span>{showWordBank ? 'إخفاء البنك · Hide Bank' : 'بنك الكلمات · Bank'}</span>
                   </button>
                 )}
               </div>
@@ -1479,14 +1479,14 @@ export function QuizMode({
                       className="inline-flex min-h-[44px] flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl bg-[#2D3B22] px-5 py-3 text-sm font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-45 transition-colors cursor-pointer touch-manipulation"
                     >
                       <Check className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
-                      <span>Check</span>
+                      <span>تحقق · Check</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleRevealFillAnswer}
                       className="min-h-[44px] rounded-xl border border-[#DCE5D3] bg-white px-4 py-3 text-xs font-semibold text-[#4A5543] hover:bg-[#FEF2E8] hover:text-[#9A3412] transition-colors cursor-pointer touch-manipulation"
                     >
-                      Skip
+                      تخطي · Skip
                     </button>
                   </div>
                 )}
@@ -1568,7 +1568,7 @@ export function QuizMode({
               onClick={handleNext}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <span>{currentIndex + 1 >= questions.length ? 'See Retention Results' : 'Next Random Card'}</span>
+              <span>{currentIndex + 1 >= questions.length ? 'النتائج · Results' : 'التالي · Next'}</span>
               <ArrowRight className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />
             </button>
           </div>
@@ -1822,7 +1822,7 @@ export function SpeedMatchGame({
           className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer touch-manipulation"
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>New Set</span>
+          <span>جولة جديدة · New Set</span>
         </button>
       </div>
 
@@ -1851,7 +1851,7 @@ export function SpeedMatchGame({
             className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] transition-colors cursor-pointer"
           >
             <RotateCcw className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
-            <span>Play Faster Round</span>
+            <span>جولة أسرع · Play Again</span>
           </button>
         </div>
       ) : (

@@ -1142,7 +1142,7 @@ export function LessonReader({
           className="inline-flex items-center gap-2 text-sm font-semibold text-[#2D3B22] hover:text-[#9A6F14] transition-colors cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Back to {levelMeta.en} Lessons</span>
+          <span>العودة للدروس · Back to {levelMeta.en}</span>
         </button>
 
         <div className="flex items-center gap-2 text-xs text-[#5A6552] font-mono tabular-nums">
@@ -1231,17 +1231,17 @@ export function LessonReader({
                   {isSpeaking && isLoadingSpeech ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E8B948]" aria-hidden="true" />
-                      <span>Loading Audio...</span>
+                      <span>تحميل الصوت... · Loading</span>
                     </>
                   ) : isSpeaking ? (
                     <>
                       <Volume2 className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-                      <span>Playing · Pause</span>
+                      <span>يعمل · Pause</span>
                     </>
                   ) : (
                     <>
                       <Play className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                      <span>Listen &amp; Follow · استمع وتابع</span>
+                      <span>استمع وتابع · Listen</span>
                     </>
                   )}
                 </button>
@@ -1254,7 +1254,7 @@ export function LessonReader({
                     className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${themeStyles.toolbarBtn}`}
                   >
                     <Square className="h-3 w-3" aria-hidden="true" />
-                    <span>Stop</span>
+                    <span>إيقاف · Stop</span>
                   </button>
                 )}
 
@@ -1281,7 +1281,7 @@ export function LessonReader({
                   : themeStyles.toolbarBtn
               }`}
             >
-              {preferences.showTashkeel ? 'Smart Tashkeel: On' : 'Tashkeel: Off'}
+              {preferences.showTashkeel ? 'تشكيل: مفعّل · Tashkeel: On' : 'تشكيل: متوقف · Off'}
             </button>
 
             <div
@@ -1392,7 +1392,7 @@ export function LessonReader({
                     }`}
                   >
                     <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>{opt.label}</span>
+                    <span>{opt.ar} · {opt.label}</span>
                   </button>
                 );
               })}
@@ -1405,7 +1405,7 @@ export function LessonReader({
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${themeStyles.toolbarBtn}`}
               >
                 <Video className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                <span>{showVideo ? 'Hide Video' : 'Show Video'}</span>
+                <span>{showVideo ? 'إخفاء الفيديو · Hide Video' : 'عرض الفيديو · Show Video'}</span>
               </button>
             )}
 
@@ -1440,7 +1440,7 @@ export function LessonReader({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-3.5 py-1.5 text-xs font-bold text-[#1F2718] hover:bg-[#F5E7BC] transition-colors cursor-pointer"
               >
                 <Pencil className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                <span className="font-arabic-cairo">تعديل الدرس</span>
+                <span className="font-arabic-cairo">تعديل الدرس · Edit</span>
               </button>
             )}
           </div>
@@ -1717,9 +1717,9 @@ export function LessonReader({
                   <span>
                     {quizLoading
                       ? quizAttempt > 0
-                        ? 'Generating 3 Fresh Questions...'
-                        : 'Generating 3 Questions...'
-                      : 'اختبر فهمك (Test Your Understanding)'}
+                        ? 'جاري التوليد... · Generating'
+                        : 'جاري التوليد... · Generating'
+                      : 'اختبر فهمك · Quiz'}
                   </span>
                 </button>
               )}
@@ -1733,7 +1733,7 @@ export function LessonReader({
                   onClick={handleGenerateQuiz}
                   className="font-semibold text-[#9A3412] underline cursor-pointer"
                 >
-                  Retry
+                  إعادة المحاولة · Retry
                 </button>
               </div>
             )}
@@ -1880,7 +1880,7 @@ export function LessonReader({
                       className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#3E522D] transition-colors shrink-0 cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />
-                      <span>New Comprehension Quiz</span>
+                      <span>اختبار جديد · New Quiz</span>
                     </button>
                   </div>
                 )}

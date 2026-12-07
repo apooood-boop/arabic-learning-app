@@ -581,6 +581,15 @@ function parseGeminiTranslationOutput(
             contextLabel: ex.contextLabel?.trim(),
           }));
 
+        const allowSimpleArabic =
+          targetLevel === 'intermediate' || targetLevel === 'advanced';
+        const rawSimpleArabic =
+          allowSimpleArabic &&
+          typeof parsed.simpleArabicMeaning === 'string' &&
+          /[\u0621-\u064A]/.test(parsed.simpleArabicMeaning)
+            ? applySmartPartialTashkeel(parsed.simpleArabicMeaning.trim())
+            : undefined;
+
         return {
           word: stripTashkeel(finalDisplayWord),
           wordWithTashkeel: finalDisplayWord,
@@ -595,6 +604,7 @@ function parseGeminiTranslationOutput(
           wordType: resolvedWordType,
           root: formatMinimalArabicRoot(parsed.root),
           transliteration: (parsed.transliteration || '').trim(),
+          ...(rawSimpleArabic ? { simpleArabicMeaning: rawSimpleArabic } : {}),
           englishMeaning: rawMeaning,
           examples: cleanExamples,
           level: targetLevel,
@@ -800,6 +810,9 @@ export async function analyzeArabicWordClient(params: {
       return buildResilientWordAnalysis(trimmedWord, trimmedContext, cooldownMsg, targetLevel);
     }
 
+    const includeSimpleArabicMeaning =
+      targetLevel === 'intermediate' || targetLevel === 'advanced';
+
     const prompt = `Translate and analyze this Arabic word or phrase accurately for a ${targetLevel} learner.
 Arabic word/phrase: "${trimmedWord}"
 ${trimmedContext !== trimmedWord ? `Context sentence: "${trimmedContext}"` : ''}
@@ -814,7 +827,12 @@ Return JSON with:
 - partOfSpeech: concise English POS (e.g. "Noun", "Verb (Present)", "Adjective", "Phrase").
 - wordType: ONE Arabic category from: "اسم", "فعل", "حرف", "ظرف", "صفة", or "ضمير".
 - root: ONLY the 3 or 4 root Arabic letters separated by " - " (e.g. "ك - ت - ب"), or "" if none.
-- transliteration: clean Latin phonetic transliteration of the standalone word/phrase.
+- transliteration: clean Latin phonetic transliteration of the standalone word/phrase.${
+      includeSimpleArabicMeaning
+        ? `
+- simpleArabicMeaning: "معنى الكلمة" — a very brief, simplified explanation of the Arabic word using the simplest, clearest Arabic words possible (3–8 Arabic words max; e.g. "مَسْؤُولِيَّة" -> "تَحَمُّلُ الوَاجِبِ وَنَتَائِجِ الأَفْعَالِ"، "مُبَادَرَة" -> "خُطْوَةٌ يَبْدَأُ بِهَا الشَّخْصُ لِتَحْقِيقِ هَدَفٍ").`
+        : ''
+    }
 - englishMeaning: accurate English translation and brief contextual meaning if needed.
 - examples: 2 natural Arabic sentences strictly calibrated to the ${targetLevel} level with Smart Partial Tashkeel, English translation, and contextLabel.`;
 
@@ -848,6 +866,9 @@ Return JSON with:
                 wordType: { type: 'STRING' },
                 root: { type: 'STRING' },
                 transliteration: { type: 'STRING' },
+                ...(includeSimpleArabicMeaning
+                  ? { simpleArabicMeaning: { type: 'STRING' } }
+                  : {}),
                 englishMeaning: { type: 'STRING' },
                 examples: {
                   type: 'ARRAY',
@@ -869,6 +890,7 @@ Return JSON with:
                 'wordType',
                 'root',
                 'transliteration',
+                ...(includeSimpleArabicMeaning ? ['simpleArabicMeaning'] : []),
                 'englishMeaning',
                 'examples',
               ],
@@ -2556,6 +2578,7 @@ export async function fetchMoreWordExamplesClient(params: {
   level?: ProficiencyLevel;
   existingExamples?: SentencePair[];
   count?: number;
+  concisePractice?: boolean;
 }): Promise<{ examples: SentencePair[]; source: 'gemini' | 'fallback'; notice?: string }> {
   const cleanWord = params.word.trim();
   if (!cleanWord) {
@@ -2597,6 +2620,12 @@ export async function fetchMoreWordExamplesClient(params: {
             .join('\n')
         : 'None yet.';
 
+    const levelDirective = params.concisePractice
+      ? `PRACTICE SENTENCE STYLE:
+- EVERY sentence MUST be concise, simple, and crystal-clear (4–8 Arabic words max) for rapid active recall practice, regardless of learner level.
+- Use straightforward everyday vocabulary and put each sentence in a DIFFERENT real-life context (e.g. Home/Family, Work/Study, Daily Conversation, Travel/Market).`
+      : getLevelExampleInstruction(targetLevel);
+
     const parsed = await generateGeminiJson<{
       examples?: Array<{
         arabic?: string;
@@ -2608,16 +2637,16 @@ export async function fetchMoreWordExamplesClient(params: {
         params.englishMeaning ? ` (meaning: "${params.englishMeaning}")` : ''
       }${params.partOfSpeech ? ` [${params.partOfSpeech}]` : ''}.
 
-${getLevelExampleInstruction(targetLevel)}
+${levelDirective}
 
 Existing examples to NOT repeat or closely paraphrase:
 ${existingSummary}
 
 Requirements:
-- Return ${requestedCount} genuinely fresh sentences showing varied everyday, academic, conversational, or idiomatic contexts (including polysemous nuances if applicable).
+- Return ${requestedCount} genuinely fresh sentences showing varied everyday, academic, conversational, or practical contexts.
 - Inflect or attach natural prefixes/suffixes (such as ال or بـ or verb conjugation) so each sentence is 100% natural Arabic.
 - Apply Smart Partial Tashkeel (التشكيل الجزئي الذكي) to every Arabic sentence.
-- Include a short 2-3 word English contextLabel (e.g., "Daily Conversation", "News & Media", "Figurative Sense", "Workplace").`,
+- Include a short 2-3 word English contextLabel (e.g., "Daily Conversation", "Work & Study", "Home Life", "Travel").`,
       systemInstruction:
         'You are an expert Arabic lexicographer and language coach. Return fresh, natural Modern Standard Arabic example sentences with accurate English translations in JSON.',
       timeoutMs: GEMINI_FETCH_TIMEOUT_MS,

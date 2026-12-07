@@ -98,7 +98,7 @@ export function VocabSortDropdown({
             isCustomSort ? 'text-[#FEF08A]' : 'text-[#5A6552]'
           }`}
         >
-          ({activeOption.en})
+          · {activeOption.en}
         </span>
         <ChevronDown
           className={`h-3.5 w-3.5 transition-transform ${

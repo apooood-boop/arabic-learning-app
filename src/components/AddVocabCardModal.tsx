@@ -57,6 +57,7 @@ interface AddVocabCardModalProps {
 
 type FocusedArabicTarget =
   | { kind: 'word' }
+  | { kind: 'arabicMeaning' }
   | { kind: 'example'; index: number };
 
 const TASHKEEL_BUTTONS: Array<{ mark: string; labelAr: string; labelEn: string }> = [
@@ -96,6 +97,8 @@ export function AddVocabCardModal({
   onClose,
 }: AddVocabCardModalProps) {
   const [wordAr, setWordAr] = useState('');
+  const [level, setLevel] = useState<ProficiencyLevel>(defaultLevel);
+  const [simpleArabicMeaning, setSimpleArabicMeaning] = useState('');
   const [englishMeaning, setEnglishMeaning] = useState('');
   const [root, setRoot] = useState('');
   const [transliteration, setTransliteration] = useState('');
@@ -125,6 +128,7 @@ export function AddVocabCardModal({
 
   const activeTargetRef = useRef<FocusedArabicTarget>({ kind: 'word' });
   const wordInputRef = useRef<HTMLInputElement | null>(null);
+  const arabicMeaningInputRef = useRef<HTMLInputElement | null>(null);
   const exampleRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
   const genSeqRef = useRef(0);
   const mountedRef = useRef(true);
@@ -146,6 +150,8 @@ export function AddVocabCardModal({
     }
 
     setWordAr('');
+    setLevel(defaultLevel);
+    setSimpleArabicMeaning('');
     setEnglishMeaning('');
     setRoot('');
     setTransliteration('');
@@ -170,7 +176,7 @@ export function AddVocabCardModal({
       wordInputRef.current?.focus();
     }, 40);
     return () => window.clearTimeout(focusTimer);
-  }, [isOpen]);
+  }, [defaultLevel, isOpen]);
 
   // Escape key closes safely without interfering with underlying Focus Card keyboard navigation
   useEffect(() => {
@@ -262,6 +268,29 @@ export function AddVocabCardModal({
       return;
     }
 
+    if (target.kind === 'arabicMeaning') {
+      const input = arabicMeaningInputRef.current;
+      const start = input?.selectionStart ?? simpleArabicMeaning.length;
+      const end = input?.selectionEnd ?? simpleArabicMeaning.length;
+      if (!isValidArabicTashkeelAnchor(simpleArabicMeaning, start)) {
+        setAnchorHint('ضع المؤشر مباشرة بعد حرف عربي لإضافة الحركة · Place cursor after an Arabic letter.');
+        input?.focus();
+        return;
+      }
+      const next = sanitizeArabicTashkeel(
+        simpleArabicMeaning.slice(0, start) + mark + simpleArabicMeaning.slice(end)
+      );
+      setSimpleArabicMeaning(next);
+      window.requestAnimationFrame(() => {
+        if (input) {
+          input.focus();
+          const pos = Math.min(next.length, start + mark.length);
+          input.setSelectionRange(pos, pos);
+        }
+      });
+      return;
+    }
+
     const idx = target.index;
     const area = exampleRefs.current[idx];
     const currentText = examples[idx]?.arabic ?? '';
@@ -293,6 +322,9 @@ export function AddVocabCardModal({
     if (target.kind === 'word') {
       setWordAr((prev) => stripTashkeel(prev));
       wordInputRef.current?.focus();
+    } else if (target.kind === 'arabicMeaning') {
+      setSimpleArabicMeaning((prev) => stripTashkeel(prev));
+      arabicMeaningInputRef.current?.focus();
     } else {
       const idx = target.index;
       setExamples((prev) =>
@@ -408,7 +440,7 @@ export function AddVocabCardModal({
       const analysis = await analyzeArabicWordClient({
         word: cleanWord,
         contextSentence: contextExample || cleanWord,
-        level: defaultLevel,
+        level,
       });
 
       if (!mountedRef.current || genSeqRef.current !== requestSeq) {
@@ -436,6 +468,13 @@ export function AddVocabCardModal({
       }
 
       setEnglishMeaning(analysis.englishMeaning.trim());
+      if (level === 'intermediate' || level === 'advanced') {
+        if (analysis.simpleArabicMeaning?.trim()) {
+          setSimpleArabicMeaning(sanitizeArabicTashkeel(analysis.simpleArabicMeaning.trim()));
+        }
+      } else {
+        setSimpleArabicMeaning('');
+      }
 
       const formattedRoot = formatMinimalArabicRoot(analysis.root);
       if (formattedRoot) {
@@ -574,6 +613,11 @@ export function AddVocabCardModal({
             partOfSpeech: resolvedPos,
           });
 
+    const cleanedSimpleArabicMeaning =
+      (level === 'intermediate' || level === 'advanced') && simpleArabicMeaning.trim()
+        ? sanitizeArabicTashkeel(simpleArabicMeaning.trim())
+        : undefined;
+
     const newCard: VocabCard = {
       id: `vocab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       word: stripTashkeel(cleanedWord) || cleanedWord,
@@ -586,8 +630,9 @@ export function AddVocabCardModal({
       root: cleanedRoot,
       transliteration: cleanedTranslit,
       englishMeaning: cleanedMeaning,
+      simpleArabicMeaning: cleanedSimpleArabicMeaning,
       examples: cleanedExamples,
-      level: defaultLevel,
+      level,
       source: usedAutoGenerate ? autoGenSource ?? 'gemini' : undefined,
       status: 'needs_review',
       createdAt: Date.now(),
@@ -712,7 +757,7 @@ export function AddVocabCardModal({
                 className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#4A5543] hover:text-[#1F2718] hover:bg-[#FAFBF8] cursor-pointer touch-manipulation"
               >
                 <Eraser className="h-3 w-3" aria-hidden="true" />
-                <span>إزالة التشكيل</span>
+                <span>إزالة التشكيل · Clear</span>
               </button>
             </div>
             <div dir="rtl" className="flex flex-wrap items-center gap-1.5">
@@ -770,8 +815,8 @@ export function AddVocabCardModal({
                   <span>
                     {previewTarget === 'word'
                       ? previewPhase === 'loading'
-                        ? 'تحميل...'
-                        : 'إيقاف'
+                        ? 'تحميل... · Cancel'
+                        : 'إيقاف · Stop'
                       : 'استمع · Audio'}
                   </span>
                 </button>
@@ -819,13 +864,13 @@ export function AddVocabCardModal({
                 {isGenerating ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin text-[#9A6F14]" aria-hidden="true" />
-                    <span className="font-arabic-cairo">جاري التوليد...</span>
+                    <span className="font-arabic-cairo">جاري التوليد... · Generating</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4 text-[#9A6F14]" aria-hidden="true" />
                     <span className="font-arabic-cairo text-right leading-tight">
-                      توليد تلقائي
+                      توليد تلقائي · Auto Fill
                       <span className="block text-[10px] font-medium text-[#6B5A28] font-sans">
                         Meaning · Root · Example
                       </span>
@@ -852,6 +897,90 @@ export function AddVocabCardModal({
                   <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
                 )}
                 <span dir="auto">{autoGenNotice.text}</span>
+              </div>
+            )}
+          </div>
+
+          {/* 1.5 Proficiency Level Selector + Simple Arabic Meaning (Intermediate & Advanced Only) */}
+          <div className="space-y-3 rounded-xl border border-[#DCE5D3] bg-white p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#2D3B22]">
+                Proficiency Level · <span className="font-arabic-cairo text-[#9A6F14]">المستوى</span>
+              </span>
+              <div
+                role="group"
+                aria-label="Card proficiency level"
+                className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-1"
+              >
+                {(
+                  [
+                    { value: 'beginner', ar: 'مبتدئ', en: 'Beginner' },
+                    { value: 'intermediate', ar: 'متوسط', en: 'Intermediate' },
+                    { value: 'advanced', ar: 'متقدم', en: 'Advanced' },
+                  ] as const
+                ).map((item) => {
+                  const isActive = level === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => {
+                        setLevel(item.value);
+                        if (item.value === 'beginner') {
+                          setSimpleArabicMeaning('');
+                        }
+                      }}
+                      aria-pressed={isActive}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#2D3B22] text-[#FEF08A] shadow-2xs'
+                          : 'text-[#5A6552] hover:text-[#1F2718]'
+                      }`}
+                    >
+                      <span className="font-arabic-cairo">{item.ar}</span>
+                      <span className="opacity-65">·</span>
+                      <span>{item.en}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {(level === 'intermediate' || level === 'advanced') && (
+              <div className="space-y-1.5 border-t border-[#EEF2E9] pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="add-card-meaning-ar"
+                    className="text-xs font-semibold text-[#2D3B22] flex items-center gap-1.5"
+                  >
+                    <span className="font-arabic-cairo text-[#2D3B22]">
+                      معنى الكلمة (بالعربية المبسطة)
+                    </span>
+                    <span className="text-[11px] font-normal text-[#5A6552]">
+                      · Simple Arabic Meaning
+                    </span>
+                  </label>
+                  <span className="rounded-md bg-[#FBF3DC] border border-[#E5CE8F] px-2 py-0.5 text-[10px] font-semibold text-[#7A5B10]">
+                    يظهر للمتوسط والمتقدم فقط
+                  </span>
+                </div>
+                <input
+                  id="add-card-meaning-ar"
+                  ref={arabicMeaningInputRef}
+                  type="text"
+                  dir="rtl"
+                  lang="ar"
+                  value={simpleArabicMeaning}
+                  onFocus={() => {
+                    activeTargetRef.current = { kind: 'arabicMeaning' };
+                  }}
+                  onChange={(e) => {
+                    setSimpleArabicMeaning(e.target.value);
+                    setAnchorHint(null);
+                  }}
+                  placeholder="تفسير مختصر ومبسّط للكلمة بالعربية الفصحى السهلة..."
+                  className="font-arabic-cairo w-full rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3.5 py-2 text-sm font-medium text-[#1F2718] placeholder:text-[#8E9B84] focus:border-[#2D3B22] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15"
+                />
               </div>
             )}
           </div>
@@ -1020,9 +1149,9 @@ export function AddVocabCardModal({
                             <span>
                               {isPlayingEx
                                 ? previewPhase === 'loading'
-                                  ? 'تحميل...'
-                                  : 'إيقاف'
-                                : 'استمع'}
+                                  ? 'تحميل... · Loading'
+                                  : 'إيقاف · Stop'
+                                : 'استمع · Listen'}
                             </span>
                           </button>
                           <button
@@ -1147,7 +1276,7 @@ export function AddVocabCardModal({
                 className="inline-flex items-center gap-1 rounded-xl border border-[#3B4D2B] bg-[#2D3B22] px-3 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] disabled:opacity-45 transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span>Add Tag</span>
+                <span>وسم · Add Tag</span>
               </button>
             </div>
 
@@ -1191,7 +1320,7 @@ export function AddVocabCardModal({
               {isSaving ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FACC15]" aria-hidden="true" />
-                  <span>جاري الحفظ...</span>
+                  <span>جاري الحفظ... · Saving</span>
                 </>
               ) : (
                 <>

@@ -383,7 +383,7 @@ export function ExamsView({
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
               >
                 <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span className="font-arabic-cairo">ملاحظاتي</span>
+                <span className="font-arabic-cairo">ملاحظاتي · Notes</span>
                 {notesCount > 0 && (
                   <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
                     ({notesCount})
@@ -404,9 +404,9 @@ export function ExamsView({
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: 'saved', label: `Saved Words (${cards.length})` },
-                  { id: 'hard', label: `Hard (${hardCards.length})` },
-                  { id: 'level', label: 'Level Mix' },
+                  { id: 'saved', label: `مفرداتي · Saved (${cards.length})` },
+                  { id: 'hard', label: `صعبة · Hard (${hardCards.length})` },
+                  { id: 'level', label: 'تنوع المستوى · Level Mix' },
                 ] as const
               ).map((item) => (
                 <button
@@ -461,7 +461,7 @@ export function ExamsView({
                       : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#5A6552] hover:text-[#1F2718]'
                   }`}
                 >
-                  {cnt} Qs
+                  {cnt} أسئلة · {cnt} Qs
                 </button>
               ))}
             </div>
@@ -487,12 +487,12 @@ export function ExamsView({
             {loading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin text-[#FACC15]" aria-hidden="true" />
-                <span>Generating Exam...</span>
+                <span>جاري الإنشاء... · Generating</span>
               </>
             ) : (
               <>
                 <Sparkles className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
-                <span>{exam ? 'Generate Fresh Exam' : 'إنشاء امتحان · Start AI Exam'}</span>
+                <span>{exam ? 'امتحان جديد · Fresh Exam' : 'بدء الامتحان · Start Exam'}</span>
               </>
             )}
           </button>
@@ -525,7 +525,7 @@ export function ExamsView({
               onClick={onGoToLessons}
               className="rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] cursor-pointer"
             >
-              Browse Lessons to Save Words
+              تصفح الدروس · Lessons
             </button>
           )}
         </div>
@@ -562,7 +562,7 @@ export function ExamsView({
               className="inline-flex items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4.5 py-2.5 text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] cursor-pointer"
             >
               <RotateCcw className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
-              <span>Retake Same Exam</span>
+              <span>إعادة الامتحان · Retake</span>
             </button>
             <button
               type="button"
@@ -570,7 +570,7 @@ export function ExamsView({
               className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] cursor-pointer"
             >
               <RefreshCw className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
-              <span>New AI Exam</span>
+              <span>امتحان جديد · New Exam</span>
             </button>
           </div>
         </div>
@@ -638,7 +638,7 @@ export function ExamsView({
                       aria-hidden="true"
                     />
                   )}
-                  <span>Listen</span>
+                  <span>استمع · Listen</span>
                 </button>
                 {onChangeSpeechRate && (
                   <SpeechSpeedControl
@@ -752,7 +752,7 @@ export function ExamsView({
                 className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>
-                  {currentIdx + 1 >= exam.questions.length ? 'Finish & View Score' : 'Next Question'}
+                  {currentIdx + 1 >= exam.questions.length ? 'النتيجة · Finish' : 'السؤال التالي · Next'}
                 </span>
                 <ArrowRight className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
               </button>

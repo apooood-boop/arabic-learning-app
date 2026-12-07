@@ -521,13 +521,8 @@ export function WordContextMenu({
                             <Sparkles className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                           )}
                           <span>
-                            {extraExamplesLoading ? 'Fetching Examples...' : 'More Examples'}
+                            {extraExamplesLoading ? 'جاري الجلب... · Loading' : 'أمثلة إضافية · More'}
                           </span>
-                          {!extraExamplesLoading && (
-                            <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px]">
-                              أمثلة إضافية
-                            </span>
-                          )}
                         </button>
                       )}
                     </div>

@@ -173,13 +173,13 @@ export function WeeklyVocabChart({
   return (
     <div aria-label="Weekly vocabulary learning progress" className={wrapperClass}>
       {/* Compact Header */}
-      <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[#EEF2E9]">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[#EEF2E9]">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8B948]/40">
             <TrendingUp className="h-4 w-4" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <h3 className="font-display text-sm font-bold text-[#1F2718] truncate">
+            <h3 className="font-display text-sm font-bold text-[#1F2718] leading-snug">
               Weekly Vocabulary Progress
             </h3>
             <p dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] font-semibold text-[#5A6552]">
@@ -203,7 +203,7 @@ export function WeeklyVocabChart({
                 : 'text-[#4A5543] hover:text-[#1F2718]'
             }`}
           >
-            Activity
+            النشاط · Activity
           </button>
           <button
             type="button"
@@ -215,7 +215,7 @@ export function WeeklyVocabChart({
                 : 'text-[#4A5543] hover:text-[#1F2718]'
             }`}
           >
-            Growth
+            النمو · Growth
           </button>
         </div>
       </div>

@@ -660,6 +660,12 @@ export async function fetchVocabCardsFromCloud(
         wordWithTashkeel: row.word_with_tashkeel,
         vocalizedWord: row.vocalized_word || undefined,
         normalizedKey: row.normalized_key,
+        simpleArabicMeaning:
+          typeof row.simple_arabic_meaning === 'string' &&
+          row.simple_arabic_meaning.trim() &&
+          (row.level === 'intermediate' || row.level === 'advanced')
+            ? row.simple_arabic_meaning.trim()
+            : undefined,
         englishMeaning: row.english_meaning,
         transliteration: row.transliteration || '',
         partOfSpeech: row.part_of_speech || 'Noun',
@@ -720,48 +726,80 @@ export async function upsertVocabCardsToCloudWithResult(
   }
 
   const now = Date.now();
-  const buildRows = (includeTags: boolean) =>
-    cards.map((c) => ({
-      id: c.id,
-      user_id: resolved.userId!,
-      word: c.word,
-      word_with_tashkeel: c.wordWithTashkeel,
-      vocalized_word: c.vocalizedWord || null,
-      normalized_key: c.normalizedKey,
-      english_meaning: c.englishMeaning,
-      transliteration: c.transliteration || '',
-      part_of_speech: c.partOfSpeech || 'Noun',
-      word_type: c.wordType || null,
-      root: c.root || null,
-      level: c.level || 'beginner',
-      status: c.status || 'needs_review',
-      srs_rating: c.srsRating || null,
-      examples: Array.isArray(c.examples) ? c.examples : [],
-      ...(includeTags ? { tags: normalizeVocabTags(c.tags) } : {}),
-      has_custom_edits: Boolean(c.hasCustomEdits),
-      created_at: Math.trunc(c.createdAt || now),
-      last_reviewed_at: c.lastReviewedAt ? Math.trunc(c.lastReviewedAt) : null,
-      next_review_at: c.nextReviewAt ? Math.trunc(c.nextReviewAt) : null,
-      interval_days: Math.max(1, Math.trunc(c.intervalDays || 1)),
-      review_count: Math.max(0, Math.trunc(c.reviewCount || 0)),
-      updated_at: new Date().toISOString(),
-    }));
+  const buildRows = (includeTags: boolean, includeSimpleArabicMeaning: boolean) =>
+    cards.map((c) => {
+      const cardLevel = c.level || 'beginner';
+      const cleanedArabicMeaning =
+        (cardLevel === 'intermediate' || cardLevel === 'advanced') &&
+        c.simpleArabicMeaning?.trim()
+          ? c.simpleArabicMeaning.trim()
+          : null;
+      return {
+        id: c.id,
+        user_id: resolved.userId!,
+        word: c.word,
+        word_with_tashkeel: c.wordWithTashkeel,
+        vocalized_word: c.vocalizedWord || null,
+        normalized_key: c.normalizedKey,
+        ...(includeSimpleArabicMeaning
+          ? { simple_arabic_meaning: cleanedArabicMeaning }
+          : {}),
+        english_meaning: c.englishMeaning,
+        transliteration: c.transliteration || '',
+        part_of_speech: c.partOfSpeech || 'Noun',
+        word_type: c.wordType || null,
+        root: c.root || null,
+        level: cardLevel,
+        status: c.status || 'needs_review',
+        srs_rating: c.srsRating || null,
+        examples: Array.isArray(c.examples) ? c.examples : [],
+        ...(includeTags ? { tags: normalizeVocabTags(c.tags) } : {}),
+        has_custom_edits: Boolean(c.hasCustomEdits),
+        created_at: Math.trunc(c.createdAt || now),
+        last_reviewed_at: c.lastReviewedAt ? Math.trunc(c.lastReviewedAt) : null,
+        next_review_at: c.nextReviewAt ? Math.trunc(c.nextReviewAt) : null,
+        interval_days: Math.max(1, Math.trunc(c.intervalDays || 1)),
+        review_count: Math.max(0, Math.trunc(c.reviewCount || 0)),
+        updated_at: new Date().toISOString(),
+      };
+    });
 
   try {
-    let rows = buildRows(true);
+    let includeTags = true;
+    let includeSimpleArabicMeaning = true;
+    let rows = buildRows(includeTags, includeSimpleArabicMeaning);
     let { error } = await client.from(TABLE_VOCAB_CARDS).upsert(rows, { onConflict: 'id' });
 
-    if (
-      error &&
-      (error.code === 'PGRST204' ||
+    for (let attempt = 0; attempt < 2 && error; attempt += 1) {
+      const errMsg = (error.message || '').toLowerCase();
+      const isMissingCol =
+        error.code === 'PGRST204' ||
         error.code === '42703' ||
-        (error.message || '').toLowerCase().includes("'tags'") ||
-        (error.message || '').toLowerCase().includes('column "tags"'))
-    ) {
-      console.warn(
-        '[Qalam Supabase] vocabulary_cards.tags column not found in database yet; retrying sync without tags. Run the latest schema SQL to persist tags in cloud.'
-      );
-      rows = buildRows(false);
+        errMsg.includes('column') ||
+        errMsg.includes('schema cache');
+
+      if (!isMissingCol) break;
+
+      let retried = false;
+      if (
+        includeSimpleArabicMeaning &&
+        (errMsg.includes('simple_arabic_meaning') || !errMsg.includes('tags'))
+      ) {
+        console.warn(
+          '[Qalam Supabase] vocabulary_cards.simple_arabic_meaning column not found in database yet; retrying sync without simple_arabic_meaning.'
+        );
+        includeSimpleArabicMeaning = false;
+        retried = true;
+      } else if (includeTags) {
+        console.warn(
+          '[Qalam Supabase] vocabulary_cards.tags column not found in database yet; retrying sync without tags.'
+        );
+        includeTags = false;
+        retried = true;
+      }
+
+      if (!retried) break;
+      rows = buildRows(includeTags, includeSimpleArabicMeaning);
       ({ error } = await client.from(TABLE_VOCAB_CARDS).upsert(rows, { onConflict: 'id' }));
     }
 

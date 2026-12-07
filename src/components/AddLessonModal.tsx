@@ -696,7 +696,7 @@ export function AddLessonModal({
                   }`}
                 >
                   <BookOpenText className="h-3.5 w-3.5 shrink-0 text-[#D4A338]" aria-hidden="true" />
-                  <span className="truncate">Written Text</span>
+                  <span className="truncate">نص مكتوب · Text</span>
                 </button>
                 <button
                   type="button"
@@ -708,7 +708,7 @@ export function AddLessonModal({
                   }`}
                 >
                   <Video className="h-3.5 w-3.5 shrink-0 text-[#D4A338]" aria-hidden="true" />
-                  <span className="truncate">YouTube Video</span>
+                  <span className="truncate">فيديو يوتيوب · Video</span>
                 </button>
               </div>
             </div>
@@ -743,12 +743,12 @@ export function AddLessonModal({
                   {captionStatus === 'loading' ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4A338]" aria-hidden="true" />
-                      <span>Fetching Captions...</span>
+                      <span>جاري الجلب... · Fetching</span>
                     </>
                   ) : (
                     <>
                       <Captions className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                      <span>Fetch Real Captions · جلب الترجمة</span>
+                      <span>جلب الترجمة · Fetch Captions</span>
                     </>
                   )}
                 </button>
@@ -783,7 +783,7 @@ export function AddLessonModal({
                         onClick={(e) => handleSubmit(e, true)}
                         className="rounded-lg border border-[#D4A338] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1F2718] hover:bg-[#FAFBF8] transition-colors cursor-pointer"
                       >
-                        Publish Video Without Transcript · نشر الفيديو بدون نص
+                        نشر بدون نص · Publish Video Only
                       </button>
                     </div>
                   )}
@@ -822,14 +822,12 @@ export function AddLessonModal({
                       {isExtractingPhoto ? (
                         <>
                           <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
-                          <span className="font-arabic-cairo">جاري استخراج النص...</span>
+                          <span className="font-arabic-cairo">جاري الاستخراج... · Reading</span>
                         </>
                       ) : (
                         <>
                           <Camera className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                          <span className="font-arabic-cairo">التقاط صورة</span>
-                          <span aria-hidden="true" className="text-[#9A6F14]/60">·</span>
-                          <span>Capture Photo</span>
+                          <span className="font-arabic-cairo">التقاط صورة · Photo</span>
                         </>
                       )}
                     </button>
@@ -849,12 +847,12 @@ export function AddLessonModal({
                       {isVocalizing ? (
                         <>
                           <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2D3B22]" aria-hidden="true" />
-                          <span className="font-arabic-cairo">جاري التشكيل...</span>
+                          <span className="font-arabic-cairo">جاري التشكيل... · Vocalizing</span>
                         </>
                       ) : (
                         <>
                           <Sparkles className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                          <span className="font-arabic-cairo">تشكيل جزئي تلقائي</span>
+                          <span className="font-arabic-cairo">تشكيل تلقائي · Tashkeel</span>
                         </>
                       )}
                     </button>
@@ -867,7 +865,7 @@ export function AddLessonModal({
                         className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#4A5543] hover:bg-[#FAFBF8] disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
                       >
                         <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                        <span className="font-arabic-cairo">تراجع</span>
+                        <span className="font-arabic-cairo">تراجع · Undo</span>
                       </button>
                     )}
                   </>
@@ -955,7 +953,7 @@ export function AddLessonModal({
               disabled={isProcessing || isVocalizing || isExtractingPhoto}
               className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-sm font-semibold text-[#3F4A37] hover:bg-[#EEF2E9] disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
             >
-              Cancel
+              إلغاء · Cancel
             </button>
             <button
               type="submit"
@@ -967,12 +965,12 @@ export function AddLessonModal({
                   <Loader2 className="h-4 w-4 animate-spin text-[#E8B948]" aria-hidden="true" />
                   <span>
                     {contentType === 'video'
-                      ? 'Syncing Real Transcript & Tashkeel...'
-                      : 'Applying Smart Partial Tashkeel...'}
+                      ? 'جاري المزامنة... · Syncing'
+                      : 'جاري التشكيل... · Applying'}
                   </span>
                 </>
               ) : (
-                <span>Publish to Level</span>
+                <span>نشر الدرس · Publish</span>
               )}
             </button>
           </div>

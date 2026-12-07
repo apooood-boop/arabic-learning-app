@@ -336,7 +336,7 @@ export function AdminDraftsTab({
                 aria-hidden="true"
               />
               <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                {generationControlsExpanded ? 'إخفاء الأدوات' : 'أدوات التوليد'}
+                {generationControlsExpanded ? 'إخفاء · Hide' : 'أدوات التوليد · Tools'}
               </span>
               {generationControlsExpanded ? (
                 <ChevronUp className="h-3 w-3" aria-hidden="true" />
@@ -364,7 +364,7 @@ export function AdminDraftsTab({
                   <Sparkles className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
                 )}
                 <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                  {generatingDailyDrafts ? 'جاري التوليد...' : 'توليد اليوم (3)'}
+                  {generatingDailyDrafts ? 'جاري التوليد... · Generating' : 'توليد اليوم (3) · Daily (3)'}
                 </span>
               </button>
             )}
@@ -443,7 +443,7 @@ export function AdminDraftsTab({
                     <Sparkles className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
                   )}
                   <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                    توليد
+                    توليد · Generate
                   </span>
                   <span className="font-mono text-[10px] text-[#4A5543] tabular-nums">
                     ({moreTargetLevel === 'all' ? moreCount * 3 : moreCount})
@@ -480,7 +480,7 @@ export function AdminDraftsTab({
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                  إظهار أدوات التوليد
+                  أدوات التوليد · Show Tools
                 </span>
               </button>
             )}
@@ -772,7 +772,7 @@ export function AdminDraftsTab({
                           <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                         )}
                         <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                          {isSpeakingDraft ? 'إيقاف' : 'استماع'}
+                          {isSpeakingDraft ? 'إيقاف · Stop' : 'استمع · Listen'}
                         </span>
                       </button>
                     </div>
@@ -971,7 +971,7 @@ export function AdminDraftsTab({
                           onClick={() => setDraftDeleteConfirmId(null)}
                           className="min-h-[34px] rounded-lg border border-[#DCE5D3] bg-white px-3 py-1 font-semibold text-[#4A5543] hover:bg-[#FAFBF8] cursor-pointer touch-manipulation"
                         >
-                          Cancel
+                          إلغاء · Cancel
                         </button>
                         <button
                           type="button"
@@ -986,7 +986,7 @@ export function AdminDraftsTab({
                           }}
                           className="min-h-[34px] rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white hover:bg-rose-800 cursor-pointer touch-manipulation"
                         >
-                          Confirm Delete
+                          تأكيد الحذف · Delete
                         </button>
                       </div>
                     </div>
@@ -1011,7 +1011,7 @@ export function AdminDraftsTab({
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer touch-manipulation"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>حذف</span>
+                        <span>حذف · Delete</span>
                       </button>
 
                       <button
@@ -1021,7 +1021,7 @@ export function AdminDraftsTab({
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] cursor-pointer touch-manipulation"
                       >
                         <Pencil className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                        <span>تعديل</span>
+                        <span>تعديل · Edit</span>
                       </button>
 
                       <button
@@ -1038,7 +1038,7 @@ export function AdminDraftsTab({
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3 py-1 text-[11px] sm:text-xs font-bold text-[#FEF08A] hover:brightness-110 shadow-xs cursor-pointer touch-manipulation"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                        <span>اعتماد ونشر</span>
+                        <span>اعتماد ونشر · Publish</span>
                       </button>
                     </div>
                   </div>

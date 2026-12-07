@@ -83,7 +83,7 @@ export function PronunciationComparePanel({
           className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-[11px] font-medium text-[#5A6552] hover:border-orange-300 hover:bg-[#FEF2E8] hover:text-[#9A3412] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="font-arabic-cairo">حذف</span>
+          <span className="font-arabic-cairo">حذف · Delete</span>
         </button>
       </div>
 
@@ -134,8 +134,8 @@ export function PronunciationComparePanel({
           )}
           <span className="font-arabic-cairo">
             {isPlayingUserRecording && !isComparing
-              ? 'إيقاف تسجيلي'
-              : 'تشغيل تسجيلي · Replay My Recording'}
+              ? 'إيقاف تسجيلي · Stop'
+              : 'تسجيلي · Replay'}
           </span>
         </button>
 
@@ -155,7 +155,7 @@ export function PronunciationComparePanel({
             ) : (
               <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
             )}
-            <span className="font-arabic-cairo">نموذج النطق</span>
+            <span className="font-arabic-cairo">النموذج · Model</span>
           </button>
           {typeof speechRate === 'number' && onChangeSpeechRate && (
             <SpeechSpeedControl

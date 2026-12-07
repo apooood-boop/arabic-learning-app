@@ -45,6 +45,7 @@ export interface WordAnalysis {
   wordType?: string;
   root?: string;
   transliteration: string;
+  simpleArabicMeaning?: string;
   englishMeaning: string;
   examples: SentencePair[];
   level?: ProficiencyLevel;

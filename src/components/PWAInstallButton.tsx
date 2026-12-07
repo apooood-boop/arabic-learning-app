@@ -28,9 +28,9 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
         }
       >
         <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span className="hidden sm:inline">Install App</span>
+        <span className="hidden sm:inline">تثبيت · Install</span>
         <span dir="rtl" lang="ar" className="sm:hidden font-arabic-cairo text-xs font-bold leading-none">
-          تثبيت
+          تثبيت · App
         </span>
       </button>
     );
@@ -51,9 +51,9 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           }
         >
           <Smartphone className="h-3.5 w-3.5 text-[#E8B948] shrink-0" aria-hidden="true" />
-          <span className="hidden sm:inline">Install App</span>
+          <span className="hidden sm:inline">تثبيت · Install</span>
           <span dir="rtl" lang="ar" className="sm:hidden font-arabic-cairo text-xs font-bold leading-none">
-            تثبيت
+            تثبيت · App
           </span>
         </button>
 

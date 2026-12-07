@@ -495,6 +495,14 @@ export async function repairMissingCardTranslations(params: {
         invalidateCachedArabicAudio(card.wordWithTashkeel, 'word');
       }
 
+      const nextSimpleArabicMeaning =
+        targetLevel === 'intermediate' || targetLevel === 'advanced'
+          ? card.simpleArabicMeaning?.trim() ||
+            (isGeminiValid ? analysis.simpleArabicMeaning?.trim() : '') ||
+            lexiconMatch?.simpleArabicMeaning?.trim() ||
+            undefined
+          : undefined;
+
       const updatedCard: VocabCard = {
         ...card,
         userId:
@@ -505,6 +513,7 @@ export async function repairMissingCardTranslations(params: {
         vocalizedWord: nextVocalized,
         normalizedKey: nextKey,
         englishMeaning: nextMeaning,
+        simpleArabicMeaning: nextSimpleArabicMeaning,
         transliteration:
           card.hasCustomEdits && card.transliteration?.trim()
             ? card.transliteration

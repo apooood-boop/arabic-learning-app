@@ -353,7 +353,9 @@ export function QuickStudyModal({
                     className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4.5 py-2 text-xs sm:text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors cursor-pointer"
                   >
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                    <span>جولة سريعة جديدة ({Math.min(5, remainingDueCount)})</span>
+                    <span className="font-arabic-cairo">
+                      جولة جديدة · New ({Math.min(5, remainingDueCount)})
+                    </span>
                   </button>
                 ) : (
                   <button
@@ -365,7 +367,7 @@ export function QuickStudyModal({
                     className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4.5 py-2 text-xs sm:text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors cursor-pointer"
                   >
                     <BookOpen className="h-4 w-4" aria-hidden="true" />
-                    <span>تصفح الدروس · Browse Lessons</span>
+                    <span className="font-arabic-cairo">الدروس · Lessons</span>
                   </button>
                 )}
                 <button
@@ -377,12 +379,12 @@ export function QuickStudyModal({
                   className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] transition-colors cursor-pointer"
                 >
                   <Layers className="h-4 w-4 text-[#9A6F14]" aria-hidden="true" />
-                  <span>مفرداتي · Vocabulary</span>
+                  <span className="font-arabic-cairo">مفرداتي · Vocab</span>
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="inline-flex min-h-[42px] items-center rounded-xl px-3.5 py-2 text-xs font-semibold text-[#5A6552] hover:bg-[#EEF2E9] transition-colors cursor-pointer"
+                  className="inline-flex min-h-[42px] items-center rounded-xl px-3.5 py-2 text-xs font-semibold text-[#5A6552] hover:bg-[#EEF2E9] transition-colors cursor-pointer font-arabic-cairo"
                 >
                   إغلاق · Done
                 </button>
@@ -443,7 +445,7 @@ export function QuickStudyModal({
                       className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 text-xs font-semibold text-[#1F2718] hover:bg-[#EEF2E9] disabled:opacity-40 transition-colors cursor-pointer"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Prev</span>
+                      <span className="font-arabic-cairo">السابق · Prev</span>
                     </button>
                     <button
                       type="button"
@@ -459,7 +461,7 @@ export function QuickStudyModal({
                       ) : (
                         <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                       )}
-                      <span>Listen (L)</span>
+                      <span className="font-arabic-cairo">استمع · Listen (L)</span>
                     </button>
                     {onChangeSpeechRate && (
                       <SpeechSpeedControl
@@ -476,7 +478,7 @@ export function QuickStudyModal({
                     className="inline-flex flex-1 sm:flex-none min-h-[40px] items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs sm:text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] shadow-xs transition-colors cursor-pointer"
                   >
                     <RotateCw className="h-4 w-4" aria-hidden="true" />
-                    <span>اقلب البطاقة · Flip</span>
+                    <span className="font-arabic-cairo">اقلب · Flip</span>
                   </button>
                 </div>
               ) : (

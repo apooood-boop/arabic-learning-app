@@ -374,12 +374,12 @@ export function AdminDiagnosticsTab({
               {isScanning ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4A338]" aria-hidden="true" />
-                  <span>جاري الفحص...</span>
+                  <span>جاري الفحص... · Scanning</span>
                 </>
               ) : (
                 <>
                   <RefreshCw className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                  <span>فحص الآن</span>
+                  <span>فحص الآن · Scan</span>
                 </>
               )}
             </button>
@@ -392,12 +392,12 @@ export function AdminDiagnosticsTab({
               {copiedReport ? (
                 <>
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>تم النسخ!</span>
+                  <span>تم النسخ! · Copied</span>
                 </>
               ) : (
                 <>
                   <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>نسخ التقرير</span>
+                  <span>نسخ التقرير · Copy</span>
                 </>
               )}
             </button>
@@ -493,7 +493,7 @@ export function AdminDiagnosticsTab({
                 className="inline-flex min-h-[28px] items-center gap-1 text-[11px] font-semibold text-[#3B4D2B] hover:underline cursor-pointer"
               >
                 <ClipboardCopy className="h-3 w-3" aria-hidden="true" />
-                <span>{copiedSql ? 'تم النسخ!' : 'نسخ سكيما SQL'}</span>
+                <span>{copiedSql ? 'تم النسخ! · Copied' : 'نسخ SQL · Copy SQL'}</span>
               </button>
               <span className="text-[#DCE5D3]">|</span>
               <button
@@ -502,7 +502,7 @@ export function AdminDiagnosticsTab({
                 className="inline-flex min-h-[28px] items-center gap-1 text-[11px] font-semibold text-[#3B4D2B] hover:underline cursor-pointer"
               >
                 <FileCode className="h-3 w-3" aria-hidden="true" />
-                <span>عرض السكيما</span>
+                <span>عرض السكيما · View SQL</span>
               </button>
             </div>
           </div>
@@ -550,7 +550,7 @@ export function AdminDiagnosticsTab({
               }}
               className="min-h-[28px] text-[11px] font-semibold text-[#3B4D2B] hover:underline cursor-pointer text-left"
             >
-              Reset Audio Playback Lock
+              تصفير الصوت · Reset Audio
             </button>
           </div>
 
@@ -625,7 +625,7 @@ export function AdminDiagnosticsTab({
                   <Languages className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
                 <span>
-                  ترجمة المعلقة
+                  ترجمة المعلقة · Translate
                   {missingTranslationCount > 0 ? ` (${missingTranslationCount})` : ''}
                 </span>
               </button>
@@ -638,7 +638,7 @@ export function AdminDiagnosticsTab({
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3.5 py-1.5 text-[11px] font-bold text-[#FEF08A] hover:brightness-110 disabled:opacity-60 shadow-xs cursor-pointer whitespace-nowrap touch-manipulation"
               >
                 <Wrench className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span>إصلاح تلقائي</span>
+                <span>إصلاح تلقائي · Auto Repair</span>
               </button>
             </div>
           </div>
@@ -730,7 +730,7 @@ export function AdminDiagnosticsTab({
                       className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-60 cursor-pointer"
                     >
                       <RefreshCw className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
-                      <span>Retry Unresolved</span>
+                      <span>إعادة المحاولة · Retry</span>
                     </button>
                   </div>
                   <ul className="space-y-0.5 text-[11px] text-[#4A5543]">
@@ -818,7 +818,7 @@ export function AdminDiagnosticsTab({
                 ) : (
                   <Database className="h-3.5 w-3.5 text-[#3B4D2B]" aria-hidden="true" />
                 )}
-                <span>فحص سوبابيز</span>
+                <span>فحص سوبابيز · Ping DB</span>
               </button>
 
               <button
@@ -833,7 +833,7 @@ export function AdminDiagnosticsTab({
                 ) : (
                   <Activity className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
-                <span>فحص Gemini</span>
+                <span>فحص الذكاء · Ping AI</span>
               </button>
 
               <button
@@ -848,7 +848,7 @@ export function AdminDiagnosticsTab({
                 ) : (
                   <Languages className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
-                <span>اختبار الترجمة</span>
+                <span>اختبار الترجمة · Test Dict</span>
               </button>
 
               <button
@@ -863,7 +863,7 @@ export function AdminDiagnosticsTab({
                 ) : (
                   <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
-                <span>اختبار الصوت</span>
+                <span>اختبار الصوت · Test Audio</span>
               </button>
 
               <button
@@ -878,7 +878,7 @@ export function AdminDiagnosticsTab({
                 ) : (
                   <RefreshCw className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
-                <span>اختبار الكاش</span>
+                <span>اختبار الكاش · Test Cache</span>
               </button>
 
               <button
@@ -888,7 +888,7 @@ export function AdminDiagnosticsTab({
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#3B4D2B]/40 bg-[#16200F] px-2.5 py-1.5 text-[11px] font-bold text-[#FACC15] hover:bg-[#233018] cursor-pointer whitespace-nowrap touch-manipulation"
               >
                 <FileCode className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>سكيما SQL</span>
+                <span>سكيما · SQL Schema</span>
               </button>
             </div>
 
@@ -961,12 +961,12 @@ export function AdminDiagnosticsTab({
                     {showCustomApiKey ? (
                       <>
                         <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Hide</span>
+                        <span>إخفاء · Hide</span>
                       </>
                     ) : (
                       <>
                         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Show</span>
+                        <span>إظهار · Show</span>
                       </>
                     )}
                   </button>
@@ -997,7 +997,7 @@ export function AdminDiagnosticsTab({
                     ) : (
                       <Sparkles className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
                     )}
-                    <span>{savingApiKey ? 'Saving...' : 'Save Key'}</span>
+                    <span>{savingApiKey ? 'حفظ... · Saving' : 'حفظ · Save Key'}</span>
                   </button>
                 </div>
               </form>
@@ -1011,7 +1011,7 @@ export function AdminDiagnosticsTab({
                       className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300 bg-[#FEF7E6] px-3 py-1.5 text-xs font-semibold text-[#7C4A03] hover:bg-amber-100 cursor-pointer touch-manipulation"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Reset to Env</span>
+                      <span>الافتراضي · Reset</span>
                     </button>
                   )}
                 </div>
@@ -1026,7 +1026,7 @@ export function AdminDiagnosticsTab({
                     className={`h-3.5 w-3.5 ${runningTest === 'gemini_ping' ? 'animate-spin' : ''}`}
                     aria-hidden="true"
                   />
-                  <span>Reset Cooldown &amp; Test</span>
+                  <span>تصفير واختبار · Test AI</span>
                 </button>
               </div>
             </div>
@@ -1097,12 +1097,12 @@ export function AdminDiagnosticsTab({
                   {copiedLessonsRlsSql ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-[#3B4D2B]" aria-hidden="true" />
-                      <span>تم نسخ سياسات lessons!</span>
+                      <span>تم النسخ! · Copied</span>
                     </>
                   ) : (
                     <>
                       <ClipboardCopy className="h-3.5 w-3.5 text-[#3B4D2B]" aria-hidden="true" />
-                      <span>نسخ إصلاح RLS لـ lessons</span>
+                      <span>نسخ RLS · Copy RLS</span>
                     </>
                   )}
                 </button>
@@ -1114,12 +1114,12 @@ export function AdminDiagnosticsTab({
                   {copiedSql ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                      <span>تم النسخ بنجاح!</span>
+                      <span>تم النسخ! · Copied</span>
                     </>
                   ) : (
                     <>
                       <ClipboardCopy className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                      <span>نسخ السكيما كاملة · Copy Full SQL</span>
+                      <span>نسخ السكيما · Copy SQL</span>
                     </>
                   )}
                 </button>

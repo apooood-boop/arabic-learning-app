@@ -122,7 +122,7 @@ export function DailyGoalCard({
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{isEditing ? 'Done' : 'Set Goal'}</span>
+          <span>{isEditing ? 'تم · Done' : 'تعديل الهدف · Set Goal'}</span>
         </button>
       </div>
 

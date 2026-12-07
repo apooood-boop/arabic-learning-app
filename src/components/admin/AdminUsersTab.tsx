@@ -350,7 +350,7 @@ export function AdminUsersTab({
                             className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer touch-manipulation"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>حذف</span>
+                            <span>حذف · Delete</span>
                           </button>
                         )}
                       </>
@@ -367,7 +367,7 @@ export function AdminUsersTab({
                       }`}
                     >
                       <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>إعادة تعيين كلمة المرور</span>
+                      <span>كلمة المرور · Reset Password</span>
                     </button>
                   </div>
                 </div>
@@ -416,12 +416,12 @@ export function AdminUsersTab({
                         {showNewPassword ? (
                           <>
                             <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Hide</span>
+                            <span>إخفاء · Hide</span>
                           </>
                         ) : (
                           <>
                             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Show</span>
+                            <span>إظهار · Show</span>
                           </>
                         )}
                       </button>
@@ -487,8 +487,8 @@ export function AdminUsersTab({
                         )}
                         <span>
                           {savingReset
-                            ? 'جاري التحديث...'
-                            : 'حفظ كلمة المرور · Save Password'}
+                            ? 'جاري الحفظ... · Saving'
+                            : 'حفظ كلمة المرور · Save'}
                         </span>
                       </button>
                     </div>

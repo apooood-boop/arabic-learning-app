@@ -2067,7 +2067,7 @@ export function ListeningPronunciationView({
                       : 'text-[#DCE5D3] hover:text-white'
                   }`}
                 >
-                  <span className="font-arabic-cairo">{LEVEL_LABELS[lvl].ar}</span>
+                  <span className="font-arabic-cairo">{LEVEL_LABELS[lvl].ar} · {LEVEL_LABELS[lvl].en}</span>
                 </button>
               ))}
             </div>
@@ -2085,7 +2085,7 @@ export function ListeningPronunciationView({
                 title="Replay & compare your saved pronunciation recordings"
               >
                 <Mic className={`h-3.5 w-3.5 ${showSavedLibrary ? 'text-[#1F2718]' : 'text-[#FACC15]'}`} aria-hidden="true" />
-                <span className="font-arabic-cairo">تسجيلاتي</span>
+                <span className="font-arabic-cairo">تسجيلاتي · Clips</span>
                 <span className="font-mono text-[11px] font-bold tabular-nums">
                   ({savedRecordingsList.length})
                 </span>
@@ -2109,7 +2109,7 @@ export function ListeningPronunciationView({
                 className="inline-flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
               >
                 <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span className="font-arabic-cairo">ملاحظاتي</span>
+                <span className="font-arabic-cairo">ملاحظاتي · Notes</span>
                 {notesCount > 0 && (
                   <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
                     ({notesCount})
@@ -2304,7 +2304,7 @@ export function ListeningPronunciationView({
                         <Mic className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                       )}
                       <span className="font-arabic-cairo">
-                        {isPlayingMine ? 'إيقاف' : 'تسجيلي'}
+                        {isPlayingMine ? 'إيقاف · Stop' : 'تسجيلي · Mine'}
                       </span>
                     </button>
 
@@ -2325,7 +2325,7 @@ export function ListeningPronunciationView({
                         }`}
                       >
                         <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span className="font-arabic-cairo">النموذج</span>
+                        <span className="font-arabic-cairo">النموذج · Model</span>
                       </button>
                       <SpeechSpeedControl
                         rate={activeRate}
@@ -2354,14 +2354,14 @@ export function ListeningPronunciationView({
                         <>
                           <Square className="h-3 w-3 fill-current" aria-hidden="true" />
                           <span className="font-arabic-cairo">
-                            {compareState?.stage === 'model' ? 'النموذج...' : 'تسجيلك...'}
+                            {compareState?.stage === 'model' ? 'النموذج... · Model' : 'تسجيلك... · Yours'}
                           </span>
                         </>
                       ) : (
                         <>
                           <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
                           <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                          <span className="font-arabic-cairo">مقارنة</span>
+                          <span className="font-arabic-cairo">مقارنة · Compare</span>
                         </>
                       )}
                     </button>
@@ -2405,10 +2405,10 @@ export function ListeningPronunciationView({
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: 'all', label: 'الكل' },
-                  { id: 'words', label: 'كلمات' },
-                  { id: 'sentences', label: 'جمل' },
-                  { id: 'vocab', label: `مفرداتي (${cards.length})` },
+                  { id: 'all', label: 'الكل · All' },
+                  { id: 'words', label: 'كلمات · Words' },
+                  { id: 'sentences', label: 'جمل · Sentences' },
+                  { id: 'vocab', label: `مفرداتي · Vocab (${cards.length})` },
                 ] as const
               ).map((filter) => (
                 <button
@@ -2437,7 +2437,7 @@ export function ListeningPronunciationView({
                 ) : (
                   <Sparkles className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
-                <span className="font-arabic-cairo">توليد المزيد</span>
+                <span className="font-arabic-cairo">توليد المزيد · More</span>
               </button>
             </div>
           </div>
@@ -2538,7 +2538,7 @@ export function ListeningPronunciationView({
                     title="إعادة العناصر المتقنة إلى قائمة التدريب من جديد"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="font-arabic-cairo">إعادة تعيين الجلسة</span>
+                    <span className="font-arabic-cairo">إعادة الجلسة · Reset</span>
                   </button>
                   <button
                     type="button"
@@ -2546,7 +2546,7 @@ export function ListeningPronunciationView({
                     className="inline-flex items-center gap-1 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
                   >
                     {repeatShowTranslit ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    <span>{repeatShowTranslit ? 'Hide transliteration' : 'Show transliteration'}</span>
+                    <span>{repeatShowTranslit ? 'إخفاء النطق · Hide Translit' : 'إظهار النطق · Show Translit'}</span>
                   </button>
                 </div>
               </div>
@@ -2595,7 +2595,7 @@ export function ListeningPronunciationView({
                     }`}
                   >
                     <Volume2 className="h-4 w-4" aria-hidden="true" />
-                    <span className="font-arabic-cairo">استماع</span>
+                    <span className="font-arabic-cairo">استماع · Listen</span>
                   </button>
                   <SpeechSpeedControl
                     rate={activeRate}
@@ -2611,7 +2611,7 @@ export function ListeningPronunciationView({
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C2410C] px-5 py-2 text-xs font-bold text-white hover:bg-[#9A3412] transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation shadow-sm"
                   >
                     <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                    <span className="font-arabic-cairo">إيقاف التسجيل</span>
+                    <span className="font-arabic-cairo">إيقاف · Stop</span>
                   </button>
                 ) : (
                   <button
@@ -2641,7 +2641,7 @@ export function ListeningPronunciationView({
                     )}
                     <span className="font-arabic-cairo">
                       {playingUserKey === activeRepeatRecordingKey && !compareState
-                        ? 'إيقاف تسجيلي'
+                        ? 'إيقاف · Stop'
                         : 'تشغيل تسجيلي · Replay'}
                     </span>
                   </button>
@@ -2936,7 +2936,7 @@ export function ListeningPronunciationView({
                 ) : (
                   <Sparkles className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
-                <span className="font-arabic-cairo">توليد المزيد</span>
+                <span className="font-arabic-cairo">توليد المزيد · More</span>
               </button>
             </div>
           </div>
@@ -3030,7 +3030,7 @@ export function ListeningPronunciationView({
                     title="إعادة تعيين جلسة الإملاء الذكي"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="font-arabic-cairo">إعادة تعيين الجلسة</span>
+                    <span className="font-arabic-cairo">إعادة الجلسة · Reset</span>
                   </button>
                   <span className="text-[#9A6F14] font-medium">
                     Hint: {activeDictation.englishHint}
@@ -3083,7 +3083,7 @@ export function ListeningPronunciationView({
                     }`}
                   >
                     <Volume2 className="h-4 w-4" aria-hidden="true" />
-                    <span className="font-arabic-cairo">تشغيل الصوت</span>
+                    <span className="font-arabic-cairo">تشغيل · Play</span>
                   </button>
                   <SpeechSpeedControl
                     rate={activeRate}
@@ -3135,7 +3135,7 @@ export function ListeningPronunciationView({
                     className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
                   >
                     {dictationReveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    <span>{dictationReveal ? 'إخفاء النص' : 'إظهار النص المساعد'}</span>
+                    <span>{dictationReveal ? 'إخفاء · Hide' : 'إظهار · Reveal'}</span>
                   </button>
 
                   <button
@@ -3332,7 +3332,7 @@ export function ListeningPronunciationView({
                         }`}
                       >
                         <span className="font-arabic-cairo">
-                          {lvl === 'all' ? 'الكل' : LEVEL_LABELS[lvl].ar}
+                          {lvl === 'all' ? 'الكل · All' : `${LEVEL_LABELS[lvl].ar} · ${LEVEL_LABELS[lvl].en}`}
                         </span>
                       </button>
                     ))}
@@ -3350,7 +3350,7 @@ export function ListeningPronunciationView({
                     ) : (
                       <Sparkles className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                     )}
-                    <span className="font-arabic-cairo">توليد المزيد</span>
+                    <span className="font-arabic-cairo">توليد المزيد · More</span>
                   </button>
                 </>
               )}
@@ -3464,7 +3464,7 @@ export function ListeningPronunciationView({
                               }`}
                             >
                               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span className="font-arabic-cairo">استماع</span>
+                              <span className="font-arabic-cairo">استماع · Listen</span>
                             </button>
                             <SpeechSpeedControl
                               rate={activeRate}
@@ -3532,7 +3532,7 @@ export function ListeningPronunciationView({
                             }`}
                           >
                             <Volume2 className="h-4 w-4" aria-hidden="true" />
-                            <span className="font-arabic-cairo">اسمع الكلمة</span>
+                            <span className="font-arabic-cairo">اسمع · Listen</span>
                           </button>
                           <SpeechSpeedControl
                             rate={activeRate}
@@ -3676,7 +3676,7 @@ export function ListeningPronunciationView({
                       : 'text-[#3F4A37] hover:text-[#1F2718]'
                   }`}
                 >
-                  <span className="font-arabic-cairo">استمع واختر</span>
+                  <span className="font-arabic-cairo">استمع واختر · Listen</span>
                 </button>
                 <button
                   type="button"
@@ -3693,7 +3693,7 @@ export function ListeningPronunciationView({
                       : 'text-[#3F4A37] hover:text-[#1F2718]'
                   }`}
                 >
-                  <span className="font-arabic-cairo">تقييم قراءة الجمل</span>
+                  <span className="font-arabic-cairo">قراءة الجمل · Read</span>
                 </button>
               </div>
 
@@ -3717,7 +3717,7 @@ export function ListeningPronunciationView({
                 ) : (
                   <Sparkles className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
-                <span className="font-arabic-cairo">توليد المزيد</span>
+                <span className="font-arabic-cairo">توليد المزيد · More</span>
               </button>
             </div>
           </div>
@@ -3800,7 +3800,7 @@ export function ListeningPronunciationView({
                       className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span className="font-arabic-cairo">إعادة تعيين</span>
+                      <span className="font-arabic-cairo">إعادة · Reset</span>
                     </button>
                   </div>
                 </div>
@@ -3823,7 +3823,7 @@ export function ListeningPronunciationView({
                       }`}
                     >
                       <Volume2 className="h-4 w-4" aria-hidden="true" />
-                      <span className="font-arabic-cairo">استمع للعبارة</span>
+                      <span className="font-arabic-cairo">استمع · Listen</span>
                     </button>
                     <SpeechSpeedControl
                       rate={activeRate}
@@ -4010,7 +4010,7 @@ export function ListeningPronunciationView({
                     className="inline-flex items-center gap-1 text-xs font-semibold text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="font-arabic-cairo">إعادة تعيين الجلسة</span>
+                    <span className="font-arabic-cairo">إعادة الجلسة · Reset</span>
                   </button>
                 </div>
 
@@ -4051,7 +4051,7 @@ export function ListeningPronunciationView({
                       }`}
                     >
                       <Volume2 className="h-4 w-4" aria-hidden="true" />
-                      <span className="font-arabic-cairo">نموذج القراءة</span>
+                      <span className="font-arabic-cairo">نموذج · Model</span>
                     </button>
                     <SpeechSpeedControl
                       rate={activeRate}
@@ -4067,7 +4067,7 @@ export function ListeningPronunciationView({
                       className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C2410C] px-5 py-2 text-xs font-bold text-white hover:bg-[#9A3412] cursor-pointer"
                     >
                       <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                      <span className="font-arabic-cairo">إيقاف التقييم</span>
+                      <span className="font-arabic-cairo">إيقاف · Stop</span>
                     </button>
                   ) : (
                     <button
@@ -4076,7 +4076,7 @@ export function ListeningPronunciationView({
                       className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] cursor-pointer"
                     >
                       <Mic className="h-4 w-4" aria-hidden="true" />
-                      <span className="font-arabic-cairo">اقرأ الجملة وسجّل</span>
+                      <span className="font-arabic-cairo">اقرأ وسجّل · Record</span>
                     </button>
                   )}
 
@@ -4097,7 +4097,7 @@ export function ListeningPronunciationView({
                       )}
                       <span className="font-arabic-cairo">
                         {playingUserKey === activeSrRecordingKey && !compareState
-                          ? 'إيقاف تسجيلي'
+                          ? 'إيقاف · Stop'
                           : 'تشغيل تسجيلي · Replay'}
                       </span>
                     </button>
@@ -4380,7 +4380,7 @@ export function ListeningPronunciationView({
                               }`}
                             >
                               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>اسمع</span>
+                              <span>اسمع · Play</span>
                             </button>
                             <button
                               type="button"
@@ -4392,7 +4392,7 @@ export function ListeningPronunciationView({
                               title="Insert phrase into draft box"
                               className="inline-flex h-8 items-center rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] px-2 text-[11px] font-semibold text-[#2D3B22] hover:bg-[#DCE5D3] cursor-pointer"
                             >
-                              استخدمها
+                              استخدمها · Use
                             </button>
                           </div>
                         </div>
@@ -4479,8 +4479,7 @@ export function ListeningPronunciationView({
                   className="inline-flex min-h-[52px] items-center gap-3 rounded-2xl bg-[#2D3B22] px-7 py-3.5 text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors shadow-md cursor-pointer touch-manipulation"
                 >
                   <Mic className="h-5 w-5" aria-hidden="true" />
-                  <span className="font-arabic-cairo text-base">تكلم / قل شيئاً</span>
-                  <span className="text-xs font-normal text-[#DCE5D3]">Start Speaking</span>
+                  <span className="font-arabic-cairo text-base">تحدّث · Start Speaking</span>
                 </button>
               ) : (
                 <div className="flex flex-wrap items-center justify-center gap-3">
@@ -4762,7 +4761,7 @@ export function ListeningPronunciationView({
                               className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
                             >
                               <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                              <span>اسمع</span>
+                              <span>اسمع · Listen</span>
                             </button>
                           </div>
                         </div>
@@ -4833,7 +4832,7 @@ export function ListeningPronunciationView({
                                   className="inline-flex items-center gap-1 text-xs font-semibold text-[#2D3B22] hover:text-[#9A6F14] cursor-pointer"
                                 >
                                   <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>اسمع</span>
+                                  <span>اسمع · Listen</span>
                                 </button>
                               </div>
                             </div>

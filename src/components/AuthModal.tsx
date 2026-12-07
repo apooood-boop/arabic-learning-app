@@ -1133,7 +1133,7 @@ export function AuthModal({
                 onClick={handleGuestDemo}
                 className="w-full min-h-[44px] rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] px-4 py-2.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#DCE5D3]/70 disabled:opacity-55 transition-colors cursor-pointer active:scale-[0.99] touch-manipulation"
               >
-                Continue in Guest Demo Mode (No Password Needed)
+                تجربة كضيف · Guest Demo (No Password)
               </button>
             </>
           )}

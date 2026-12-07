@@ -346,9 +346,7 @@ export function Flashcard3D({
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#5A6552] hover:border-[#2D3B22]/40 hover:bg-[#EEF2E9] hover:text-[#2D3B22] transition-colors cursor-pointer touch-manipulation"
                 >
                   <Pencil className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
-                  <span className="font-arabic-cairo">تعديل</span>
-                  <span aria-hidden="true" className="hidden sm:inline text-[#DCE5D3]">/</span>
-                  <span className="hidden sm:inline">Edit</span>
+                  <span className="font-arabic-cairo">تعديل · Edit</span>
                 </button>
               )}
 
@@ -365,7 +363,7 @@ export function Flashcard3D({
                 {speakingKey === 'word' && speakingPhase === 'loading' ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 text-[#FACC15] animate-spin" aria-hidden="true" />
-                    <span>انتظر</span>
+                    <span className="font-arabic-cairo">تحميل... · Loading</span>
                   </>
                 ) : (
                   <>
@@ -375,7 +373,9 @@ export function Flashcard3D({
                       }`}
                       aria-hidden="true"
                     />
-                    <span>{speakingKey === 'word' ? 'Playing' : 'استمع'}</span>
+                    <span className="font-arabic-cairo">
+                      {speakingKey === 'word' ? 'يعمل · Playing' : 'استمع · Listen'}
+                    </span>
                   </>
                 )}
               </button>
@@ -436,7 +436,7 @@ export function Flashcard3D({
               <span className="font-semibold text-[#3B4D2B] truncate">{card.partOfSpeech}</span>
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[11px] font-semibold text-white">
                 <RotateCw className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
-                <span>Tap to flip</span>
+                <span className="font-arabic-cairo">اقلب · Flip</span>
               </span>
             </div>
 
@@ -481,13 +481,30 @@ export function Flashcard3D({
                 className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white px-2.5 text-[11px] font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] transition-colors cursor-pointer touch-manipulation"
               >
                 <RotateCw className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
-                <span>Front</span>
+                <span className="font-arabic-cairo">الأمام · Front</span>
               </button>
             </div>
           </div>
 
           {/* Scrollable Back Content (smooth touch-pan-y scrolling on long examples) */}
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y py-3 pr-1 space-y-3.5">
+            {/* Simple Arabic Meaning (shown BEFORE English meaning strictly for Intermediate & Advanced) */}
+            {(card.level === 'intermediate' || card.level === 'advanced') &&
+              card.simpleArabicMeaning?.trim() && (
+                <div
+                  dir="rtl"
+                  lang="ar"
+                  className="rounded-xl border border-[#E5CE8F] bg-[#FBF3DC]/65 px-3.5 py-2.5 text-right space-y-1 shadow-2xs"
+                >
+                  <p className="font-arabic-cairo text-[11px] font-bold text-[#7A5B10]">
+                    معنى الكلمة
+                  </p>
+                  <p className="font-arabic-cairo text-sm sm:text-[15px] font-semibold text-[#1F2718] leading-relaxed select-text">
+                    {card.simpleArabicMeaning.trim()}
+                  </p>
+                </div>
+              )}
+
             {/* English Meaning & Audio */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -514,7 +531,9 @@ export function Flashcard3D({
                       }`}
                       aria-hidden="true"
                     />
-                    <span>{isSpeakingTranslation ? 'Playing' : 'Listen EN'}</span>
+                    <span className="font-arabic-cairo">
+                      {isSpeakingTranslation ? 'يعمل · Playing' : 'استمع · Listen EN'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -635,7 +654,7 @@ export function Flashcard3D({
                 ) : (
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span>{isDeleting ? 'Removing...' : 'Remove'}</span>
+                <span>{isDeleting ? 'حذف... · Removing' : 'حذف · Remove'}</span>
               </button>
             </div>
           )}

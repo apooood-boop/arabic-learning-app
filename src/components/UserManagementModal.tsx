@@ -274,7 +274,7 @@ export function UserManagementModal({
                 aria-hidden="true"
               />
               <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                المستخدمين
+                المستخدمون · Users
               </span>
               <span
                 className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
@@ -306,7 +306,7 @@ export function UserManagementModal({
                 aria-hidden="true"
               />
               <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                المسودات
+                المسودات · Drafts
               </span>
               <span
                 className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
@@ -340,7 +340,7 @@ export function UserManagementModal({
                 aria-hidden="true"
               />
               <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                الفحص والإصلاح
+                الفحص · Health
               </span>
             </button>
           </div>

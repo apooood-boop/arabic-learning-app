@@ -169,6 +169,9 @@ app.post('/api/word/analyze', async (req, res) => {
   try {
     const ai = createServerGeminiClient(apiKey);
 
+    const includeSimpleArabicMeaning =
+      targetLevel === 'intermediate' || targetLevel === 'advanced';
+
     const prompt = `Analyze this Arabic word for a ${targetLevel} learner.
 Word: "${trimmedWord}"
 Context sentence: "${trimmedContext}"
@@ -181,7 +184,12 @@ Return strict JSON with:
 - partOfSpeech: concise English POS (e.g. "Noun", "Verb (Present)", "Adjective", "Adverb", "Preposition").
 - wordType: ONE concise Arabic grammatical category chosen strictly from: "اسم", "فعل", "حرف", "ظرف", "صفة", or "ضمير".
 - root: ONLY the original 3 or 4 root Arabic letters separated by " - " (for example "ك - ت - ب" or "ق - و - م"). NEVER include derived words, meanings, or extra text. Return "" if it is an uninflected particle/pronoun with no triliteral root.
-- transliteration: clean Latin phonetic transliteration.
+- transliteration: clean Latin phonetic transliteration.${
+      includeSimpleArabicMeaning
+        ? `
+- simpleArabicMeaning: a very short, clear explanation of the word in the SIMPLEST everyday Arabic possible (3–8 Arabic words only, easy for a learner to understand without complex diction; e.g. for "مَسْؤُولِيَّة": "تَحَمُّلُ الوَاجِبِ وَنَتَائِجِ الأَفْعَالِ"، ولـ"مُبَادَرَة": "خُطْوَةٌ يَبْدَأُ بِهَا الشَّخْصُ لِتَحْقِيقِ هَدَفٍ").`
+        : ''
+    }
 - englishMeaning: accurate English meaning in the given context (if polysemous, mention primary + secondary sense briefly).
 - examples: 2 (or 3 if strongly polysemous) HYPER-REALISTIC, natural Arabic sentences STRICTLY calibrated to the ${targetLevel} level above.
   * POLYSEMY RULE: If the word has multiple common meanings across contexts, each example showcases a distinct real-world meaning while staying strictly at the ${targetLevel} level!
@@ -197,6 +205,7 @@ Return strict JSON with:
         wordType: { type: Type.STRING },
         root: { type: Type.STRING },
         transliteration: { type: Type.STRING },
+        ...(includeSimpleArabicMeaning ? { simpleArabicMeaning: { type: Type.STRING } } : {}),
         englishMeaning: { type: Type.STRING },
         examples: {
           type: Type.ARRAY,
@@ -218,6 +227,7 @@ Return strict JSON with:
         'wordType',
         'root',
         'transliteration',
+        ...(includeSimpleArabicMeaning ? ['simpleArabicMeaning'] : []),
         'englishMeaning',
         'examples',
       ],
@@ -263,6 +273,12 @@ Return strict JSON with:
 
     const resolvedWordType = inferArabicWordType(parsed.wordType || parsed.partOfSpeech);
     const resolvedPartOfSpeech = parsed.partOfSpeech || 'Word';
+    const cleanSimpleArabicMeaning =
+      includeSimpleArabicMeaning &&
+      typeof parsed.simpleArabicMeaning === 'string' &&
+      /[\u0621-\u064A]/.test(parsed.simpleArabicMeaning)
+        ? applySmartPartialTashkeel(parsed.simpleArabicMeaning.trim())
+        : undefined;
 
     const result: WordAnalysis = {
       word: trimmedWord,
@@ -278,6 +294,7 @@ Return strict JSON with:
       wordType: resolvedWordType,
       root: formatMinimalArabicRoot(parsed.root),
       transliteration: parsed.transliteration || '',
+      ...(cleanSimpleArabicMeaning ? { simpleArabicMeaning: cleanSimpleArabicMeaning } : {}),
       englishMeaning: parsed.englishMeaning,
       examples: parsed.examples.slice(0, 3).map((ex) => ({
         arabic: applySmartPartialTashkeel(ex.arabic),

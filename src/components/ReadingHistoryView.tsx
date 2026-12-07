@@ -417,7 +417,7 @@ function SwipeableHistoryItem({
               onClick={() => onOpenLesson(item.lessonId)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] shadow-sm transition-colors cursor-pointer"
             >
-              <span>Continue</span>
+              <span>متابعة · Continue</span>
               <ArrowRight className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />
             </button>
           </div>
@@ -646,7 +646,7 @@ export function ReadingHistoryView({
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5 text-[#FEF08A]" aria-hidden="true" />
-                <span>Reset History</span>
+                <span>تصفير السجل · Reset</span>
               </button>
               <button
                 type="button"
@@ -654,7 +654,7 @@ export function ReadingHistoryView({
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#FACC15] px-4 py-2 text-xs font-bold text-[#1F2718] hover:brightness-105 shadow-xs transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <BookOpen className="h-4 w-4" aria-hidden="true" />
-                <span>Browse Lessons</span>
+                <span>تصفح الدروس · Lessons</span>
               </button>
             </div>
           )}
@@ -902,7 +902,7 @@ export function ReadingHistoryView({
             onClick={onGoToLessons}
             className="mt-2 inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] shadow-sm transition-colors cursor-pointer"
           >
-            <span>Start Reading Now</span>
+            <span>ابدأ القراءة · Start Reading</span>
             <ArrowRight className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
           </button>
         </div>
@@ -920,7 +920,7 @@ export function ReadingHistoryView({
                     : 'text-[#5A6552] hover:text-[#1F2718]'
                 }`}
               >
-                All ({history.length})
+                الكل · All ({history.length})
               </button>
               {(['beginner', 'intermediate', 'advanced'] as ProficiencyLevel[]).map((lvl) => {
                 const count = history.filter((h) => h.level === lvl).length;
@@ -936,7 +936,7 @@ export function ReadingHistoryView({
                         : 'text-[#5A6552] hover:text-[#1F2718]'
                     }`}
                   >
-                    {LEVEL_LABELS[lvl].en} ({count})
+                    {LEVEL_LABELS[lvl].ar} · {LEVEL_LABELS[lvl].en} ({count})
                   </button>
                 );
               })}

@@ -18,14 +18,17 @@ import {
   Languages,
   Layers,
   LayoutGrid,
+  List,
   Loader2,
   NotebookPen,
   Pencil,
+  PlayCircle,
   Plus,
   RefreshCw,
   RotateCcw,
   RotateCw,
   Search,
+  SlidersHorizontal,
   SquareStack,
   Tag,
   Trash2,
@@ -73,8 +76,12 @@ import {
   type TranslationRepairSummary,
 } from '../utils/vocabTranslationRepair';
 import {
+  readExplicitSavedVocabViewMode,
+  readSavedVocabViewMode,
   sanitizeVocabularySubState,
+  saveVocabViewMode,
   validateVocabularySubStateForData,
+  type VocabCardsViewMode,
   VocabularySubState,
   VocabSortMode,
   VocabSrsScope,
@@ -86,10 +93,11 @@ import { PracticeMode, PracticeScope } from './PracticeMode';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 import { computeSrsMastery, SrsMasteryRing, VocabStatusBadge } from './SrsMasteryRing';
 import { QuizMode, SpeedMatchGame } from './VocabGames';
+import { VocabQuickPracticeModal } from './VocabQuickPracticeModal';
 import { VocabSortDropdown } from './VocabSortDropdown';
 
 type VocabStudyMode = 'cards' | 'srs' | 'quiz' | 'match';
-type CardsViewMode = 'grid' | 'focus';
+type CardsViewMode = VocabCardsViewMode;
 
 function isSameVocabSubState(a: VocabularySubState, b: VocabularySubState): boolean {
   return (
@@ -166,8 +174,10 @@ export function VocabularyView({
       mediumCount: cards.filter((c) => c.srsRating === 'good').length,
       easyCount: cards.filter((c) => c.srsRating === 'easy').length,
     };
+    const storedViewMode = readExplicitSavedVocabViewMode();
     const baseSub = sanitizeVocabularySubState({
       ...(persistedState ?? {}),
+      viewMode: persistedState?.viewMode ?? storedViewMode ?? readSavedVocabViewMode(),
       ...(initialScope === 'hard' && scopeRequestSeq > 0
         ? { studyMode: 'srs', filter: 'hard', srsScope: 'hard' }
         : initialMode !== 'cards' && !persistedState?.studyMode
@@ -179,11 +189,17 @@ export function VocabularyView({
 
   const [studyMode, setStudyMode] = useState<VocabStudyMode>(initialResolvedRef.current.studyMode);
   const [viewMode, setViewMode] = useState<CardsViewMode>(initialResolvedRef.current.viewMode);
+  const handleSelectViewMode = useCallback((nextViewMode: CardsViewMode) => {
+    setViewMode(nextViewMode);
+    saveVocabViewMode(nextViewMode);
+  }, []);
   const [filter, setFilter] = useState<'all' | 'hard' | 'medium' | 'easy' | PracticeStatus>(
     initialResolvedRef.current.filter
   );
   const [srsScope, setSrsScope] = useState<VocabSrsScope>(initialResolvedRef.current.srsScope);
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
+  const [levelFilter, setLevelFilter] = useState<'all' | ProficiencyLevel>('all');
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
   const [sortBy, setSortBy] = useState<VocabSortMode>(initialResolvedRef.current.sortBy);
   const [tagFilterMenuOpen, setTagFilterMenuOpen] = useState(false);
   const [tagPopoverCardId, setTagPopoverCardId] = useState<string | null>(null);
@@ -193,13 +209,15 @@ export function VocabularyView({
   const [exportedFormat, setExportedFormat] = useState<'csv' | 'json' | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<VocabCard | null>(null);
+  const [practicingCardId, setPracticingCardId] = useState<string | null>(null);
   const [deletingCardId, setDeletingCardId] = useState<string | null>(null);
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
   const [batchActionLoading, setBatchActionLoading] = useState<'learn' | 'delete' | null>(null);
   const [batchActionError, setBatchActionError] = useState<string | null>(null);
 
-  // Compact Airy Grid: track expanded example drawer, flipped translation visibility, & audio state
+  // Compact Airy Grid & List: track expanded example/details drawer, flipped translation visibility, & audio state
   const [expandedGridCardId, setExpandedGridCardId] = useState<string | null>(null);
+  const [expandedListCardId, setExpandedListCardId] = useState<string | null>(null);
   const [revealedTranslationIds, setRevealedTranslationIds] = useState<Record<string, boolean>>({});
   const [gridAudioState, setGridAudioState] = useState<{
     cardId: string;
@@ -366,6 +384,14 @@ export function VocabularyView({
     () => cards.filter((c) => c.srsRating === 'easy').length,
     [cards]
   );
+  const levelCounts = useMemo(
+    () => ({
+      beginner: cards.filter((c) => c.level === 'beginner').length,
+      intermediate: cards.filter((c) => c.level === 'intermediate').length,
+      advanced: cards.filter((c) => c.level === 'advanced').length,
+    }),
+    [cards]
+  );
   const reviewCount = cards.length - learnedCount;
   const [reviewNow, setReviewNow] = useState<number>(() => Date.now());
   useEffect(() => {
@@ -486,17 +512,33 @@ export function VocabularyView({
     [onEditCard]
   );
 
+  const advancedActiveFilterCount =
+    (selectedTagFilter !== 'all' ? 1 : 0) +
+    (levelFilter !== 'all' ? 1 : 0) +
+    (filter === 'hard' || filter === 'medium' || filter === 'easy' ? 1 : 0);
+
   const hasActiveFilters =
     filter !== 'all' ||
     selectedTagFilter !== 'all' ||
+    levelFilter !== 'all' ||
     query.trim() !== '' ||
     sortBy !== 'newest';
 
   const handleResetFilters = useCallback(() => {
     setFilter('all');
     setSelectedTagFilter('all');
+    setLevelFilter('all');
     setQuery('');
     setSortBy('newest');
+    setTagFilterMenuOpen(false);
+  }, []);
+
+  const handleClearAdvancedFilters = useCallback(() => {
+    setSelectedTagFilter('all');
+    setLevelFilter('all');
+    setFilter((prev) =>
+      prev === 'hard' || prev === 'medium' || prev === 'easy' ? 'all' : prev
+    );
     setTagFilterMenuOpen(false);
   }, []);
 
@@ -529,6 +571,9 @@ export function VocabularyView({
       ) {
         return false;
       }
+      if (levelFilter !== 'all' && card.level !== levelFilter) {
+        return false;
+      }
       if (selectedTagFilter === '__untagged__') {
         if (normalizeVocabTags(card.tags).length > 0) return false;
       } else if (selectedTagFilter !== 'all') {
@@ -537,6 +582,10 @@ export function VocabularyView({
       if (!q) return true;
       return (
         card.englishMeaning.toLowerCase().includes(q) ||
+        (card.simpleArabicMeaning?.toLowerCase().includes(q) ?? false) ||
+        (card.simpleArabicMeaning
+          ? stripTashkeel(card.simpleArabicMeaning).includes(qStripped)
+          : false) ||
         card.transliteration.toLowerCase().includes(q) ||
         stripTashkeel(card.wordWithTashkeel).includes(qStripped) ||
         card.wordWithTashkeel.includes(q) ||
@@ -607,7 +656,7 @@ export function VocabularyView({
     }
 
     return sorted;
-  }, [cards, filter, query, selectedTagFilter, sortBy]);
+  }, [cards, filter, levelFilter, query, selectedTagFilter, sortBy]);
 
   // Clamp focusIndex when filters change
   useEffect(() => {
@@ -763,6 +812,7 @@ export function VocabularyView({
         isEditableKeyboardTarget(e.target) ||
         isAddModalOpen ||
         editingCard !== null ||
+        practicingCardId !== null ||
         tagPopoverCardId !== null ||
         hasActiveModalDialog()
       ) {
@@ -786,6 +836,7 @@ export function VocabularyView({
     jumpToFocusCard,
     isAddModalOpen,
     editingCard,
+    practicingCardId,
     tagPopoverCardId,
   ]);
 
@@ -878,10 +929,14 @@ export function VocabularyView({
     });
   };
 
-  const handlePlayGridExample = (card: VocabCard, arabicSentence: string) => {
+  const handlePlayGridExample = (
+    card: VocabCard,
+    arabicSentence: string,
+    suffix = 'ex'
+  ) => {
     unlockArabicAudioContext();
     setSpeakingTranslationId(null);
-    const audioKey = `${card.id}::ex`;
+    const audioKey = `${card.id}::${suffix}`;
     if (gridAudioState?.cardId === audioKey) {
       stopAllAppAudio();
       setGridAudioState(null);
@@ -900,6 +955,10 @@ export function VocabularyView({
   };
 
   const activeFocusCard = filteredCards[focusIndex] ?? null;
+  const practicingCard = useMemo(
+    () => (practicingCardId ? cards.find((c) => c.id === practicingCardId) ?? null : null),
+    [cards, practicingCardId]
+  );
 
   return (
     <section className="space-y-8 animate-fade-slide-up">
@@ -946,7 +1005,7 @@ export function VocabularyView({
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-3.5 py-2 text-xs font-bold text-[#1F2718] shadow-xs hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
               >
                 <Plus className="h-4 w-4 text-[#1F2718]" aria-hidden="true" />
-                <span className="font-arabic-cairo">إضافة كلمة</span>
+                <span className="font-arabic-cairo">إضافة كلمة · New Card</span>
               </button>
             )}
 
@@ -962,7 +1021,7 @@ export function VocabularyView({
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
               >
                 <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span className="font-arabic-cairo">ملاحظاتي</span>
+                <span className="font-arabic-cairo">ملاحظاتي · Notes</span>
                 {notesCount > 0 && (
                   <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
                     ({notesCount})
@@ -985,13 +1044,13 @@ export function VocabularyView({
                       <>
                         <Check className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
                         <span className="text-[#FEF08A]">
-                          Exported {exportedFormat.toUpperCase()}
+                          تم التصدير · {exportedFormat.toUpperCase()}
                         </span>
                       </>
                     ) : (
                       <>
                         <Download className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                        <span>Export</span>
+                        <span className="font-arabic-cairo">تصدير · Export</span>
                         <ChevronDown className="h-3.5 w-3.5 text-[#DCE5D3]" aria-hidden="true" />
                       </>
                     )}
@@ -1058,7 +1117,7 @@ export function VocabularyView({
                       <Wrench className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
                     )}
                     <span className="font-arabic-cairo">
-                      {repairingTranslations ? 'جاري إصلاح الكروت...' : 'إصلاح الكروت'}
+                      {repairingTranslations ? 'جاري الإصلاح... · Repairing' : 'إصلاح الكروت · Repair'}
                     </span>
                     {cardsNeedingTranslationFix.length > 0 && !repairingTranslations && (
                       <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#FACC15] px-1.5 font-mono text-[11px] font-bold text-[#1F2718]">
@@ -1106,7 +1165,7 @@ export function VocabularyView({
               onClick={onGoToLessons}
               className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] transition-colors cursor-pointer"
             >
-              <span>Browse Arabic Lessons</span>
+              <span className="font-arabic-cairo">تصفح الدروس · Lessons</span>
             </button>
           </div>
         </div>
@@ -1142,7 +1201,7 @@ export function VocabularyView({
                 }`}
               >
                 <Layers className="h-3.5 w-3.5 text-[#2D3B22]" aria-hidden="true" />
-                <span>Saved Cards</span>
+                <span className="font-arabic-cairo">البطاقات · Cards</span>
               </button>
 
               <button
@@ -1153,7 +1212,7 @@ export function VocabularyView({
                 title={
                   hasDueAlert
                     ? `${dueReviewCount} flashcards due for review`
-                    : 'SRS Practice'
+                    : 'تكرار متباعد · SRS Practice'
                 }
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   studyMode === 'srs'
@@ -1162,7 +1221,7 @@ export function VocabularyView({
                 }`}
               >
                 <SquareStack className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                <span>SRS Practice</span>
+                <span className="font-arabic-cairo">تكرار متباعد · SRS</span>
                 {hasDueAlert && (
                   <span
                     aria-label={`${dueReviewCount} flashcards due for review`}
@@ -1193,7 +1252,7 @@ export function VocabularyView({
                 }`}
               >
                 <HelpCircle className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                <span>Quiz Mode</span>
+                <span className="font-arabic-cairo">اختبار · Quiz</span>
               </button>
 
               <button
@@ -1208,16 +1267,16 @@ export function VocabularyView({
                 }`}
               >
                 <Zap className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                <span>Speed Match</span>
+                <span className="font-arabic-cairo">مطابقة · Match</span>
               </button>
             </div>
           </div>
 
           {studyMode === 'cards' && (
             <div className="space-y-6">
-              {/* Unified Search, Sort, Tag Filter, Status Filter & View Mode Toolbar */}
+              {/* Unified Search, Sort, View Mode Switcher & Collapsible Advanced Filters Toolbar */}
               <div className="rounded-2xl border border-[#DCE5D3] bg-white p-3.5 sm:p-4 shadow-2xs space-y-3">
-                {/* Row 1: Search + Sort + Tags + Layout Switcher */}
+                {/* Row 1: Search + Sort + Advanced Filters Toggle + Layout Switcher */}
                 <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
                   <div className="relative w-full lg:max-w-sm">
                     <Search
@@ -1245,46 +1304,6 @@ export function VocabularyView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    {/* Quick Filter Toggle: All Cards vs Needs Review Only */}
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={filter === 'needs_review'}
-                      aria-label="Show only cards needing review"
-                      onClick={() =>
-                        setFilter((prev) =>
-                          prev === 'needs_review' ? 'all' : 'needs_review'
-                        )
-                      }
-                      title={
-                        filter === 'needs_review'
-                          ? 'Showing Needs Review cards only — click to show all cards'
-                          : 'Switch to show only cards that still need review'
-                      }
-                      className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs transition-all whitespace-nowrap cursor-pointer ${
-                        filter === 'needs_review'
-                          ? 'border-[#B68419] bg-gradient-to-r from-[#D4A338] to-[#E8B948] text-[#1F2718]'
-                          : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                          filter === 'needs_review' ? 'bg-[#2D3B22]' : 'bg-[#DCE5D3]'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
-                            filter === 'needs_review' ? 'translate-x-3.5' : 'translate-x-0.5'
-                          }`}
-                        />
-                      </span>
-                      <span className="font-arabic-cairo">تحتاج مراجعة</span>
-                      <span className="font-semibold">
-                        Needs Review ({reviewCount})
-                      </span>
-                    </button>
-
                     {/* Sort Dropdown */}
                     <VocabSortDropdown
                       value={sortBy}
@@ -1292,236 +1311,410 @@ export function VocabularyView({
                       onBeforeOpen={() => setTagFilterMenuOpen(false)}
                     />
 
-                    {/* Filter by Tags Dropdown */}
-                    <div className="relative" ref={tagFilterMenuRef}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTagFilterMenuOpen((prev) => !prev);
-                        }}
-                        aria-expanded={tagFilterMenuOpen}
-                        aria-haspopup="listbox"
-                        aria-label="Filter by Tags"
-                        className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap cursor-pointer ${
-                          selectedTagFilter !== 'all'
-                            ? 'border-[#3B4D2B] bg-[#2D3B22] text-white hover:bg-[#3B4D2B]'
-                            : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
+                    {/* Collapsible Advanced Filters Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => setAdvancedFiltersOpen((prev) => !prev)}
+                      aria-expanded={advancedFiltersOpen}
+                      aria-controls="vocab-advanced-filters-panel"
+                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap cursor-pointer ${
+                        advancedFiltersOpen || advancedActiveFilterCount > 0
+                          ? 'border-[#3B4D2B] bg-[#2D3B22] text-white hover:bg-[#3B4D2B]'
+                          : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
+                      }`}
+                    >
+                      <SlidersHorizontal
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          advancedFiltersOpen || advancedActiveFilterCount > 0
+                            ? 'text-[#FACC15]'
+                            : 'text-[#9A6F14]'
                         }`}
-                      >
-                        <Tag
-                          className={`h-3.5 w-3.5 shrink-0 ${
-                            selectedTagFilter !== 'all' ? 'text-[#FACC15]' : 'text-[#9A6F14]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {selectedTagFilter === 'all'
-                            ? 'التصنيفات · Tags'
-                            : selectedTagFilter === '__untagged__'
-                              ? 'Tag: Untagged'
-                              : `Tag: ${selectedTagFilter}`}
+                        aria-hidden="true"
+                      />
+                      <span className="font-arabic-cairo">تصفية متقدمة · Advanced</span>
+                      {advancedActiveFilterCount > 0 && (
+                        <span className="rounded-full bg-[#FACC15] px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#1F2718]">
+                          {advancedActiveFilterCount}
                         </span>
-                        {selectedTagFilter !== 'all' && (
-                          <span className="rounded-full bg-[#FACC15] px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#1F2718]">
-                            {filteredCards.length}
-                          </span>
-                        )}
-                        <ChevronDown
-                          className={`h-3.5 w-3.5 transition-transform ${
-                            tagFilterMenuOpen ? 'rotate-180' : ''
-                          } ${selectedTagFilter !== 'all' ? 'text-[#FEF08A]' : 'text-[#5A6552]'}`}
-                          aria-hidden="true"
-                        />
-                      </button>
-
-                      {tagFilterMenuOpen && (
-                        <div
-                          role="listbox"
-                          aria-label="Filter by Tags"
-                          className="animate-popover-in absolute left-0 sm:right-0 sm:left-auto top-11 z-30 w-64 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl space-y-1 max-h-80 overflow-y-auto overscroll-contain"
-                        >
-                          <div className="flex items-center justify-between px-2.5 py-1">
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6552]">
-                              Filter by Tags
-                            </span>
-                            {selectedTagFilter !== 'all' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedTagFilter('all');
-                                  setTagFilterMenuOpen(false);
-                                }}
-                                className="text-[11px] font-semibold text-[#9A6F14] hover:underline cursor-pointer"
-                              >
-                                Clear
-                              </button>
-                            )}
-                          </div>
-
-                          <button
-                            type="button"
-                            role="option"
-                            aria-selected={selectedTagFilter === 'all'}
-                            onClick={() => {
-                              setSelectedTagFilter('all');
-                              setTagFilterMenuOpen(false);
-                            }}
-                            className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                              selectedTagFilter === 'all'
-                                ? 'bg-[#2D3B22] text-white'
-                                : 'text-[#1F2718] hover:bg-[#EEF2E9]'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2">
-                              <Check
-                                className={`h-3.5 w-3.5 ${
-                                  selectedTagFilter === 'all' ? 'text-[#FACC15]' : 'opacity-0'
-                                }`}
-                                aria-hidden="true"
-                              />
-                              <span>All Tags</span>
-                            </span>
-                            <span
-                              className={`font-mono text-[11px] ${
-                                selectedTagFilter === 'all' ? 'text-[#FEF08A]' : 'text-[#5A6552]'
-                              }`}
-                            >
-                              {cards.length}
-                            </span>
-                          </button>
-
-                          {untaggedCount > 0 && (
-                            <button
-                              type="button"
-                              role="option"
-                              aria-selected={selectedTagFilter === '__untagged__'}
-                              onClick={() => {
-                                setSelectedTagFilter('__untagged__');
-                                setTagFilterMenuOpen(false);
-                              }}
-                              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                                selectedTagFilter === '__untagged__'
-                                  ? 'bg-[#2D3B22] text-white'
-                                  : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
-                              }`}
-                            >
-                              <span className="flex items-center gap-2">
-                                <Check
-                                  className={`h-3.5 w-3.5 ${
-                                    selectedTagFilter === '__untagged__'
-                                      ? 'text-[#FACC15]'
-                                      : 'opacity-0'
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                                <span>Untagged Cards</span>
-                              </span>
-                              <span
-                                className={`font-mono text-[11px] ${
-                                  selectedTagFilter === '__untagged__'
-                                    ? 'text-[#FEF08A]'
-                                    : 'text-[#5A6552]'
-                                }`}
-                              >
-                                {untaggedCount}
-                              </span>
-                            </button>
-                          )}
-
-                          {deckTags.length > 0 ? (
-                            <div className="border-t border-[#EEF2E9] pt-1 space-y-0.5">
-                              {deckTags.map(({ tag, count }) => {
-                                const isSelected =
-                                  selectedTagFilter.toLowerCase() === tag.toLowerCase();
-                                return (
-                                  <button
-                                    key={tag}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={isSelected}
-                                    onClick={() => {
-                                      setSelectedTagFilter(tag);
-                                      setTagFilterMenuOpen(false);
-                                    }}
-                                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                                      isSelected
-                                        ? 'bg-[#2D3B22] text-white'
-                                        : 'text-[#1F2718] hover:bg-[#EEF2E9]'
-                                    }`}
-                                  >
-                                    <span className="flex items-center gap-2 min-w-0">
-                                      <Check
-                                        className={`h-3.5 w-3.5 shrink-0 ${
-                                          isSelected ? 'text-[#FACC15]' : 'opacity-0'
-                                        }`}
-                                        aria-hidden="true"
-                                      />
-                                      <Tag
-                                        className={`h-3 w-3 shrink-0 ${
-                                          isSelected ? 'text-[#FACC15]' : 'text-[#9A6F14]'
-                                        }`}
-                                        aria-hidden="true"
-                                      />
-                                      <span className="truncate">{tag}</span>
-                                    </span>
-                                    <span
-                                      className={`font-mono text-[11px] shrink-0 ${
-                                        isSelected ? 'text-[#FEF08A]' : 'text-[#5A6552]'
-                                      }`}
-                                    >
-                                      {count}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <p className="border-t border-[#EEF2E9] px-3 py-2 text-[11px] text-[#5A6552] leading-relaxed">
-                              No custom tags yet. Tap <span className="font-semibold">+ Tag</span> on
-                              any card to organize by topic.
-                            </p>
-                          )}
-                        </div>
                       )}
-                    </div>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          advancedFiltersOpen ? 'rotate-180' : ''
+                        } ${
+                          advancedFiltersOpen || advancedActiveFilterCount > 0
+                            ? 'text-[#FEF08A]'
+                            : 'text-[#5A6552]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
 
-                    {/* View Mode Switcher: Compact Airy Grid vs Interactive Focus Card */}
+                    {/* View Mode Switcher: List | Grid | Focus */}
                     <div
                       role="group"
                       aria-label="Vocabulary card layout view mode"
-                      className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/90 p-1 shadow-2xs"
+                      className="inline-flex min-h-[38px] flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/90 p-1 shadow-2xs"
                     >
                       <button
                         type="button"
-                        onClick={() => setViewMode('grid')}
-                        aria-pressed={viewMode === 'grid'}
+                        onClick={() => handleSelectViewMode('list')}
+                        aria-pressed={viewMode === 'list'}
                         className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                          viewMode === 'grid'
-                            ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs'
-                            : 'text-[#5A6552] hover:text-[#1F2718]'
+                          viewMode === 'list'
+                            ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs ring-1 ring-[#D4A338]/40'
+                            : 'text-[#5A6552] hover:bg-white/60 hover:text-[#1F2718]'
                         }`}
                       >
-                        <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span className="font-arabic-cairo">شبكة مريحة</span>
+                        <List className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="font-arabic-cairo">قائمة · List</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setViewMode('focus')}
+                        onClick={() => handleSelectViewMode('grid')}
+                        aria-pressed={viewMode === 'grid'}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                          viewMode === 'grid'
+                            ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs ring-1 ring-[#D4A338]/40'
+                            : 'text-[#5A6552] hover:bg-white/60 hover:text-[#1F2718]'
+                        }`}
+                      >
+                        <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="font-arabic-cairo">شبكة · Grid</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectViewMode('focus')}
                         aria-pressed={viewMode === 'focus'}
                         className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                           viewMode === 'focus'
-                            ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs'
-                            : 'text-[#5A6552] hover:text-[#1F2718]'
+                            ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs ring-1 ring-[#D4A338]/40'
+                            : 'text-[#5A6552] hover:bg-white/60 hover:text-[#1F2718]'
                         }`}
                       >
                         <SquareStack className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span className="font-arabic-cairo">بطاقة التركيز</span>
+                        <span className="font-arabic-cairo">تركيز · Focus</span>
                       </button>
                     </div>
                   </div>
                 </div>
 
-                {/* Row 2: Unified Status/Difficulty Chips + Result Summary + Reset Filters Button */}
+                {/* Collapsible Advanced Filters Drawer: Tags, Level & SRS Difficulty */}
+                {advancedFiltersOpen && (
+                  <div
+                    id="vocab-advanced-filters-panel"
+                    className="animate-fade-slide-down rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3.5 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#2D3B22] flex items-center gap-1.5">
+                        <SlidersHorizontal className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                        <span className="font-arabic-cairo">خيارات التصفية المتقدمة</span>
+                        <span className="text-[#5A6552] font-normal">
+                          · Tags, Level &amp; Difficulty
+                        </span>
+                      </span>
+
+                      {advancedActiveFilterCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearAdvancedFilters}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#E5CE8F] bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-bold text-[#6B4E0C] hover:bg-[#F7E8BD] cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                          <span className="font-arabic-cairo">مسح · Clear</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                      {/* 1. Tags Filter */}
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-bold text-[#5A6552]">
+                          <span className="font-arabic-cairo text-[#2D3B22]">التصنيفات</span> · Tags
+                        </p>
+                        <div className="relative" ref={tagFilterMenuRef}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTagFilterMenuOpen((prev) => !prev);
+                            }}
+                            aria-expanded={tagFilterMenuOpen}
+                            aria-haspopup="listbox"
+                            aria-label="Filter by Tags"
+                            className={`flex w-full min-h-[38px] items-center justify-between gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs transition-colors cursor-pointer ${
+                              selectedTagFilter !== 'all'
+                                ? 'border-[#3B4D2B] bg-[#2D3B22] text-white hover:bg-[#3B4D2B]'
+                                : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              <Tag
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  selectedTagFilter !== 'all' ? 'text-[#FACC15]' : 'text-[#9A6F14]'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">
+                                {selectedTagFilter === 'all'
+                                  ? 'كل التصنيفات · All Tags'
+                                  : selectedTagFilter === '__untagged__'
+                                    ? 'بدون وسم · Untagged'
+                                    : selectedTagFilter}
+                              </span>
+                            </span>
+                            <ChevronDown
+                              className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                                tagFilterMenuOpen ? 'rotate-180' : ''
+                              } ${selectedTagFilter !== 'all' ? 'text-[#FEF08A]' : 'text-[#5A6552]'}`}
+                              aria-hidden="true"
+                            />
+                          </button>
+
+                          {tagFilterMenuOpen && (
+                            <div
+                              role="listbox"
+                              aria-label="Filter by Tags"
+                              className="animate-popover-in absolute left-0 top-11 z-30 w-full min-w-[230px] rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl space-y-1 max-h-72 overflow-y-auto overscroll-contain"
+                            >
+                              <div className="flex items-center justify-between px-2.5 py-1">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6552]">
+                                  التصنيفات · Tags
+                                </span>
+                                {selectedTagFilter !== 'all' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedTagFilter('all');
+                                      setTagFilterMenuOpen(false);
+                                    }}
+                                    className="text-[11px] font-semibold text-[#9A6F14] hover:underline cursor-pointer"
+                                  >
+                                    مسح · Clear
+                                  </button>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={selectedTagFilter === 'all'}
+                                onClick={() => {
+                                  setSelectedTagFilter('all');
+                                  setTagFilterMenuOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                  selectedTagFilter === 'all'
+                                    ? 'bg-[#2D3B22] text-white'
+                                    : 'text-[#1F2718] hover:bg-[#EEF2E9]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2">
+                                  <Check
+                                    className={`h-3.5 w-3.5 ${
+                                      selectedTagFilter === 'all' ? 'text-[#FACC15]' : 'opacity-0'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>كل التصنيفات · All</span>
+                                </span>
+                                <span
+                                  className={`font-mono text-[11px] ${
+                                    selectedTagFilter === 'all' ? 'text-[#FEF08A]' : 'text-[#5A6552]'
+                                  }`}
+                                >
+                                  {cards.length}
+                                </span>
+                              </button>
+
+                              {untaggedCount > 0 && (
+                                <button
+                                  type="button"
+                                  role="option"
+                                  aria-selected={selectedTagFilter === '__untagged__'}
+                                  onClick={() => {
+                                    setSelectedTagFilter('__untagged__');
+                                    setTagFilterMenuOpen(false);
+                                  }}
+                                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                    selectedTagFilter === '__untagged__'
+                                      ? 'bg-[#2D3B22] text-white'
+                                      : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2">
+                                    <Check
+                                      className={`h-3.5 w-3.5 ${
+                                        selectedTagFilter === '__untagged__'
+                                          ? 'text-[#FACC15]'
+                                          : 'opacity-0'
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                    <span>بدون وسم · Untagged</span>
+                                  </span>
+                                  <span
+                                    className={`font-mono text-[11px] ${
+                                      selectedTagFilter === '__untagged__'
+                                        ? 'text-[#FEF08A]'
+                                        : 'text-[#5A6552]'
+                                    }`}
+                                  >
+                                    {untaggedCount}
+                                  </span>
+                                </button>
+                              )}
+
+                              {deckTags.length > 0 ? (
+                                <div className="border-t border-[#EEF2E9] pt-1 space-y-0.5">
+                                  {deckTags.map(({ tag, count }) => {
+                                    const isSelected =
+                                      selectedTagFilter.toLowerCase() === tag.toLowerCase();
+                                    return (
+                                      <button
+                                        key={tag}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={isSelected}
+                                        onClick={() => {
+                                          setSelectedTagFilter(tag);
+                                          setTagFilterMenuOpen(false);
+                                        }}
+                                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                          isSelected
+                                            ? 'bg-[#2D3B22] text-white'
+                                            : 'text-[#1F2718] hover:bg-[#EEF2E9]'
+                                        }`}
+                                      >
+                                        <span className="flex items-center gap-2 min-w-0">
+                                          <Check
+                                            className={`h-3.5 w-3.5 shrink-0 ${
+                                              isSelected ? 'text-[#FACC15]' : 'opacity-0'
+                                            }`}
+                                            aria-hidden="true"
+                                          />
+                                          <Tag
+                                            className={`h-3 w-3 shrink-0 ${
+                                              isSelected ? 'text-[#FACC15]' : 'text-[#9A6F14]'
+                                            }`}
+                                            aria-hidden="true"
+                                          />
+                                          <span className="truncate">{tag}</span>
+                                        </span>
+                                        <span
+                                          className={`font-mono text-[11px] shrink-0 ${
+                                            isSelected ? 'text-[#FEF08A]' : 'text-[#5A6552]'
+                                          }`}
+                                        >
+                                          {count}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                <p className="border-t border-[#EEF2E9] px-3 py-2 text-[11px] text-[#5A6552] leading-relaxed">
+                                  No custom tags yet. Tap <span className="font-semibold">+ Tag</span>{' '}
+                                  on any card to organize by topic.
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 2. Proficiency Level Filter */}
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-bold text-[#5A6552]">
+                          <span className="font-arabic-cairo text-[#2D3B22]">المستوى</span> · Level
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1">
+                          {(
+                            [
+                              { id: 'all', label: 'الكل · All', count: cards.length },
+                              { id: 'beginner', label: 'مبتدئ · Beg', count: levelCounts.beginner },
+                              {
+                                id: 'intermediate',
+                                label: 'متوسط · Int',
+                                count: levelCounts.intermediate,
+                              },
+                              { id: 'advanced', label: 'متقدم · Adv', count: levelCounts.advanced },
+                            ] as const
+                          ).map((lvl) => (
+                            <button
+                              key={lvl.id}
+                              type="button"
+                              onClick={() => setLevelFilter(lvl.id)}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                levelFilter === lvl.id
+                                  ? 'bg-[#2D3B22] text-[#FEF08A]'
+                                  : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
+                              }`}
+                            >
+                              <span className="font-arabic-cairo">{lvl.label}</span>{' '}
+                              <span className="font-mono text-[10px] opacity-80">({lvl.count})</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 3. SRS Difficulty Rating Filter */}
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-bold text-[#5A6552]">
+                          <span className="font-arabic-cairo text-[#2D3B22]">تقييم الصعوبة</span> ·
+                          Difficulty
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFilter((prev) => (prev === 'hard' ? 'all' : 'hard'))
+                            }
+                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              filter === 'hard'
+                                ? 'bg-[#C2410C] text-white'
+                                : 'text-[#5A6552] hover:bg-[#FEF2E8] hover:text-[#9A3412]'
+                            }`}
+                          >
+                            <Flame
+                              className={`h-3 w-3 ${
+                                filter === 'hard' ? 'text-white' : 'text-[#C2410C]'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className="font-arabic-cairo">صعب · Hard ({hardCount})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFilter((prev) => (prev === 'medium' ? 'all' : 'medium'))
+                            }
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              filter === 'medium'
+                                ? 'bg-[#D4A338] text-[#1F2718]'
+                                : 'text-[#5A6552] hover:bg-[#FBF3DC] hover:text-[#1F2718]'
+                            }`}
+                          >
+                            <span className="font-arabic-cairo">متوسط · Med ({mediumCount})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFilter((prev) => (prev === 'easy' ? 'all' : 'easy'))
+                            }
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                              filter === 'easy'
+                                ? 'bg-[#2D3B22] text-[#FACC15]'
+                                : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#2D3B22]'
+                            }`}
+                          >
+                            <span className="font-arabic-cairo">سهل · Easy ({easyCount})</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Row 2: Core Status Chips + Select All + Result Summary + Reset Filters Button */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF2E9] pt-2.5">
                   <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-1 min-w-0">
                     <button
@@ -1533,7 +1726,7 @@ export function VocabularyView({
                           : 'text-[#5A6552] hover:text-[#1F2718]'
                       }`}
                     >
-                      All ({cards.length})
+                      <span className="font-arabic-cairo">الكل · All ({cards.length})</span>
                     </button>
                     <button
                       type="button"
@@ -1544,44 +1737,7 @@ export function VocabularyView({
                           : 'text-[#5A6552] hover:text-[#1F2718]'
                       }`}
                     >
-                      Needs Review ({reviewCount})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilter('hard')}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        filter === 'hard'
-                          ? 'bg-[#C2410C] text-white'
-                          : 'text-[#5A6552] hover:text-[#1F2718]'
-                      }`}
-                    >
-                      <Flame
-                        className={`h-3 w-3 ${filter === 'hard' ? 'text-white' : 'text-[#C2410C]'}`}
-                        aria-hidden="true"
-                      />
-                      <span>Hard ({hardCount})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilter('medium')}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        filter === 'medium'
-                          ? 'bg-[#D4A338] text-[#1F2718]'
-                          : 'text-[#5A6552] hover:text-[#1F2718]'
-                      }`}
-                    >
-                      Medium ({mediumCount})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilter('easy')}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        filter === 'easy'
-                          ? 'bg-[#2D3B22] text-[#FACC15]'
-                          : 'text-[#5A6552] hover:text-[#1F2718]'
-                      }`}
-                    >
-                      Easy ({easyCount})
+                      <span className="font-arabic-cairo">مراجعة · Needs Review ({reviewCount})</span>
                     </button>
                     <button
                       type="button"
@@ -1592,7 +1748,7 @@ export function VocabularyView({
                           : 'text-[#5A6552] hover:text-[#1F2718]'
                       }`}
                     >
-                      Learned ({learnedCount})
+                      <span className="font-arabic-cairo">متعلّمة · Learned ({learnedCount})</span>
                     </button>
                   </div>
 
@@ -1614,10 +1770,10 @@ export function VocabularyView({
                           }`}
                           aria-hidden="true"
                         />
-                        <span>
+                        <span className="font-arabic-cairo">
                           {allVisibleSelected
-                            ? 'Deselect All'
-                            : `Select All (${filteredCards.length})`}
+                            ? 'إلغاء · None'
+                            : `تحديد الكل · All (${filteredCards.length})`}
                         </span>
                       </button>
                     )}
@@ -1635,7 +1791,7 @@ export function VocabularyView({
                         className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FEF9C3]/80 px-3 py-1 text-xs font-bold text-[#2D3B22] hover:bg-[#FEF08A] transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <RotateCcw className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                        <span className="font-arabic-cairo">إعادة ضبط الفلاتر</span>
+                        <span className="font-arabic-cairo">ضبط · Reset</span>
                       </button>
                     )}
                   </div>
@@ -1646,7 +1802,7 @@ export function VocabularyView({
                 <div
                   role="region"
                   aria-label="Batch card actions"
-                  className="sticky top-3 z-20 rounded-2xl border border-[#3B4D2B] bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-4 py-3 text-white shadow-lg animate-fade-slide-up space-y-2"
+                  className="sticky top-3 z-20 rounded-2xl border border-[#3B4D2B] bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-4 py-3 text-white shadow-lg animate-fade-slide-down space-y-2"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2.5 min-w-0">
@@ -1665,9 +1821,11 @@ export function VocabularyView({
                           disabled={batchActionLoading !== null}
                           className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-white/25 bg-white/10 px-3 py-1 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50 transition-colors cursor-pointer"
                         >
-                          {allVisibleSelected
-                            ? 'Deselect Visible'
-                            : `Select All (${filteredCards.length})`}
+                          <span className="font-arabic-cairo">
+                            {allVisibleSelected
+                              ? 'إلغاء · None'
+                              : `تحديد الكل · All (${filteredCards.length})`}
+                          </span>
                         </button>
                       )}
 
@@ -1679,7 +1837,7 @@ export function VocabularyView({
                         className="inline-flex min-h-[34px] items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold text-[#DCE5D3] hover:bg-white/10 hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Clear</span>
+                        <span className="font-arabic-cairo">مسح · Clear</span>
                       </button>
                     </div>
 
@@ -1695,10 +1853,7 @@ export function VocabularyView({
                         ) : (
                           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        <span>Mark as Learned</span>
-                        <span className="hidden sm:inline font-arabic-cairo text-[11px] font-bold">
-                          · تعيين كمُتقَن
-                        </span>
+                        <span className="font-arabic-cairo">تعيين كمُتقَن · Learned</span>
                       </button>
 
                       <button
@@ -1712,10 +1867,7 @@ export function VocabularyView({
                         ) : (
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        <span>Delete Selected</span>
-                        <span className="hidden sm:inline font-arabic-cairo text-[11px] font-bold">
-                          · حذف المحدد
-                        </span>
+                        <span className="font-arabic-cairo">حذف المحدد · Delete</span>
                       </button>
                     </div>
                   </div>
@@ -1742,7 +1894,7 @@ export function VocabularyView({
                     onClick={() => setTranslationSpeechNotice(null)}
                     className="font-bold text-[#7A560B] hover:underline cursor-pointer"
                   >
-                    Dismiss
+                    إغلاق · Dismiss
                   </button>
                 </div>
               )}
@@ -1807,10 +1959,10 @@ export function VocabularyView({
                           )}
                           <span className="font-arabic-cairo">
                             {repairingTranslations
-                              ? 'جاري الإصلاح...'
+                              ? 'جاري الإصلاح... · Repairing'
                               : cardsNeedingTranslationFix.length > 0
-                                ? `إصلاح الكروت (${cardsNeedingTranslationFix.length})`
-                                : 'إعادة فحص كروتي'}
+                                ? `إصلاح · Repair (${cardsNeedingTranslationFix.length})`
+                                : 'فحص كروتي · Scan'}
                           </span>
                         </button>
                       </div>
@@ -1898,13 +2050,25 @@ export function VocabularyView({
               {filteredCards.length === 0 ? (
                 <div className="rounded-2xl border border-[#DCE5D3] bg-white p-10 text-center text-sm text-[#5A6552] space-y-3">
                   <p>
-                    {filter === 'needs_review' && !query && selectedTagFilter === 'all'
+                    {filter === 'needs_review' &&
+                    !query &&
+                    selectedTagFilter === 'all' &&
+                    levelFilter === 'all'
                       ? 'All caught up! Every card in your deck is marked Learned — switch back to view all cards.'
-                      : filter === 'hard' && !query && selectedTagFilter === 'all'
+                      : filter === 'hard' &&
+                          !query &&
+                          selectedTagFilter === 'all' &&
+                          levelFilter === 'all'
                         ? 'No flashcards are rated Hard yet. Tap the flame icon or rate a card صعب / Hard during review.'
-                        : filter === 'medium' && !query && selectedTagFilter === 'all'
+                        : filter === 'medium' &&
+                            !query &&
+                            selectedTagFilter === 'all' &&
+                            levelFilter === 'all'
                           ? 'No flashcards are rated Medium (Good) yet. Rate a card جيد / Good during flashcard review to see it here.'
-                          : filter === 'easy' && !query && selectedTagFilter === 'all'
+                          : filter === 'easy' &&
+                              !query &&
+                              selectedTagFilter === 'all' &&
+                              levelFilter === 'all'
                             ? 'No flashcards are rated Easy yet. Rate a card سهل / Easy during flashcard review to see it here.'
                             : 'No flashcards match your current search or filter.'}
                   </p>
@@ -1916,9 +2080,12 @@ export function VocabularyView({
                     >
                       <RotateCcw className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                       <span className="font-arabic-cairo">
-                        {filter === 'needs_review' && !query && selectedTagFilter === 'all'
-                          ? 'عرض جميع البطاقات · Show All Cards'
-                          : 'إعادة ضبط الفلاتر'}
+                        {filter === 'needs_review' &&
+                        !query &&
+                        selectedTagFilter === 'all' &&
+                        levelFilter === 'all'
+                          ? 'عرض الكل · Show All'
+                          : 'ضبط · Reset'}
                       </span>
                     </button>
                   )}
@@ -2154,7 +2321,7 @@ export function VocabularyView({
                                     className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-dashed border-[#D4A338]/70 bg-[#FBF3DC]/50 px-3 py-1.5 text-xs font-semibold text-[#7A5B10] hover:bg-[#FBF3DC] transition-colors cursor-pointer touch-manipulation"
                                   >
                                     <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                                    <span>Reveal Meaning</span>
+                                    <span className="font-arabic-cairo">إظهار · Reveal</span>
                                   </button>
                                 )}
 
@@ -2171,7 +2338,7 @@ export function VocabularyView({
                                   {isTranslationVisible ? (
                                     <>
                                       <EyeOff className="h-3 w-3" aria-hidden="true" />
-                                      <span>Hide meaning</span>
+                                      <span className="font-arabic-cairo">إخفاء · Hide</span>
                                     </>
                                   ) : null}
                                 </button>
@@ -2180,62 +2347,90 @@ export function VocabularyView({
                           })()}
                         </div>
 
-                        {/* Expandable concise example snippet */}
-                        {isExpanded && card.examples[0] && (
-                          <div className="mb-3 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3 space-y-1.5 animate-card-reveal">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-center gap-1 shrink-0 mt-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handlePlayGridExample(card, card.examples[0].arabic)}
-                                  aria-label={
-                                    gridAudioState?.cardId === `${card.id}::ex`
-                                      ? 'Stop example sentence audio'
-                                      : 'Pronounce example sentence'
-                                  }
-                                  className={`inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
-                                    gridAudioState?.cardId === `${card.id}::ex`
-                                      ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
-                                      : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
-                                  }`}
-                                >
-                                  {gridAudioState?.cardId === `${card.id}::ex` &&
-                                  gridAudioState.phase === 'loading' ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                                  ) : (
-                                    <Volume2
-                                      className={`h-3.5 w-3.5 ${
-                                        gridAudioState?.cardId === `${card.id}::ex`
-                                          ? 'animate-pulse'
-                                          : ''
-                                      }`}
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                </button>
-                                {onChangeSpeechRate && (
-                                  <SpeechSpeedControl
-                                    rate={speechRate}
-                                    onChange={onChangeSpeechRate}
-                                    variant="compact"
-                                  />
+                        {/* Expandable concise example & Arabic meaning drawer */}
+                        {isExpanded &&
+                          (card.examples[0] ||
+                            ((card.level === 'intermediate' || card.level === 'advanced') &&
+                              card.simpleArabicMeaning?.trim())) && (
+                            <div className="mb-3 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3 space-y-2 animate-card-reveal">
+                              {(card.level === 'intermediate' || card.level === 'advanced') &&
+                                card.simpleArabicMeaning?.trim() && (
+                                  <div
+                                    dir="rtl"
+                                    lang="ar"
+                                    className="rounded-lg border border-[#E5CE8F] bg-[#FBF3DC]/70 px-2.5 py-1.5 text-right space-y-0.5"
+                                  >
+                                    <p className="font-arabic-cairo text-[10px] font-bold text-[#7A5B10]">
+                                      معنى الكلمة
+                                    </p>
+                                    <p className="font-arabic-cairo text-xs font-semibold text-[#1F2718] leading-relaxed">
+                                      {card.simpleArabicMeaning.trim()}
+                                    </p>
+                                  </div>
                                 )}
-                              </div>
-                              <p
-                                dir="rtl"
-                                lang="ar"
-                                className="font-arabic-scheherazade flex-1 text-lg text-[#1F2718] leading-[1.9] text-right"
-                              >
-                                {card.hasCustomEdits
-                                  ? card.examples[0].arabic
-                                  : applySmartPartialTashkeel(card.examples[0].arabic)}
-                              </p>
+
+                              {card.examples[0] && (
+                                <div className="space-y-1.5">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handlePlayGridExample(card, card.examples[0].arabic)
+                                        }
+                                        aria-label={
+                                          gridAudioState?.cardId === `${card.id}::ex`
+                                            ? 'Stop example sentence audio'
+                                            : 'Pronounce example sentence'
+                                        }
+                                        className={`inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
+                                          gridAudioState?.cardId === `${card.id}::ex`
+                                            ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
+                                            : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
+                                        }`}
+                                      >
+                                        {gridAudioState?.cardId === `${card.id}::ex` &&
+                                        gridAudioState.phase === 'loading' ? (
+                                          <Loader2
+                                            className="h-3.5 w-3.5 animate-spin"
+                                            aria-hidden="true"
+                                          />
+                                        ) : (
+                                          <Volume2
+                                            className={`h-3.5 w-3.5 ${
+                                              gridAudioState?.cardId === `${card.id}::ex`
+                                                ? 'animate-pulse'
+                                                : ''
+                                            }`}
+                                            aria-hidden="true"
+                                          />
+                                        )}
+                                      </button>
+                                      {onChangeSpeechRate && (
+                                        <SpeechSpeedControl
+                                          rate={speechRate}
+                                          onChange={onChangeSpeechRate}
+                                          variant="compact"
+                                        />
+                                      )}
+                                    </div>
+                                    <p
+                                      dir="rtl"
+                                      lang="ar"
+                                      className="font-arabic-scheherazade flex-1 text-lg text-[#1F2718] leading-[1.9] text-right"
+                                    >
+                                      {card.hasCustomEdits
+                                        ? card.examples[0].arabic
+                                        : applySmartPartialTashkeel(card.examples[0].arabic)}
+                                    </p>
+                                  </div>
+                                  <p className="text-xs text-[#4A5543] leading-relaxed border-t border-[#EEF2E9] pt-1.5">
+                                    {card.examples[0].english}
+                                  </p>
+                                </div>
+                              )}
                             </div>
-                            <p className="text-xs text-[#4A5543] leading-relaxed border-t border-[#EEF2E9] pt-1.5">
-                              {card.examples[0].english}
-                            </p>
-                          </div>
-                        )}
+                          )}
 
                         {/* Custom User Tags Row + Quick Tag Popover */}
                         {(cardTags.length > 0 || onEditCard) && (
@@ -2296,7 +2491,7 @@ export function VocabularyView({
                                 }`}
                               >
                                 <Plus className="h-2.5 w-2.5 text-[#9A6F14]" aria-hidden="true" />
-                                <span>{cardTags.length > 0 ? 'Tag' : 'Add Tag'}</span>
+                                <span className="font-arabic-cairo">{cardTags.length > 0 ? 'وسم · Tag' : 'وسم · Add Tag'}</span>
                               </button>
                             )}
 
@@ -2308,7 +2503,7 @@ export function VocabularyView({
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[11px] font-bold text-[#2D3B22] flex items-center gap-1">
                                     <Tag className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
-                                    <span>Manage Card Tags</span>
+                                    <span>إدارة الوسوم · Tags</span>
                                   </span>
                                   <button
                                     type="button"
@@ -2364,7 +2559,7 @@ export function VocabularyView({
                                     disabled={!quickTagInput.trim()}
                                     className="rounded-lg bg-[#2D3B22] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-45 cursor-pointer"
                                   >
-                                    Add
+                                    إضافة · Add
                                   </button>
                                 </form>
 
@@ -2406,10 +2601,14 @@ export function VocabularyView({
                               }`}
                             >
                               <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
-                              <span>{card.status === 'learned' ? 'Learned' : 'Mark Learned'}</span>
+                              <span className="font-arabic-cairo">
+                                {card.status === 'learned' ? 'مُتقَن · Learned' : 'إتقان · Learn'}
+                              </span>
                             </button>
 
-                            {card.examples.length > 0 && (
+                            {(card.examples.length > 0 ||
+                              ((card.level === 'intermediate' || card.level === 'advanced') &&
+                                card.simpleArabicMeaning?.trim())) && (
                               <button
                                 type="button"
                                 aria-expanded={isExpanded}
@@ -2419,7 +2618,9 @@ export function VocabularyView({
                                 className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2 py-1 text-[11px] font-semibold text-[#4A5543] hover:text-[#1F2718] whitespace-nowrap cursor-pointer touch-manipulation"
                               >
                                 <RotateCw className="h-3 w-3 shrink-0 text-[#D4A338]" aria-hidden="true" />
-                                <span>{isExpanded ? 'Hide' : 'Context'}</span>
+                                <span className="font-arabic-cairo">
+                                  {isExpanded ? 'إخفاء · Hide' : 'سياق · Context'}
+                                </span>
                               </button>
                             )}
                           </div>
@@ -2434,12 +2635,12 @@ export function VocabularyView({
                                   setSpeakingTranslationId(null);
                                   setEditingCard(card);
                                 }}
-                                title="تعديل / Edit Arabic word & diacritics"
-                                aria-label={`تعديل / Edit ${card.wordWithTashkeel}`}
+                                title="تعديل · Edit Arabic word & diacritics"
+                                aria-label={`تعديل · Edit ${card.wordWithTashkeel}`}
                                 className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#2D3B22] transition-colors whitespace-nowrap cursor-pointer touch-manipulation"
                               >
                                 <Pencil className="h-3 w-3 shrink-0 text-[#9A6F14]" aria-hidden="true" />
-                                <span className="font-arabic-cairo">تعديل</span>
+                                <span className="font-arabic-cairo">تعديل · Edit</span>
                               </button>
                             )}
                             <button
@@ -2448,10 +2649,10 @@ export function VocabularyView({
                                 setViewMode('focus');
                                 jumpToFocusCard(idx);
                               }}
-                              title="Open in Interactive Focus Card view"
-                              className="inline-flex min-h-[32px] items-center rounded-lg px-2 py-1 text-[11px] font-semibold text-[#9A6F14] hover:bg-[#FBF3DC] whitespace-nowrap cursor-pointer touch-manipulation"
+                              title="تركيز · Open in Focus Card"
+                              className="inline-flex min-h-[32px] items-center rounded-lg px-2 py-1 text-[11px] font-semibold text-[#9A6F14] hover:bg-[#FBF3DC] whitespace-nowrap cursor-pointer touch-manipulation font-arabic-cairo"
                             >
-                              Focus
+                              تركيز · Focus
                             </button>
                             <button
                               type="button"
@@ -2473,8 +2674,472 @@ export function VocabularyView({
                     );
                   })}
                 </div>
+              ) : viewMode === 'list' ? (
+                /* VIEW MODE 2: قائمة (Structured Horizontal List View) */
+                <div className="space-y-3 pt-1">
+                  {filteredCards.map((card, idx) => {
+                    const isAudioLoading =
+                      gridAudioState?.cardId === card.id && gridAudioState.phase === 'loading';
+                    const isAudioPlaying =
+                      gridAudioState?.cardId === card.id && gridAudioState.phase === 'playing';
+                    const isDetailsOpen = expandedListCardId === card.id;
+                    const cardTags = normalizeVocabTags(card.tags);
+                    const { wordType, root } = enrichWordMeta(
+                      card.wordWithTashkeel,
+                      card.partOfSpeech,
+                      card.wordType,
+                      card.root
+                    );
+                    const masteryInfo = computeSrsMastery(card);
+                    const isSelected = selectedCardIds.has(card.id);
+                    const isSpeakingEn = speakingTranslationId === card.id;
+                    const firstExample = card.examples[0] ?? null;
+                    const isFirstExAudioLoading =
+                      gridAudioState?.cardId === `${card.id}::list-ex-0` &&
+                      gridAudioState.phase === 'loading';
+                    const isFirstExAudioPlaying =
+                      gridAudioState?.cardId === `${card.id}::list-ex-0` &&
+                      gridAudioState.phase === 'playing';
+                    const hasSimpleArabicMeaning =
+                      (card.level === 'intermediate' || card.level === 'advanced') &&
+                      Boolean(card.simpleArabicMeaning?.trim());
+
+                    return (
+                      <article
+                        key={card.id}
+                        style={{ animationDelay: `${Math.min(idx, 10) * 25}ms` }}
+                        className={`animate-fade-slide-up rounded-2xl border p-4 sm:p-5 shadow-2xs transition-colors ${
+                          isSelected
+                            ? 'border-[#2D3B22] bg-[#F4F8EF] ring-2 ring-[#2D3B22]/25'
+                            : masteryInfo.isMastered
+                              ? 'border-[#3B4D2B]/55 bg-[#FCFDFB] ring-1 ring-[#FACC15]/40'
+                              : card.status === 'learned'
+                                ? 'border-[#A7C496] bg-[#FCFDFB]'
+                                : 'border-[#DCE5D3] bg-white hover:border-[#D4A338]/75'
+                        }`}
+                      >
+                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                          {/* Left/Main Content Column */}
+                          <div className="min-w-0 flex-1 space-y-3">
+                            {/* Top Meta Row: Checkbox + Status Badge + Mastery Ring + Word Type / Level / Root */}
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <label
+                                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer touch-manipulation ${
+                                  isSelected
+                                    ? 'border-[#2D3B22] bg-[#2D3B22]/10'
+                                    : 'border-[#DCE5D3] bg-[#FAFBF8] hover:border-[#3B4D2B]/50'
+                                }`}
+                                title={isSelected ? 'Deselect card' : 'Select card'}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() => toggleCardSelection(card.id)}
+                                  aria-label={`Select ${card.wordWithTashkeel}`}
+                                  className="h-4 w-4 rounded border-[#B7C7AA] accent-[#2D3B22] cursor-pointer"
+                                />
+                              </label>
+
+                              <VocabStatusBadge
+                                status={card.status}
+                                srsRating={card.srsRating}
+                              />
+
+                              <SrsMasteryRing card={card} size="sm" showLabel />
+
+                              {wordType && (
+                                <span className="rounded-md border border-[#DCE5D3] bg-[#FAFBF8] px-2 py-0.5 font-arabic-cairo text-[11px] font-semibold text-[#2D3B22]">
+                                  {wordType}
+                                </span>
+                              )}
+                              {card.partOfSpeech && (
+                                <span className="rounded-md border border-[#CDE0C4] bg-[#EEF2E9] px-2 py-0.5 text-[11px] font-semibold text-[#2D3B22]">
+                                  {card.partOfSpeech}
+                                </span>
+                              )}
+                              {card.level && (
+                                <span className="rounded-md border border-[#DCE5D3] bg-[#FAFBF8] px-2 py-0.5 text-[11px] font-semibold text-[#5A6552]">
+                                  {LEVEL_LABELS[card.level].en}
+                                </span>
+                              )}
+                              {root && (
+                                <span
+                                  dir="rtl"
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#E5CE8F] bg-[#FBF3DC] px-2 py-0.5 text-[11px] font-bold text-[#1F2718]"
+                                >
+                                  <span className="font-arabic-cairo text-[#7A5B10]">الجذر:</span>
+                                  <span className="font-mono tracking-wider">{root}</span>
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Word + Audio + Meaning Grid */}
+                            <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-center">
+                              {/* Arabic Word & Audio Button */}
+                              <div className="md:col-span-5 flex items-center gap-3 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handlePlayGridWord(card)}
+                                  aria-label={
+                                    gridAudioState?.cardId === card.id
+                                      ? `Stop pronunciation for ${card.wordWithTashkeel}`
+                                      : `Pronounce ${card.wordWithTashkeel}`
+                                  }
+                                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-all cursor-pointer touch-manipulation ${
+                                    gridAudioState?.cardId === card.id
+                                      ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A] ring-2 ring-[#DCE5D3]'
+                                      : 'border-[#DCE5D3] bg-[#FBF3DC]/75 text-[#9A6F14] hover:bg-[#FBF3DC]'
+                                  }`}
+                                >
+                                  {isAudioLoading ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Volume2
+                                      className={`h-4 w-4 ${isAudioPlaying ? 'animate-pulse' : ''}`}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </button>
+
+                                <div className="min-w-0">
+                                  <p
+                                    dir="rtl"
+                                    lang="ar"
+                                    className="font-arabic-scheherazade text-3xl sm:text-[34px] font-bold text-[#1F2718] leading-[1.45] break-words"
+                                  >
+                                    {card.hasCustomEdits
+                                      ? card.wordWithTashkeel
+                                      : applySmartPartialTashkeel(card.wordWithTashkeel)}
+                                  </p>
+                                  {card.transliteration && (
+                                    <p className="font-mono text-xs text-[#5A6552] truncate">
+                                      {card.transliteration}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Meaning */}
+                              <div className="md:col-span-7 flex items-center justify-between gap-2 rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3.5 py-2.5 min-w-0">
+                                <div className="min-w-0 space-y-0.5">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#5A6552]">
+                                    Meaning
+                                  </p>
+                                  <p className="text-sm sm:text-base font-bold text-[#1F2718] leading-snug break-words">
+                                    {card.englishMeaning}
+                                  </p>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleSpeakTranslation(card)}
+                                  aria-label={
+                                    isSpeakingEn
+                                      ? `Stop English translation for ${card.wordWithTashkeel}`
+                                      : `Listen to English translation for ${card.wordWithTashkeel}`
+                                  }
+                                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-all cursor-pointer touch-manipulation ${
+                                    isSpeakingEn
+                                      ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
+                                      : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:bg-[#EEF2E9]'
+                                  }`}
+                                >
+                                  <Volume2
+                                    className={`h-3.5 w-3.5 ${
+                                      isSpeakingEn ? 'animate-pulse' : 'text-[#9A6F14]'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Contextual Example Row */}
+                            {firstExample && (
+                              <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8]/80 px-3.5 py-2.5 space-y-1">
+                                <div className="flex items-start justify-between gap-2.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handlePlayGridExample(
+                                        card,
+                                        firstExample.arabic,
+                                        'list-ex-0'
+                                      )
+                                    }
+                                    aria-label="Pronounce example sentence"
+                                    className={`mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer touch-manipulation ${
+                                      isFirstExAudioLoading || isFirstExAudioPlaying
+                                        ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
+                                        : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
+                                    }`}
+                                  >
+                                    {isFirstExAudioLoading ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                                    ) : (
+                                      <Volume2
+                                        className={`h-3 w-3 ${
+                                          isFirstExAudioPlaying ? 'animate-pulse' : ''
+                                        }`}
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                  </button>
+
+                                  <p
+                                    dir="rtl"
+                                    lang="ar"
+                                    className="font-arabic-scheherazade flex-1 text-lg sm:text-xl leading-[1.8] text-[#1F2718] text-right"
+                                  >
+                                    {card.hasCustomEdits
+                                      ? firstExample.arabic
+                                      : applySmartPartialTashkeel(firstExample.arabic)}
+                                  </p>
+                                </div>
+                                {firstExample.english && (
+                                  <p className="text-xs text-[#4A5543] leading-relaxed border-t border-[#EEF2E9] pt-1">
+                                    {firstExample.english}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            {cardTags.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {cardTags.map((tag) => (
+                                  <button
+                                    key={tag}
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedTagFilter((prev) =>
+                                        prev.toLowerCase() === tag.toLowerCase() ? 'all' : tag
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#FACC15]/55 bg-[#FEF9C3]/55 px-2 py-0.5 text-[11px] font-semibold text-[#2D3B22] hover:bg-[#FEF08A]/70 cursor-pointer"
+                                  >
+                                    <Tag className="h-2.5 w-2.5 text-[#9A6F14]" aria-hidden="true" />
+                                    <span>{tag}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Right Action Cluster */}
+                          <div className="flex flex-wrap items-center gap-2 border-t border-[#EEF2E9] pt-3 lg:w-52 lg:shrink-0 lg:flex-col lg:items-stretch lg:border-t-0 lg:border-l lg:pt-0 lg:pl-4">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                stopAllAppAudio();
+                                setGridAudioState(null);
+                                setSpeakingTranslationId(null);
+                                setPracticingCardId(card.id);
+                              }}
+                              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:brightness-110 transition-all whitespace-nowrap cursor-pointer touch-manipulation"
+                            >
+                              <PlayCircle className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                              <span className="font-arabic-cairo">تدرّب</span>
+                              <span className="text-white/50" aria-hidden="true">·</span>
+                              <span>Practice</span>
+                            </button>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                aria-expanded={isDetailsOpen}
+                                onClick={() =>
+                                  setExpandedListCardId(isDetailsOpen ? null : card.id)
+                                }
+                                className={`inline-flex flex-1 min-h-[34px] items-center justify-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
+                                  isDetailsOpen
+                                    ? 'border-[#2D3B22] bg-[#EEF2E9] text-[#2D3B22]'
+                                    : 'border-[#DCE5D3] bg-white text-[#4A5543] hover:text-[#1F2718] hover:bg-[#FAFBF8]'
+                                }`}
+                              >
+                                <ChevronDown
+                                  className={`h-3.5 w-3.5 text-[#9A6F14] transition-transform ${
+                                    isDetailsOpen ? 'rotate-180' : ''
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span className="font-arabic-cairo">
+                                  {isDetailsOpen ? 'إخفاء · Hide' : 'التفاصيل · Details'}
+                                </span>
+                              </button>
+
+                              {onEditCard && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    stopAllAppAudio();
+                                    setGridAudioState(null);
+                                    setSpeakingTranslationId(null);
+                                    setEditingCard(card);
+                                  }}
+                                  title="تعديل · Edit"
+                                  aria-label={`تعديل · Edit ${card.wordWithTashkeel}`}
+                                  className="inline-flex h-[34px] items-center justify-center gap-1 rounded-xl border border-[#DCE5D3] bg-white px-2.5 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#2D3B22] transition-colors whitespace-nowrap cursor-pointer touch-manipulation"
+                                >
+                                  <Pencil className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                                  <span className="font-arabic-cairo">تعديل · Edit</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                disabled={deletingCardId === card.id}
+                                onClick={() => void handleDeleteGridCard(card.id)}
+                                aria-label={`Remove ${card.wordWithTashkeel}`}
+                                title="حذف البطاقة · Delete card"
+                                className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl border border-[#DCE5D3] bg-white text-[#4A5543] hover:border-rose-200 hover:bg-[#FEF2E8] hover:text-[#C2410C] disabled:opacity-55 cursor-pointer touch-manipulation"
+                              >
+                                {deletingCardId === card.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                ) : (
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Expandable Details Drawer */}
+                        {isDetailsOpen && (
+                          <div className="mt-4 border-t border-[#EEF2E9] pt-3.5 space-y-3 animate-card-reveal">
+                            {/* Simple Arabic Meaning BEFORE English/Examples (Intermediate & Advanced Only) */}
+                            {hasSimpleArabicMeaning && card.simpleArabicMeaning && (
+                              <div
+                                dir="rtl"
+                                lang="ar"
+                                className="rounded-xl border border-[#E5CE8F] bg-[#FBF3DC]/65 px-3.5 py-2.5 text-right space-y-1"
+                              >
+                                <p className="font-arabic-cairo text-[11px] font-bold text-[#7A5B10]">
+                                  معنى الكلمة
+                                </p>
+                                <p className="font-arabic-cairo text-sm font-semibold text-[#1F2718] leading-relaxed">
+                                  {card.simpleArabicMeaning.trim()}
+                                </p>
+                              </div>
+                            )}
+
+                            {/* All Contextual Examples */}
+                            {card.examples.length > 0 && (
+                              <div className="space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#3B4D2B]">
+                                    All Contextual Examples ({card.examples.length})
+                                  </span>
+                                  {onChangeSpeechRate && (
+                                    <SpeechSpeedControl
+                                      rate={speechRate}
+                                      onChange={onChangeSpeechRate}
+                                      variant="compact"
+                                    />
+                                  )}
+                                </div>
+                                <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                                  {card.examples.map((ex, exIdx) => {
+                                    const exKey = `${card.id}::list-det-${exIdx}`;
+                                    const exActive = gridAudioState?.cardId === exKey;
+                                    return (
+                                      <div
+                                        key={`${exKey}-${ex.arabic.slice(0, 12)}`}
+                                        className="rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3 space-y-1"
+                                      >
+                                        <div className="flex items-start justify-between gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handlePlayGridExample(
+                                                card,
+                                                ex.arabic,
+                                                `list-det-${exIdx}`
+                                              )
+                                            }
+                                            aria-label={`Pronounce example ${exIdx + 1}`}
+                                            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                                              exActive
+                                                ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
+                                                : 'border-[#DCE5D3] bg-white text-[#9A6F14] hover:bg-[#FBF3DC]'
+                                            }`}
+                                          >
+                                            {exActive && gridAudioState.phase === 'loading' ? (
+                                              <Loader2
+                                                className="h-3 w-3 animate-spin"
+                                                aria-hidden="true"
+                                              />
+                                            ) : (
+                                              <Volume2
+                                                className={`h-3 w-3 ${
+                                                  exActive ? 'animate-pulse' : ''
+                                                }`}
+                                                aria-hidden="true"
+                                              />
+                                            )}
+                                          </button>
+                                          <p
+                                            dir="rtl"
+                                            lang="ar"
+                                            className="font-arabic-scheherazade flex-1 text-lg leading-[1.85] text-[#1F2718] text-right"
+                                          >
+                                            {card.hasCustomEdits
+                                              ? ex.arabic
+                                              : applySmartPartialTashkeel(ex.arabic)}
+                                          </p>
+                                        </div>
+                                        {ex.english && (
+                                          <p className="text-xs text-[#4A5543] border-t border-[#EEF2E9] pt-1">
+                                            {ex.english}
+                                          </p>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Quick Status Toggle & Focus Shortcut */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateStatus(
+                                    card.id,
+                                    card.status === 'learned' ? 'needs_review' : 'learned'
+                                  )
+                                }
+                                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                                  card.status === 'learned'
+                                    ? 'bg-[#EEF2E9] text-[#2D3B22] hover:bg-[#DCE5D3]'
+                                    : 'bg-[#2D3B22] text-white hover:bg-[#3E522D]'
+                                }`}
+                              >
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span className="font-arabic-cairo">
+                                  {card.status === 'learned' ? 'مُتقَن · Learned' : 'إتقان · Learn'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setViewMode('focus');
+                                  jumpToFocusCard(idx);
+                                }}
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white px-3 py-1 text-xs font-semibold text-[#9A6F14] hover:bg-[#FBF3DC] cursor-pointer font-arabic-cairo"
+                              >
+                                <span>تركيز · Focus</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
               ) : (
-                /* VIEW MODE 2: بطاقة التركيز (Interactive Focus Card with Smooth Slide Transitions + Quick-Jump Strip) */
+                /* VIEW MODE 3: بطاقة التركيز (Interactive Focus Card with Smooth Slide Transitions + Quick-Jump Strip) */
                 <div className="mx-auto max-w-2xl space-y-5 py-2">
                   {/* Top progress & Prev/Next header */}
                   <div className="flex items-center justify-between gap-3">
@@ -2485,7 +3150,7 @@ export function VocabularyView({
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2718] hover:bg-[#EEF2E9] disabled:opacity-45 transition-all active:scale-95 cursor-pointer"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Previous</span>
+                      <span className="font-arabic-cairo">السابق · Prev</span>
                     </button>
 
                     <div className="flex flex-wrap items-center justify-center gap-2.5 text-center">
@@ -2504,7 +3169,7 @@ export function VocabularyView({
                             aria-label={`Select ${activeFocusCard.wordWithTashkeel}`}
                             className="h-3.5 w-3.5 rounded border-[#B7C7AA] accent-[#2D3B22] cursor-pointer"
                           />
-                          <span>Select</span>
+                          <span className="font-arabic-cairo">تحديد · Select</span>
                         </label>
                       )}
                       <div>
@@ -2526,7 +3191,7 @@ export function VocabularyView({
                       disabled={filteredCards.length <= 1}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] disabled:opacity-45 transition-all active:scale-95 cursor-pointer"
                     >
-                      <span>Next</span>
+                      <span className="font-arabic-cairo">التالي · Next</span>
                       <ArrowRight className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />
                     </button>
                   </div>
@@ -2680,6 +3345,18 @@ export function VocabularyView({
             await Promise.resolve(onAddCard(newCard));
             setIsAddModalOpen(false);
           }}
+        />
+      )}
+
+      {practicingCard && (
+        <VocabQuickPracticeModal
+          card={practicingCard}
+          speechRate={speechRate}
+          onChangeSpeechRate={onChangeSpeechRate}
+          onUpdateStatus={onUpdateStatus}
+          onRateSrs={onRateSrs}
+          onEditCard={onEditCard ? (c) => setEditingCard(c) : undefined}
+          onClose={() => setPracticingCardId(null)}
         />
       )}
 

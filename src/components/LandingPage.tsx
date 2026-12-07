@@ -358,7 +358,7 @@ export function LandingPage({ onGetStarted }: LandingPageProps) {
                   className="inline-flex min-h-[48px] w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-6 py-3 text-sm font-semibold text-white hover:bg-white/20 transition-all cursor-pointer touch-manipulation active:scale-[0.98] whitespace-nowrap"
                 >
                   <LogIn className="h-4 w-4 text-[#E8B948]" aria-hidden="true" />
-                  <span>Already have an account? Sign In</span>
+                  <span>تسجيل الدخول · Sign In</span>
                 </button>
               </div>
             </div>
