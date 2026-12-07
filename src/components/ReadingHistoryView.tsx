@@ -300,7 +300,7 @@ function SwipeableHistoryItem({
           }
         }}
         style={{ transform: `translate3d(${dragOffsetX}px, 0, 0)` }}
-        className={`group relative z-10 touch-pan-y bg-white p-5 sm:p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-5 ${
+        className={`group relative z-10 touch-pan-y bg-white p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5 ${
           isDragging ? '' : 'transition-transform duration-200 ease-out'
         }`}
       >
@@ -385,7 +385,7 @@ function SwipeableHistoryItem({
         </div>
 
         {/* Right: Progress bar & Action */}
-        <div className="flex flex-col sm:flex-row md:flex-col items-start md:items-end justify-between gap-3 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-[#DCE5D3]/80">
+        <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end justify-between gap-3 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-[#DCE5D3]/80">
           <div className="w-full sm:w-48 space-y-1">
             <div className="flex items-center justify-between text-xs">
               <span className="text-[#5A6552] font-medium">Progress</span>
@@ -401,7 +401,7 @@ function SwipeableHistoryItem({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end">
+          <div className="flex flex-wrap items-center gap-2 self-end">
             <button
               type="button"
               onClick={triggerAnimatedDelete}
@@ -415,7 +415,7 @@ function SwipeableHistoryItem({
             <button
               type="button"
               onClick={() => onOpenLesson(item.lessonId)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] shadow-sm transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>متابعة · Continue</span>
               <ArrowRight className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />
@@ -606,7 +606,7 @@ export function ReadingHistoryView({
       {/* Studio Banner */}
       <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-2 max-w-2xl min-w-0">
+          <div className="space-y-2 max-w-2xl min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
               <History className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
               <span>Reading Progress &amp; Speed</span>
@@ -665,7 +665,7 @@ export function ReadingHistoryView({
       {history.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-[#5A6552]">Lessons Engaged</p>
               <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#1F2718]">
                 {stats.count}
@@ -676,7 +676,7 @@ export function ReadingHistoryView({
             </span>
           </div>
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-[#5A6552]">Average Completion</p>
               <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#9A6F14]">
                 {stats.avgProgress}%
@@ -687,8 +687,8 @@ export function ReadingHistoryView({
             </span>
           </div>
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <p className="text-xs font-medium text-[#5A6552]">Avg Reading Speed</p>
                 <span dir="rtl" lang="ar" className="font-arabic-cairo text-[10px] font-bold text-[#3B4D2B]">
                   سرعة القراءة
@@ -697,7 +697,7 @@ export function ReadingHistoryView({
               <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#2D3B22]">
                 {stats.avgWpm !== null ? `${stats.avgWpm} WPM` : '—'}
               </p>
-              <p className="mt-0.5 text-[11px] text-[#6B7861] truncate">
+              <p className="mt-0.5 text-[11px] text-[#6B7861] leading-snug">
                 {stats.totalTimedMs >= 5000
                   ? `${stats.totalTimedWords} words · ${formatDurationCompact(stats.totalTimedMs)}`
                   : 'Open a lesson reader to measure'}
@@ -708,7 +708,7 @@ export function ReadingHistoryView({
             </span>
           </div>
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 shadow-sm flex items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-[#5A6552]">Fully Mastered (100%)</p>
               <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#2D3B22]">
                 {stats.completedCount}
@@ -748,7 +748,7 @@ export function ReadingHistoryView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Total Reading Time Card */}
             <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 sm:p-5 flex flex-col justify-between gap-3">
               <div className="flex items-start justify-between gap-3">
@@ -837,7 +837,7 @@ export function ReadingHistoryView({
                         </div>
 
                         {/* Category Breakdown Strip */}
-                        <div className="grid grid-cols-3 gap-2 border-t border-[#E6EDE0] pt-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 border-t border-[#E6EDE0] pt-2.5">
                           {stats.categoryBreakdown.map((entry) => {
                             const label = LEVEL_LABELS[entry.level];
                             const isTop = entry.level === top.level;
@@ -850,7 +850,7 @@ export function ReadingHistoryView({
                                     : 'border-[#E6EDE0] bg-white text-[#5A6552]'
                                 }`}
                               >
-                                <p className="text-[10px] font-semibold truncate">
+                                <p className="text-[10px] font-semibold leading-tight">
                                   {label.en} · <span className="font-arabic-cairo">{label.ar}</span>
                                 </p>
                                 <p className="font-mono text-xs font-bold tabular-nums text-[#2D3B22]">
@@ -910,7 +910,7 @@ export function ReadingHistoryView({
         <div className="space-y-5">
           {/* Filter Bar */}
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1 shadow-sm">
+            <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1 shadow-sm">
               <button
                 type="button"
                 onClick={() => setFilterLevel('all')}

@@ -429,8 +429,8 @@ export function Navbar({
                       >
                         <Target className="h-4.5 w-4.5" aria-hidden="true" />
                       </div>
-                      <div>
-                        <div className="flex items-baseline gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline gap-2">
                           <p className="font-display text-sm font-bold text-[#1F2718]">
                             Daily Goal
                           </p>
@@ -480,7 +480,7 @@ export function Navbar({
 
                   {/* Stepper & Presets */}
                   <div className="space-y-2 border-t border-[#EEF2E9] pt-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[#2D3B22]">Daily word target</span>
                       <div className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] p-0.5">
                         <button

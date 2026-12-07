@@ -334,7 +334,7 @@ export function Flashcard3D({
               <VocabStatusBadge status={card.status} srsRating={card.srsRating} compact />
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {onEdit && (
                 <button
                   type="button"
@@ -431,8 +431,8 @@ export function Flashcard3D({
           </div>
 
           {/* Front Bottom Footer: Tap to Flip + In-Card Card-to-Card Navigation */}
-          <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[#DCE5D3]/80 pt-3 text-xs text-[#5A6552] select-none">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE5D3]/80 pt-3 text-xs text-[#5A6552] select-none">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="font-semibold text-[#3B4D2B] truncate">{card.partOfSpeech}</span>
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[11px] font-semibold text-white">
                 <RotateCw className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
@@ -452,13 +452,13 @@ export function Flashcard3D({
           }`}
         >
           {/* Fixed Back Header */}
-          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#DCE5D3] pb-2.5 select-none">
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE5D3] pb-2.5 select-none">
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#4A5543] min-w-0">
               <span className="rounded-lg border border-[#CDE0C4] bg-[#EEF2E9] px-2 py-0.5 font-bold text-[#2D3B22]">
                 {card.partOfSpeech}
               </span>
               {card.transliteration && (
-                <span className="font-mono text-[11px] font-medium text-[#5A6552] truncate select-text">
+                <span className="font-mono text-[11px] font-medium text-[#5A6552] break-words select-text">
                   {card.transliteration}
                 </span>
               )}
@@ -469,7 +469,7 @@ export function Flashcard3D({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               {renderInlineCardNav(true)}
               <button
                 type="button"
@@ -507,7 +507,7 @@ export function Flashcard3D({
 
             {/* English Meaning & Audio */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#3B4D2B]">
                   English Meaning
                 </p>
@@ -573,8 +573,8 @@ export function Flashcard3D({
                       key={idx}
                       className="rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2.5 text-sm leading-relaxed text-[#1F2718] space-y-1.5 shadow-2xs"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="rounded-md bg-[#FEF9C3]/80 border border-[#FACC15]/40 px-2 py-0.5 font-mono text-[11px] font-bold text-[#2D3B22]">
                             Example {idx + 1}
                           </span>
@@ -639,7 +639,7 @@ export function Flashcard3D({
           {onDelete && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="shrink-0 flex items-center justify-between gap-2 border-t border-[#DCE5D3]/80 pt-2 pb-1.5 select-none"
+              className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE5D3]/80 pt-2 pb-1.5 select-none"
             >
               <VocabStatusBadge status={card.status} srsRating={card.srsRating} compact />
               <button

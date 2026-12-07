@@ -3307,7 +3307,7 @@ export default function App() {
 
   return (
     <div
-      className="min-h-screen flex flex-col bg-[#FAFBF8] text-[#1F2718]"
+      className="min-h-screen flex flex-col overflow-x-clip bg-[#FAFBF8] text-[#1F2718]"
       onDragStart={(e) => {
         if (e.target instanceof HTMLImageElement || e.target instanceof SVGElement) {
           e.preventDefault();
@@ -3565,7 +3565,7 @@ export default function App() {
                 >
                   <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-5 sm:p-7 text-[#FAFBF8] shadow-lg">
                     <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                      <div className="space-y-1.5 min-w-0">
+                      <div className="space-y-1.5 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
                           <BookOpen className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
                           <span>Reading Curriculum</span>
@@ -3660,7 +3660,7 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                     {filteredLessons.map((lesson) => {
                       const words = countArabicWords(lesson.textAr);
                       const firstLine = lesson.textAr.split('\n')[0]?.slice(0, 145) ?? '';
@@ -3672,8 +3672,8 @@ export default function App() {
                           className="group flex flex-col justify-between rounded-2xl border border-[#DCE5D3] bg-white p-6 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-[#3E522D]/60 hover:shadow-md"
                         >
                           <div className="space-y-4">
-                            <div className="flex items-center justify-between gap-3">
-                              <div className="flex items-center gap-3">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
                                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2E9] text-[#2D3B22] border border-[#DCE5D3]">
                                   {lesson.contentType !== 'text' && lesson.youtubeUrl ? (
                                     <Video className="h-5 w-5 text-[#9A6F14]" aria-hidden="true" />
@@ -3712,7 +3712,7 @@ export default function App() {
                                       type="button"
                                       onClick={() => setEditingLesson(lesson)}
                                       aria-label={`تعديل الدرس ${lesson.titleAr || lesson.titleEn}`}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-[#D4A338]/60 bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-bold text-[#1F2718] hover:bg-[#F5E7BC] transition-colors cursor-pointer"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-[#D4A338]/60 bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-bold text-[#1F2718] hover:bg-[#F5E7BC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                                     >
                                       <Pencil className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
                                       <span className="font-arabic-cairo">تعديل</span>
@@ -3768,8 +3768,8 @@ export default function App() {
                             )}
                           </div>
 
-                          <div className="mt-6 pt-4 border-t border-[#EEF2E9] flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-2 text-xs font-medium text-[#5A6552] truncate">
+                          <div className="mt-6 pt-4 border-t border-[#EEF2E9] flex flex-wrap items-center justify-between gap-2.5">
+                            <span className="inline-flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs font-medium text-[#5A6552]">
                               <span>
                                 {lesson.isDailyCurriculum
                                   ? 'Daily Curated Lesson'
@@ -3792,7 +3792,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => handleOpenLesson(lesson.id)}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] px-4 py-2 text-xs font-semibold text-white hover:brightness-110 shadow-sm transition-all active:scale-[0.98] shrink-0 cursor-pointer"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] px-4 py-2 text-xs font-semibold text-white hover:brightness-110 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               <span className="font-arabic-cairo">اقرأ</span>
                               <span className="text-[#DCE5D3]">· Read</span>
@@ -3921,7 +3921,7 @@ export default function App() {
                     {/* Clear Live Statistics Grid Inside the Olive Hero Card */}
                     <div
                       aria-label="Key learning statistics"
-                      className="mx-auto max-w-3xl grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 rounded-xl border border-white/15 bg-[#16200F]/35 px-3 py-3 sm:px-4 sm:py-3.5 text-left"
+                      className="mx-auto max-w-3xl grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 rounded-xl border border-white/15 bg-[#16200F]/35 px-3 py-3 sm:px-4 sm:py-3.5 text-left"
                     >
                       <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
                         <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#FACC15]">
@@ -4181,13 +4181,13 @@ export default function App() {
 
             {currentUser?.isGuest && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE5D3] bg-white px-5 py-3.5 text-xs text-[#5A6552] shadow-sm">
-                <span>
+                <span className="min-w-0 flex-1 leading-relaxed">
                   You are studying in Guest Demo mode. Sign in or register to create a dedicated personal account and add custom lessons.
                 </span>
                 <button
                   type="button"
                   onClick={() => handleOpenAuth('register')}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-3.5 py-2 font-bold text-[#1F2718] hover:brightness-105 transition-all cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-3.5 py-2 font-bold text-[#1F2718] hover:brightness-105 transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Sign In / Register</span>

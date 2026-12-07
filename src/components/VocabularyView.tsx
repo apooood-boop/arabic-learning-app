@@ -964,8 +964,8 @@ export function VocabularyView({
     <section className="space-y-8 animate-fade-slide-up">
       {/* Studio Banner */}
       <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-2 max-w-2xl min-w-0">
+        <div className="flex flex-col gap-4">
+          <div className="w-full space-y-2 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
               <Layers className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
               <span>Vocabulary Studio</span>
@@ -994,7 +994,7 @@ export function VocabularyView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="w-full flex flex-wrap items-center gap-2.5">
             {onAddCard && (
               <button
                 type="button"
@@ -1172,8 +1172,8 @@ export function VocabularyView({
       ) : (
         <>
           {/* Unified Study & Mini-Game Switcher */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[#DCE5D3] bg-white px-4 py-3 shadow-2xs">
-            <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between rounded-2xl border border-[#DCE5D3] bg-white px-4 py-3 shadow-2xs">
+            <div className="flex flex-wrap items-baseline gap-2.5 min-w-0 flex-1">
               <span className="text-sm font-bold text-[#1F2718]">Study &amp; Practice</span>
               <span
                 dir="rtl"
@@ -1187,7 +1187,7 @@ export function VocabularyView({
             <div
               role="tablist"
               aria-label="Vocabulary study and game modes"
-              className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/80 p-1"
+              className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/80 p-1"
             >
               <button
                 type="button"
@@ -1353,7 +1353,7 @@ export function VocabularyView({
                     <div
                       role="group"
                       aria-label="Vocabulary card layout view mode"
-                      className="inline-flex min-h-[38px] flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/90 p-1 shadow-2xs"
+                      className="inline-flex max-w-full min-h-[38px] flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/90 p-1 shadow-2xs"
                     >
                       <button
                         type="button"
@@ -1716,7 +1716,7 @@ export function VocabularyView({
 
                 {/* Row 2: Core Status Chips + Select All + Result Summary + Reset Filters Button */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF2E9] pt-2.5">
-                  <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-1 min-w-0">
+                  <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-1 min-w-0">
                     <button
                       type="button"
                       onClick={() => setFilter('all')}
@@ -1752,7 +1752,7 @@ export function VocabularyView({
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 sm:ml-auto">
                     {filteredCards.length > 0 && (
                       <button
                         type="button"
@@ -1805,8 +1805,8 @@ export function VocabularyView({
                   className="sticky top-3 z-20 rounded-2xl border border-[#3B4D2B] bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-4 py-3 text-white shadow-lg animate-fade-slide-down space-y-2"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                      <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#16200F]/75 border border-[#FACC15]/35 px-3 py-1 text-xs font-bold text-[#FEF08A]">
+                    <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
+                      <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#16200F]/75 border border-[#FACC15]/35 px-3 py-1 text-xs font-bold text-[#FEF08A] whitespace-nowrap">
                         <CheckSquare className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
                         <span className="font-mono tabular-nums">{selectedCardIds.size}</span>
                         <span>selected</span>
@@ -1819,7 +1819,7 @@ export function VocabularyView({
                           type="button"
                           onClick={handleToggleSelectAllVisible}
                           disabled={batchActionLoading !== null}
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-white/25 bg-white/10 px-3 py-1 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50 transition-colors cursor-pointer"
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-white/25 bg-white/10 px-3 py-1 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <span className="font-arabic-cairo">
                             {allVisibleSelected
@@ -1834,7 +1834,7 @@ export function VocabularyView({
                         onClick={handleClearSelection}
                         disabled={batchActionLoading !== null}
                         aria-label="Clear selection"
-                        className="inline-flex min-h-[34px] items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold text-[#DCE5D3] hover:bg-white/10 hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold text-[#DCE5D3] hover:bg-white/10 hover:text-white disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" aria-hidden="true" />
                         <span className="font-arabic-cairo">مسح · Clear</span>
@@ -1846,7 +1846,7 @@ export function VocabularyView({
                         type="button"
                         onClick={() => void handleBatchMarkLearned()}
                         disabled={batchActionLoading !== null}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-3.5 py-1.5 text-xs font-bold text-[#1F2718] shadow-xs hover:brightness-105 disabled:opacity-55 transition-all cursor-pointer touch-manipulation"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-3.5 py-1.5 text-xs font-bold text-[#1F2718] shadow-xs hover:brightness-105 disabled:opacity-55 transition-all whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                       >
                         {batchActionLoading === 'learn' ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1860,7 +1860,7 @@ export function VocabularyView({
                         type="button"
                         onClick={() => void handleBatchDeleteSelected()}
                         disabled={batchActionLoading !== null}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-300/45 bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-rose-700 disabled:opacity-55 transition-colors cursor-pointer touch-manipulation"
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-300/45 bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-rose-700 disabled:opacity-55 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                       >
                         {batchActionLoading === 'delete' ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1904,12 +1904,12 @@ export function VocabularyView({
                   repairingTranslations ||
                   repairSummary !== null) && (
                   <div className="rounded-2xl border border-[#3B4D2B]/35 bg-white px-4 py-3.5 shadow-2xs space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-start gap-2.5">
+                    <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
                         <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#2D3B22] text-[#FACC15] border border-[#3B4D2B]">
                           <Languages className="h-4 w-4" aria-hidden="true" />
                         </span>
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <p className="text-xs font-bold text-[#1F2718]">
                             <span className="font-arabic-cairo text-[#2D3B22]">
                               إصلاح الكروت
@@ -1931,14 +1931,14 @@ export function VocabularyView({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         {repairSummary &&
                           !repairingTranslations &&
                           cardsNeedingTranslationFix.length === 0 && (
                             <button
                               type="button"
                               onClick={() => setRepairSummary(null)}
-                              className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#5A6552] hover:bg-[#EEF2E9] cursor-pointer"
+                              className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-[#5A6552] hover:bg-[#EEF2E9] whitespace-nowrap cursor-pointer"
                             >
                               إغلاق · Dismiss
                             </button>
@@ -1947,7 +1947,7 @@ export function VocabularyView({
                           type="button"
                           onClick={handleRepairMissingTranslations}
                           disabled={repairingTranslations || userOwnedCards.length === 0}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           {repairingTranslations ? (
                             <Loader2
@@ -2092,7 +2092,7 @@ export function VocabularyView({
                 </div>
               ) : viewMode === 'grid' ? (
                 /* VIEW MODE 1: شبكة مريحة (Compact Airy Grid) */
-                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 pt-1">
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 pt-1">
                   {filteredCards.map((card, idx) => {
                     const isAudioLoading =
                       gridAudioState?.cardId === card.id && gridAudioState.phase === 'loading';
@@ -2161,7 +2161,7 @@ export function VocabularyView({
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                             <button
                               type="button"
                               onClick={() => handlePlayGridWord(card)}
@@ -2223,7 +2223,7 @@ export function VocabularyView({
                             status={card.status}
                             srsRating={card.srsRating}
                           />
-                          <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                             {wordType && (
                               <span className="xl:hidden rounded-md border border-[#DCE5D3] bg-[#FAFBF8] px-2 py-0.5 font-arabic-cairo text-[10px] font-semibold text-[#5A6552]">
                                 {wordType}
@@ -2774,9 +2774,9 @@ export function VocabularyView({
                             </div>
 
                             {/* Word + Audio + Meaning Grid */}
-                            <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-center">
+                            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-center">
                               {/* Arabic Word & Audio Button */}
-                              <div className="md:col-span-5 flex items-center gap-3 min-w-0">
+                              <div className="lg:col-span-5 flex items-center gap-3 min-w-0">
                                 <button
                                   type="button"
                                   onClick={() => handlePlayGridWord(card)}
@@ -2812,7 +2812,7 @@ export function VocabularyView({
                                       : applySmartPartialTashkeel(card.wordWithTashkeel)}
                                   </p>
                                   {card.transliteration && (
-                                    <p className="font-mono text-xs text-[#5A6552] truncate">
+                                    <p className="font-mono text-xs text-[#5A6552] break-words">
                                       {card.transliteration}
                                     </p>
                                   )}
@@ -2820,7 +2820,7 @@ export function VocabularyView({
                               </div>
 
                               {/* Meaning */}
-                              <div className="md:col-span-7 flex items-center justify-between gap-2 rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3.5 py-2.5 min-w-0">
+                              <div className="lg:col-span-7 flex items-center justify-between gap-2 rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3.5 py-2.5 min-w-0">
                                 <div className="min-w-0 space-y-0.5">
                                   <p className="text-[10px] font-bold uppercase tracking-wider text-[#5A6552]">
                                     Meaning
@@ -3037,7 +3037,7 @@ export function VocabularyView({
                                     />
                                   )}
                                 </div>
-                                <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                                <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
                                   {card.examples.map((ex, exIdx) => {
                                     const exKey = `${card.id}::list-det-${exIdx}`;
                                     const exActive = gridAudioState?.cardId === exKey;
@@ -3142,12 +3142,12 @@ export function VocabularyView({
                 /* VIEW MODE 3: بطاقة التركيز (Interactive Focus Card with Smooth Slide Transitions + Quick-Jump Strip) */
                 <div className="mx-auto max-w-2xl space-y-5 py-2">
                   {/* Top progress & Prev/Next header */}
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <button
                       type="button"
                       onClick={() => jumpToFocusCard(focusIndex - 1)}
                       disabled={filteredCards.length <= 1}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2718] hover:bg-[#EEF2E9] disabled:opacity-45 transition-all active:scale-95 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2 text-xs font-semibold text-[#1F2718] hover:bg-[#EEF2E9] disabled:opacity-45 transition-all active:scale-95 whitespace-nowrap cursor-pointer"
                     >
                       <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="font-arabic-cairo">السابق · Prev</span>
@@ -3156,7 +3156,7 @@ export function VocabularyView({
                     <div className="flex flex-wrap items-center justify-center gap-2.5 text-center">
                       {activeFocusCard && (
                         <label
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                             selectedCardIds.has(activeFocusCard.id)
                               ? 'border-[#2D3B22] bg-[#EEF2E9] text-[#2D3B22]'
                               : 'border-[#DCE5D3] bg-white text-[#5A6552] hover:border-[#3B4D2B]/50'
@@ -3189,7 +3189,7 @@ export function VocabularyView({
                       type="button"
                       onClick={() => jumpToFocusCard(focusIndex + 1)}
                       disabled={filteredCards.length <= 1}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] disabled:opacity-45 transition-all active:scale-95 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] disabled:opacity-45 transition-all active:scale-95 whitespace-nowrap cursor-pointer"
                     >
                       <span className="font-arabic-cairo">التالي · Next</span>
                       <ArrowRight className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />

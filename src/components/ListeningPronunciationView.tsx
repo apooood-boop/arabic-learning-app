@@ -2017,7 +2017,7 @@ export function ListeningPronunciationView({
       {/* Studio Banner */}
       <section className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-2 max-w-2xl min-w-0">
+          <div className="space-y-2 max-w-2xl min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
               <Headphones className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
               <span>Listening &amp; Pronunciation Studio</span>
@@ -2051,7 +2051,7 @@ export function ListeningPronunciationView({
             <div
               role="group"
               aria-label="Practice proficiency level"
-              className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-[#16200F]/80 p-1"
+              className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-white/15 bg-[#16200F]/80 p-1"
             >
               {(['beginner', 'intermediate', 'advanced'] as ProficiencyLevel[]).map((lvl) => (
                 <button
@@ -2218,8 +2218,8 @@ export function ListeningPronunciationView({
           aria-label="Saved pronunciation recordings"
           className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-xs space-y-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF2E9] pb-3">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#EEF2E9] pb-3">
+            <div className="min-w-0 flex-1">
               <h2 dir="rtl" lang="ar" className="font-arabic-cairo text-lg font-bold text-[#2D3B22]">
                 تسجيلاتي المحفوظة ومقارنتها بالنموذج
               </h2>
@@ -2231,7 +2231,7 @@ export function ListeningPronunciationView({
               type="button"
               onClick={() => setShowSavedLibrary(false)}
               aria-label="Close saved recordings panel"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#DCE5D3] text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#DCE5D3] text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] cursor-pointer"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -2275,7 +2275,7 @@ export function ListeningPronunciationView({
                       {rec.english && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="truncate max-w-xs">{rec.english}</span>
+                          <span className="break-words">{rec.english}</span>
                         </>
                       )}
                     </div>
@@ -2388,8 +2388,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'repeat' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div>
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
+            <div className="min-w-0 flex-1">
               <h2
                 dir="rtl"
                 lang="ar"
@@ -2568,11 +2568,11 @@ export function ListeningPronunciationView({
               </div>
 
               {(activeRepeatItem.focusSoundAr || activeRepeatItem.focusSoundEn) && (
-                <div className="rounded-xl border border-[#E8C97A]/70 bg-[#FEF9EC] px-4 py-2.5 text-xs text-[#5E4410] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                  <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold">
+                <div className="rounded-xl border border-[#E8C97A]/70 bg-[#FEF9EC] px-4 py-2.5 text-xs text-[#5E4410] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5">
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold min-w-0">
                     {activeRepeatItem.focusSoundAr}
                   </span>
-                  <span className="text-[11px] opacity-85">{activeRepeatItem.focusSoundEn}</span>
+                  <span className="text-[11px] opacity-85 min-w-0">{activeRepeatItem.focusSoundEn}</span>
                 </div>
               )}
 
@@ -2856,11 +2856,11 @@ export function ListeningPronunciationView({
 
           {/* Item Navigation */}
           {!repeatCompletedView && (
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => handleMoveRepeat(-1)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] whitespace-nowrap cursor-pointer"
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 <span>Previous · السابق</span>
@@ -2869,7 +2869,7 @@ export function ListeningPronunciationView({
               <button
                 type="button"
                 onClick={() => handleMoveRepeat(1)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] whitespace-nowrap cursor-pointer"
               >
                 <span>Next Target · التالي</span>
                 <ArrowRight className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
@@ -2884,8 +2884,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'dictation' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div>
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
+            <div className="min-w-0 flex-1">
               <h2
                 dir="rtl"
                 lang="ar"
@@ -2899,7 +2899,7 @@ export function ListeningPronunciationView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] p-1">
+              <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] p-1">
                 <button
                   type="button"
                   onClick={() => setDictationKind('word')}
@@ -3275,11 +3275,11 @@ export function ListeningPronunciationView({
           )}
 
           {!dictationCompletedView && (
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => handleNextDictation(-1)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] whitespace-nowrap cursor-pointer"
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 <span>Previous · السابق</span>
@@ -3287,7 +3287,7 @@ export function ListeningPronunciationView({
               <button
                 type="button"
                 onClick={() => handleNextDictation(1)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] whitespace-nowrap cursor-pointer"
               >
                 <span>Next Prompt · التالي</span>
                 <ArrowRight className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
@@ -3302,8 +3302,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'pairs' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div>
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
+            <div className="min-w-0 flex-1">
               <h2
                 dir="rtl"
                 lang="ar"
@@ -3319,7 +3319,7 @@ export function ListeningPronunciationView({
             <div className="flex flex-wrap items-center gap-2">
               {pairsSubMode === 'practice' && (
                 <>
-                  <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] p-1">
+                  <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] p-1">
                     {(['all', 'beginner', 'intermediate', 'advanced'] as const).map((lvl) => (
                       <button
                         key={lvl}
@@ -3394,7 +3394,7 @@ export function ListeningPronunciationView({
           )}
 
           {pairsSubMode === 'practice' ? (
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 lg:grid-cols-2">
               {visiblePairs.map((pair) => (
                 <article
                   key={pair.id}
@@ -3416,7 +3416,7 @@ export function ListeningPronunciationView({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3">
                     {pair.items.map((entry) => {
                       const clipIdNormal = `pair-n-${pair.id}-${entry.id}`;
                       const clipIdSlow = `pair-s-${pair.id}-${entry.id}`;
@@ -3447,7 +3447,7 @@ export function ListeningPronunciationView({
                             </p>
                           </div>
 
-                          <div className="flex items-center gap-1.5 pt-1">
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
                             <button
                               type="button"
                               onClick={() =>
@@ -3457,7 +3457,7 @@ export function ListeningPronunciationView({
                                   vocalizedText: entry.wordAr,
                                 })
                               }
-                              className={`flex-1 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                              className={`flex-1 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                                 playingId === clipIdNormal
                                   ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
                                   : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
@@ -3491,7 +3491,7 @@ export function ListeningPronunciationView({
                   <span className="font-semibold text-[#2D3B22]">
                     اختبرني · Sound Discrimination Test
                   </span>
-                  <div className="flex items-center gap-3 font-mono tabular-nums">
+                  <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
                     <span>
                       Question {testQuestionIdx + 1} / {testQueue.length}
                     </span>
@@ -3525,7 +3525,7 @@ export function ListeningPronunciationView({
                                 }
                               )
                             }
-                            className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                            className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                               playingId === `test-q-n-${testQuestionIdx}`
                                 ? 'bg-[#D4A338] text-[#1F2718]'
                                 : 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
@@ -3612,7 +3612,7 @@ export function ListeningPronunciationView({
                       <button
                         type="button"
                         onClick={handleNextTestQuestion}
-                        className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] cursor-pointer"
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] whitespace-nowrap cursor-pointer"
                       >
                         <span>
                           {testQuestionIdx + 1 >= testQueue.length
@@ -3638,8 +3638,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'drills' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div>
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-2">
                 <h2
                   dir="rtl"
@@ -3660,7 +3660,7 @@ export function ListeningPronunciationView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] p-1">
+              <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] p-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -3890,8 +3890,8 @@ export function ListeningPronunciationView({
                 </div>
 
                 {lcSelectedOpt !== null && (
-                  <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-0.5">
+                  <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0 flex-1">
                       <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#2D3B22]">
                         {activeLcItem.explanationAr}
                       </p>
@@ -4026,11 +4026,11 @@ export function ListeningPronunciationView({
                   <p className="text-sm text-[#3F4A37]">{activeSrItem.english}</p>
                 </div>
 
-                <div className="rounded-xl border border-[#E8C97A]/70 bg-[#FEF9EC] px-4 py-2.5 text-xs text-[#5E4410] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                  <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold">
+                <div className="rounded-xl border border-[#E8C97A]/70 bg-[#FEF9EC] px-4 py-2.5 text-xs text-[#5E4410] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5">
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold min-w-0">
                     {activeSrItem.rhythmTipAr}
                   </span>
-                  <span className="text-[11px] opacity-85">{activeSrItem.rhythmTipEn}</span>
+                  <span className="text-[11px] opacity-85 min-w-0">{activeSrItem.rhythmTipEn}</span>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
@@ -4044,7 +4044,7 @@ export function ListeningPronunciationView({
                           vocalizedText: activeSrItem.sentenceAr,
                         })
                       }
-                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer ${
+                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer ${
                         playingId === `sr-n-${activeSrItem.id}`
                           ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
                           : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
@@ -4064,7 +4064,7 @@ export function ListeningPronunciationView({
                     <button
                       type="button"
                       onClick={handleStopSrRecording}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C2410C] px-5 py-2 text-xs font-bold text-white hover:bg-[#9A3412] cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#C2410C] px-5 py-2 text-xs font-bold text-white hover:bg-[#9A3412] whitespace-nowrap cursor-pointer"
                     >
                       <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                       <span className="font-arabic-cairo">إيقاف · Stop</span>
@@ -4073,7 +4073,7 @@ export function ListeningPronunciationView({
                     <button
                       type="button"
                       onClick={handleStartSrRecording}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] whitespace-nowrap cursor-pointer"
                     >
                       <Mic className="h-4 w-4" aria-hidden="true" />
                       <span className="font-arabic-cairo">اقرأ وسجّل · Record</span>
@@ -4084,7 +4084,7 @@ export function ListeningPronunciationView({
                     <button
                       type="button"
                       onClick={() => playSavedUserAudio(activeSrSavedRecording)}
-                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                         playingUserKey === activeSrRecordingKey && !compareState
                           ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
                           : 'border-[#2D3B22]/35 bg-white text-[#2D3B22] hover:border-[#2D3B22]'
@@ -4153,7 +4153,7 @@ export function ListeningPronunciationView({
                             );
                           }
                         }}
-                        className="min-h-[40px] rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                        className="min-h-[40px] rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         تقييم · Evaluate
                       </button>
@@ -4248,11 +4248,11 @@ export function ListeningPronunciationView({
                   />
                 )}
 
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => handleMoveSr(-1)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] whitespace-nowrap cursor-pointer"
                   >
                     <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                     <span>Previous · السابق</span>
@@ -4260,7 +4260,7 @@ export function ListeningPronunciationView({
                   <button
                     type="button"
                     onClick={() => handleMoveSr(1)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] whitespace-nowrap cursor-pointer"
                   >
                     <span>Next Sentence · الجملة التالية</span>
                     <ArrowRight className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
@@ -4277,8 +4277,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'free' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div className="min-w-0">
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
+            <div className="min-w-0 flex-1">
               <h2
                 dir="rtl"
                 lang="ar"
@@ -4349,15 +4349,15 @@ export function ListeningPronunciationView({
                         key={phrase.id}
                         className="rounded-xl border border-[#DCE5D3] bg-white p-3 space-y-1.5"
                       >
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
                           <p
                             dir="rtl"
                             lang="ar"
-                            className="font-arabic-scheherazade text-xl font-bold text-[#1F2718] leading-snug"
+                            className="font-arabic-scheherazade text-xl font-bold text-[#1F2718] leading-snug min-w-0 flex-1"
                           >
                             {phrase.ar}
                           </p>
-                          <div className="flex items-center gap-1 shrink-0">
+                          <div className="flex flex-wrap items-center gap-1 shrink-0">
                             <SpeechSpeedControl
                               rate={activeRate}
                               onChange={handleStudioSpeedChange}
@@ -4373,7 +4373,7 @@ export function ListeningPronunciationView({
                                 })
                               }
                               title="Listen to starter phrase"
-                              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                                 playingId === `guide-${phrase.id}`
                                   ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
                                   : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
@@ -4390,7 +4390,7 @@ export function ListeningPronunciationView({
                                 );
                               }}
                               title="Insert phrase into draft box"
-                              className="inline-flex h-8 items-center rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] px-2 text-[11px] font-semibold text-[#2D3B22] hover:bg-[#DCE5D3] cursor-pointer"
+                              className="inline-flex h-8 items-center rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] px-2 text-[11px] font-semibold text-[#2D3B22] hover:bg-[#DCE5D3] whitespace-nowrap cursor-pointer"
                             >
                               استخدمها · Use
                             </button>
@@ -4476,7 +4476,7 @@ export function ListeningPronunciationView({
                   type="button"
                   onClick={handleStartFreeSpeaking}
                   disabled={freeEvaluating}
-                  className="inline-flex min-h-[52px] items-center gap-3 rounded-2xl bg-[#2D3B22] px-7 py-3.5 text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors shadow-md cursor-pointer touch-manipulation"
+                  className="inline-flex min-h-[52px] items-center gap-3 rounded-2xl bg-[#2D3B22] px-7 py-3.5 text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors shadow-md whitespace-nowrap cursor-pointer touch-manipulation"
                 >
                   <Mic className="h-5 w-5" aria-hidden="true" />
                   <span className="font-arabic-cairo text-base">تحدّث · Start Speaking</span>
@@ -4498,7 +4498,7 @@ export function ListeningPronunciationView({
                   <button
                     type="button"
                     onClick={handleFinishFreeSpeaking}
-                    className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#C2410C] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#9A3412] transition-colors shadow-sm cursor-pointer touch-manipulation"
+                    className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#C2410C] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#9A3412] transition-colors shadow-sm whitespace-nowrap cursor-pointer touch-manipulation"
                   >
                     <Square className="h-4 w-4 fill-current" aria-hidden="true" />
                     <span className="font-arabic-cairo">إنهاء · Finish</span>
@@ -4536,12 +4536,12 @@ export function ListeningPronunciationView({
             {/* Editable Transcript / Manual Fallback Composer */}
             {!(freeSpeech.isListening || audioRecorder.isRecordingAudio) && (
               <div className="space-y-2.5 pt-2 border-t border-[#EEF2E9]">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
                     htmlFor="free-speech-transcript"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2D3B22]"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2D3B22] min-w-0 flex-1"
                   >
-                    <PenLine className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                    <PenLine className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
                     <span>النص الملتقط أو المسودة · Spoken Transcript (editable if needed):</span>
                   </label>
                   {(freeManualDraft || freeEvaluation) && (
@@ -4553,7 +4553,7 @@ export function ListeningPronunciationView({
                         setFreeHintNotice(null);
                         freeSpeech.reset();
                       }}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] whitespace-nowrap cursor-pointer"
                     >
                       <RotateCcw className="h-3 w-3" aria-hidden="true" />
                       <span>Clear · مسح</span>
@@ -4577,7 +4577,7 @@ export function ListeningPronunciationView({
                     type="button"
                     disabled={freeEvaluating}
                     onClick={() => void runFreeEvaluation(freeManualDraft || freeSpeech.transcript)}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-60 cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-60 whitespace-nowrap cursor-pointer"
                   >
                     {freeEvaluating ? (
                       <>
@@ -4674,7 +4674,7 @@ export function ListeningPronunciationView({
 
                 {/* Transcribed Speech */}
                 <div className="rounded-xl border border-[#DCE5D3] bg-white p-4 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[#5A6552]">
                       كلامك بالعربية · Transcribed Speech
                     </span>
@@ -4688,7 +4688,7 @@ export function ListeningPronunciationView({
                             vocalizedText: freeEvaluation.transcriptAr,
                           })
                         }
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#2D3B22] hover:text-[#9A6F14] cursor-pointer"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#2D3B22] hover:text-[#9A6F14] whitespace-nowrap cursor-pointer"
                       >
                         <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>استماع · Listen</span>
@@ -4708,7 +4708,7 @@ export function ListeningPronunciationView({
 
               {/* Pronunciation Check: ONLY unclear/error words */}
               <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-base font-bold text-[#2D3B22]">
                     ملاحظات النطق والوضوح · Pronunciation Clarity
                   </h3>
@@ -4735,7 +4735,7 @@ export function ListeningPronunciationView({
                         key={`p-issue-${idx}`}
                         className="rounded-xl border border-[#E8C97A] bg-[#FEF9EC] p-3.5 space-y-2"
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <div dir="rtl" className="flex items-center gap-2 font-arabic-scheherazade text-xl font-bold">
                             <span className="text-[#9A3412] line-through decoration-1">
                               {issue.spokenWordAr}
@@ -4758,7 +4758,7 @@ export function ListeningPronunciationView({
                                   vocalizedText: issue.targetWordAr,
                                 })
                               }
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] whitespace-nowrap cursor-pointer"
                             >
                               <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                               <span>اسمع · Listen</span>
@@ -4810,7 +4810,7 @@ export function ListeningPronunciationView({
                           </div>
 
                           <div className="space-y-1">
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-[11px] font-semibold text-[#2D3B22]">
                                 صياغة عربية طبيعية · Natural Arabic:
                               </span>
@@ -4829,7 +4829,7 @@ export function ListeningPronunciationView({
                                       vocalizedText: item.naturalAlternativeAr,
                                     })
                                   }
-                                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#2D3B22] hover:text-[#9A6F14] cursor-pointer"
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#2D3B22] hover:text-[#9A6F14] whitespace-nowrap cursor-pointer"
                                 >
                                   <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                                   <span>اسمع · Listen</span>

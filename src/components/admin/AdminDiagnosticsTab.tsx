@@ -335,8 +335,8 @@ export function AdminDiagnosticsTab({
       <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
         {/* Header Bar with Re-Scan + Last Scanned Timestamp + Copy Report */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
               <Activity className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
               <h3 className="text-sm font-bold text-[#1F2718]">
                 Fault Diagnostics &amp; System Health
@@ -405,11 +405,11 @@ export function AdminDiagnosticsTab({
         </div>
 
         {/* Health Cards Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           {/* Gemini API Key & Quota Card */}
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-3.5 space-y-1.5 flex flex-col justify-between">
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#2D3B22]">Gemini API &amp; Quota</span>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -451,7 +451,7 @@ export function AdminDiagnosticsTab({
           {/* Supabase Cloud Database Card */}
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-3.5 space-y-1.5 flex flex-col justify-between">
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#2D3B22] flex items-center gap-1.5">
                   <Database className="h-3.5 w-3.5 text-[#3B4D2B]" aria-hidden="true" />
                   <span>Supabase Cloud DB</span>
@@ -486,7 +486,7 @@ export function AdminDiagnosticsTab({
                 </p>
               )}
             </div>
-            <div className="pt-1 flex items-center gap-2">
+            <div className="pt-1 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleCopySqlSchema}
@@ -510,7 +510,7 @@ export function AdminDiagnosticsTab({
           {/* Audio & SpeechSynthesis Card */}
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-3.5 space-y-1.5 flex flex-col justify-between">
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#2D3B22]">Speech &amp; Audio</span>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -557,7 +557,7 @@ export function AdminDiagnosticsTab({
           {/* Data & Cache Scan Card */}
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-3.5 space-y-1.5 flex flex-col justify-between">
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#2D3B22]">Cards &amp; Cache Scan</span>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -598,9 +598,9 @@ export function AdminDiagnosticsTab({
 
         {/* Automatic Data & Cache Repair Box */}
         <div className="rounded-2xl border border-[#3B4D2B]/30 bg-white p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h4 className="text-xs font-bold text-[#1F2718] flex items-center gap-1.5">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h4 className="text-xs font-bold text-[#1F2718] flex flex-wrap items-center gap-1.5">
                 <Sparkles className="h-4 w-4 text-[#D4A338]" aria-hidden="true" />
                 <span>Automatic Data &amp; Cache Repair · الفحص والإصلاح التلقائي</span>
               </h4>
@@ -789,7 +789,7 @@ export function AdminDiagnosticsTab({
               <h4 className="text-xs font-bold text-[#1F2718]">
                 Live Tool Testers · اختبار الأدوات مباشرة
               </h4>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor="diag-sample-word" className="text-[11px] text-[#4A5543]">
                   Test Arabic Input:
                 </label>
@@ -903,7 +903,7 @@ export function AdminDiagnosticsTab({
                         : 'border-amber-300 bg-[#FEF7E6] text-[#7C4A03]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 font-bold">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
                       <span>{res.summary}</span>
                       <span className="font-mono text-[10px] opacity-80">{res.durationMs}ms</span>
                     </div>
@@ -918,11 +918,11 @@ export function AdminDiagnosticsTab({
           {isPrimaryAdmin && (
             <div className="rounded-2xl border-2 border-[#D4A338]/60 bg-gradient-to-br from-white via-[#FAFBF8] to-[#FBF3DC]/40 p-4 space-y-3.5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#DCE5D3] pb-3">
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#16200F] text-[#FACC15] shadow-2xs">
                     <KeyRound className="h-4 w-4" aria-hidden="true" />
                   </span>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <h4 className="text-xs sm:text-sm font-bold text-[#1F2718] flex flex-wrap items-center gap-1.5">
                       <span>Gemini API Key Manager</span>
                       <span className="rounded-md bg-[#16200F] px-2 py-0.5 font-mono text-[10px] text-[#FEF08A]">
@@ -936,7 +936,7 @@ export function AdminDiagnosticsTab({
                   </div>
                 </div>
 
-                <span className="rounded-lg bg-[#EEF2E9] px-2.5 py-1 font-mono text-[11px] font-bold text-[#2D3B22] border border-[#DCE5D3]">
+                <span className="rounded-lg bg-[#EEF2E9] px-2.5 py-1 font-mono text-[11px] font-bold text-[#2D3B22] border border-[#DCE5D3] shrink-0">
                   {apiKeyInfo.masked}
                 </span>
               </div>
@@ -948,7 +948,7 @@ export function AdminDiagnosticsTab({
               )}
 
               <form onSubmit={handleSaveApiKeyOverride} className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label htmlFor="custom-gemini-key" className="text-xs font-semibold text-[#1F2718]">
                     Custom API Key Override (localStorage):
                   </label>
@@ -1008,7 +1008,7 @@ export function AdminDiagnosticsTab({
                     <button
                       type="button"
                       onClick={handleResetToEnvApiKey}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300 bg-[#FEF7E6] px-3 py-1.5 text-xs font-semibold text-[#7C4A03] hover:bg-amber-100 cursor-pointer touch-manipulation"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300 bg-[#FEF7E6] px-3 py-1.5 text-xs font-semibold text-[#7C4A03] hover:bg-amber-100 whitespace-nowrap cursor-pointer touch-manipulation"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>الافتراضي · Reset</span>
@@ -1020,7 +1020,7 @@ export function AdminDiagnosticsTab({
                   type="button"
                   disabled={runningTest !== null}
                   onClick={() => void handleResetCooldownAndTest()}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3.5 py-1.5 text-xs font-bold text-[#FACC15] hover:brightness-110 disabled:opacity-60 shadow-xs cursor-pointer touch-manipulation"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3.5 py-1.5 text-xs font-bold text-[#FACC15] hover:brightness-110 disabled:opacity-60 shadow-xs whitespace-nowrap cursor-pointer touch-manipulation"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${runningTest === 'gemini_ping' ? 'animate-spin' : ''}`}
@@ -1085,14 +1085,14 @@ export function AdminDiagnosticsTab({
                 <button
                   type="button"
                   onClick={() => onShowSqlViewerChange(false)}
-                  className="min-h-[36px] rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] cursor-pointer touch-manipulation"
+                  className="min-h-[36px] rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] whitespace-nowrap cursor-pointer touch-manipulation"
                 >
                   إغلاق · Close
                 </button>
                 <button
                   type="button"
                   onClick={handleCopyLessonsRlsSql}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-[#EEF2E9] px-3.5 py-1.5 text-xs font-bold text-[#2D3B22] hover:bg-[#DCE5D3] cursor-pointer touch-manipulation"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-[#EEF2E9] px-3.5 py-1.5 text-xs font-bold text-[#2D3B22] hover:bg-[#DCE5D3] whitespace-nowrap cursor-pointer touch-manipulation"
                 >
                   {copiedLessonsRlsSql ? (
                     <>
@@ -1109,7 +1109,7 @@ export function AdminDiagnosticsTab({
                 <button
                   type="button"
                   onClick={handleCopySqlSchema}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-1.5 text-xs font-bold text-white hover:brightness-110 shadow-xs cursor-pointer touch-manipulation"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-4 py-1.5 text-xs font-bold text-white hover:brightness-110 shadow-xs whitespace-nowrap cursor-pointer touch-manipulation"
                 >
                   {copiedSql ? (
                     <>

@@ -871,7 +871,7 @@ export function QuizMode({
           </div>
         </div>
 
-        <div className="mx-auto grid max-w-md grid-cols-3 gap-4 border-y border-[#DCE5D3] py-5 font-mono tabular-nums">
+        <div className="mx-auto grid max-w-md grid-cols-1 min-[380px]:grid-cols-3 gap-4 border-y border-[#DCE5D3] py-5 font-mono tabular-nums">
           <div>
             <p className="text-2xl font-bold text-[#9A6F14]">
               {score}/{questions.length}
@@ -989,16 +989,16 @@ export function QuizMode({
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       {/* Quiz Exercise Format + Random Size + Tag Controls */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-3 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-3 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
         <div
           role="group"
           aria-label="Quiz exercise type"
-          className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1"
+          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1"
         >
           <button
             type="button"
             onClick={() => setExerciseFormat('mixed')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               exerciseFormat === 'mixed'
                 ? 'bg-[#2D3B22] text-[#FACC15]'
                 : 'text-[#5A6552] hover:text-[#1F2718]'
@@ -1010,7 +1010,7 @@ export function QuizMode({
           <button
             type="button"
             onClick={() => setExerciseFormat('multiple_choice')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               exerciseFormat === 'multiple_choice'
                 ? 'bg-[#2D3B22] text-[#FACC15]'
                 : 'text-[#5A6552] hover:text-[#1F2718]'
@@ -1022,7 +1022,7 @@ export function QuizMode({
           <button
             type="button"
             onClick={() => setExerciseFormat('fill_blank')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               exerciseFormat === 'fill_blank'
                 ? 'bg-[#2D3B22] text-[#FACC15]'
                 : 'text-[#5A6552] hover:text-[#1F2718]'
@@ -1060,13 +1060,13 @@ export function QuizMode({
           })()}
 
           {cards.length > 5 && (
-            <div className="inline-flex items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1 text-[11px] font-semibold">
+            <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1 text-[11px] font-semibold">
               {([5, 10, 'all'] as QuizRoundSize[]).map((sz) => (
                 <button
                   key={String(sz)}
                   type="button"
                   onClick={() => setRoundSize(sz)}
-                  className={`rounded-lg px-2 py-1 transition-colors cursor-pointer ${
+                  className={`rounded-lg px-2 py-1 transition-colors whitespace-nowrap cursor-pointer ${
                     roundSize === sz
                       ? 'bg-[#EEF2E9] text-[#2D3B22] font-bold'
                       : 'text-[#5A6552] hover:text-[#1F2718]'
@@ -1102,7 +1102,7 @@ export function QuizMode({
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={handleToggleSoundEffects}
@@ -1497,7 +1497,7 @@ export function QuizMode({
                   <p className="text-[11px] font-semibold text-[#5A6552]">
                     Tap a word to fill in the blank:
                   </p>
-                  <div dir="rtl" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div dir="rtl" className="grid grid-cols-1 min-[340px]:grid-cols-2 gap-2 sm:grid-cols-4">
                     {currentQuestion.fillBlank.wordBankOptions.map((wb) => (
                       <button
                         key={wb.id}
@@ -1518,14 +1518,14 @@ export function QuizMode({
         {/* Instant Feedback & Next Action */}
         {isQuestionAnswered && (
           <div
-            className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border px-4 py-3 animate-game-pop ${
+            className={`flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between rounded-xl border px-4 py-3 animate-game-pop ${
               (currentQuestion.kind === 'multiple_choice' && selectedOption?.isCorrect) ||
               (currentQuestion.kind === 'fill_blank' && fillResult === 'correct')
                 ? 'border-[#DCE5D3] bg-[#EEF2E9] text-[#2D3B22]'
                 : 'border-orange-200 bg-[#FEF2E8] text-[#9A3412]'
             }`}
           >
-            <div className="flex items-center gap-2 text-xs font-semibold">
+            <div className="flex items-center gap-2 text-xs font-semibold min-w-0 flex-1">
               {(currentQuestion.kind === 'multiple_choice' && selectedOption?.isCorrect) ||
               (currentQuestion.kind === 'fill_blank' && fillResult === 'correct') ? (
                 <>
@@ -1566,7 +1566,7 @@ export function QuizMode({
             <button
               type="button"
               onClick={handleNext}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E522D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>{currentIndex + 1 >= questions.length ? 'النتائج · Results' : 'التالي · Next'}</span>
               <ArrowRight className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />

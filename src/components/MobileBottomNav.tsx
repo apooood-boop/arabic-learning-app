@@ -163,7 +163,7 @@ export function MobileBottomNav({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => {
@@ -177,7 +177,7 @@ export function MobileBottomNav({
               }`}
             >
               <Headphones className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
-              <span className="truncate font-arabic-cairo">الاستماع · Audio</span>
+              <span className="font-arabic-cairo leading-tight">الاستماع · Audio</span>
             </button>
 
             <button
@@ -194,7 +194,7 @@ export function MobileBottomNav({
             >
               <span className="flex items-center gap-2 min-w-0">
                 <History className="h-4 w-4 shrink-0 text-[#DCE5D3]" aria-hidden="true" />
-                <span className="truncate font-arabic-cairo">سجل القراءة · History</span>
+                <span className="font-arabic-cairo leading-tight">سجل القراءة · History</span>
               </span>
               {historyCount > 0 && (
                 <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums shrink-0">
@@ -213,7 +213,7 @@ export function MobileBottomNav({
             >
               <span className="flex items-center gap-2 min-w-0">
                 <NotebookPen className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
-                <span className="truncate font-arabic-cairo">ملاحظاتي · Notes</span>
+                <span className="font-arabic-cairo leading-tight">ملاحظاتي · Notes</span>
               </span>
               {notesCount > 0 && (
                 <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums shrink-0">
@@ -232,7 +232,7 @@ export function MobileBottomNav({
                 className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[#D4A338]/55 bg-[#D4A338]/20 px-3 py-2 text-left text-xs font-bold text-[#FEF08A] hover:bg-[#D4A338]/30 transition-colors cursor-pointer touch-manipulation"
               >
                 <Plus className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
-                <span className="truncate font-arabic-cairo">إضافة نص · Add</span>
+                <span className="font-arabic-cairo leading-tight">إضافة نص · Add</span>
               </button>
             )}
           </div>

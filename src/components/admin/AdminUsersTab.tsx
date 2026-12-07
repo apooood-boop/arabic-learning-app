@@ -244,7 +244,7 @@ export function AdminUsersTab({
                 }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <span
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${
                         acc.isPrimaryOwner
@@ -258,9 +258,9 @@ export function AdminUsersTab({
                     >
                       {getUserInitials(acc.name)}
                     </span>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-sm font-bold text-[#1F2718] truncate">
+                        <p className="text-sm font-bold text-[#1F2718] break-words">
                           {acc.name}
                         </p>
                         {isSelf && (
@@ -269,7 +269,7 @@ export function AdminUsersTab({
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-[#4A5543] truncate">{acc.email}</p>
+                      <p className="text-xs text-[#4A5543] break-words">{acc.email}</p>
                     </div>
                   </div>
 
@@ -347,7 +347,7 @@ export function AdminUsersTab({
                             }}
                             aria-expanded={isDeleteConfirm}
                             aria-label={`Delete user ${acc.email}`}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer touch-manipulation"
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors whitespace-nowrap cursor-pointer touch-manipulation"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>حذف · Delete</span>
@@ -360,7 +360,7 @@ export function AdminUsersTab({
                       type="button"
                       aria-expanded={isResetOpen}
                       onClick={() => openInlineReset(acc.id)}
-                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer touch-manipulation ${
+                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
                         isResetOpen
                           ? 'bg-[#2D3B22] text-[#FACC15]'
                           : 'border border-[#3B4D2B]/30 bg-[#EEF2E9] text-[#2D3B22] hover:bg-[#DCE5D3]/70'
@@ -375,21 +375,21 @@ export function AdminUsersTab({
                 {/* Inline Delete Confirmation (Protected against Primary Owner) */}
                 {isDeleteConfirm && !acc.isPrimaryOwner && !isSelf && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs">
-                    <span className="font-semibold text-rose-900">
-                      Confirm removing <strong>{acc.email}</strong>?
+                    <span className="font-semibold text-rose-900 min-w-0 flex-1">
+                      Confirm removing <strong className="break-all">{acc.email}</strong>?
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setDeleteConfirmId(null)}
-                        className="min-h-[34px] rounded-lg border border-[#DCE5D3] bg-white px-3 py-1 font-semibold text-[#4A5543] hover:bg-[#FAFBF8] cursor-pointer touch-manipulation"
+                        className="min-h-[34px] rounded-lg border border-[#DCE5D3] bg-white px-3 py-1 font-semibold text-[#4A5543] hover:bg-[#FAFBF8] whitespace-nowrap cursor-pointer touch-manipulation"
                       >
                         إلغاء · Cancel
                       </button>
                       <button
                         type="button"
                         onClick={() => handleConfirmDelete(acc)}
-                        className="min-h-[34px] rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white hover:bg-rose-800 cursor-pointer touch-manipulation"
+                        className="min-h-[34px] rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white hover:bg-rose-800 whitespace-nowrap cursor-pointer touch-manipulation"
                       >
                         تأكيد الحذف · Delete
                       </button>
@@ -403,15 +403,15 @@ export function AdminUsersTab({
                     onSubmit={(e) => handleSubmitAdminReset(e, acc)}
                     className="mt-3 rounded-xl border border-[#3B4D2B]/30 bg-[#FAFBF8] p-3.5 space-y-3"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-[#2D3B22]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[#2D3B22] min-w-0 flex-1 break-words">
                         Reset password for <span className="underline">{acc.email}</span>
                       </p>
                       <button
                         type="button"
                         aria-label={showNewPassword ? 'Hide password' : 'Show password'}
                         onClick={() => setShowNewPassword((prev) => !prev)}
-                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#2D3B22] cursor-pointer"
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#2D3B22] whitespace-nowrap cursor-pointer"
                       >
                         {showNewPassword ? (
                           <>
@@ -471,14 +471,14 @@ export function AdminUsersTab({
                         type="button"
                         disabled={savingReset}
                         onClick={() => setResetTargetId(null)}
-                        className="min-h-[36px] rounded-xl border border-[#DCE5D3] bg-white px-3 py-1.5 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer touch-manipulation"
+                        className="min-h-[36px] rounded-xl border border-[#DCE5D3] bg-white px-3 py-1.5 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] disabled:opacity-60 whitespace-nowrap cursor-pointer touch-manipulation"
                       >
                         إلغاء · Cancel
                       </button>
                       <button
                         type="submit"
                         disabled={savingReset}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3.5 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-60 cursor-pointer touch-manipulation"
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3.5 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-60 whitespace-nowrap cursor-pointer touch-manipulation"
                       >
                         {savingReset ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FACC15]" aria-hidden="true" />

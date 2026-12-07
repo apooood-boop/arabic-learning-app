@@ -370,14 +370,14 @@ export function AdminDraftsTab({
             )}
 
             {onGenerateMoreDrafts && (
-              <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1">
+              <div className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1">
                 <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] font-bold text-[#2D3B22]">
                   توليد نصوص أكثر:
                 </span>
                 <div
                   role="group"
                   aria-label="Target level for additional drafts"
-                  className="inline-flex items-center gap-0.5"
+                  className="inline-flex flex-wrap items-center gap-0.5"
                 >
                   {(
                     [
@@ -393,7 +393,7 @@ export function AdminDraftsTab({
                       aria-pressed={moreTargetLevel === lvl.key}
                       disabled={generatingDailyDrafts}
                       onClick={() => setMoreTargetLevel(lvl.key)}
-                      className={`min-h-[28px] rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60 ${
+                      className={`min-h-[28px] rounded-md px-2 py-1 text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
                         moreTargetLevel === lvl.key
                           ? 'bg-[#2D3B22] text-[#FACC15]'
                           : 'text-[#4A5543] hover:text-[#1F2718]'
@@ -407,7 +407,7 @@ export function AdminDraftsTab({
                 <div
                   role="group"
                   aria-label="Additional drafts count"
-                  className="inline-flex items-center gap-0.5"
+                  className="inline-flex flex-wrap items-center gap-0.5"
                 >
                   {[1, 2, 3, 5].map((cnt) => (
                     <button
@@ -549,7 +549,7 @@ export function AdminDraftsTab({
 
           {/* Desktop Draft List Rail */}
           <aside className="hidden md:flex md:w-64 lg:w-72 shrink-0 flex-col border-e border-[#DCE5D3] bg-[#FAFBF8] min-h-0">
-            <div className="px-3.5 py-2 border-b border-[#EEF2E9] text-[11px] font-bold text-[#4A5543] flex items-center justify-between">
+            <div className="px-3.5 py-2 border-b border-[#EEF2E9] text-[11px] font-bold text-[#4A5543] flex flex-wrap items-center justify-between gap-2">
               <span>قائمة المسودات · Queue</span>
               <span className="font-mono tabular-nums">
                 {activeDraftIndex + 1}/{filteredDrafts.length}
@@ -602,7 +602,7 @@ export function AdminDraftsTab({
                       {applySmartPartialTashkeel(draft.titleAr)}
                     </p>
                     <p
-                      className={`text-[11px] truncate ${
+                      className={`text-[11px] leading-snug line-clamp-1 ${
                         isSelected ? 'text-[#DCE5D3]' : 'text-[#4A5543]'
                       }`}
                     >
@@ -760,7 +760,7 @@ export function AdminDraftsTab({
                             });
                           }
                         }}
-                        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer touch-manipulation ${
+                        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
                           isSpeakingDraft
                             ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
                             : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:bg-[#EEF2E9]'
@@ -879,8 +879,8 @@ export function AdminDraftsTab({
                     )}
 
                     {activeInspectedWord && (
-                      <div className="rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="space-y-1 min-w-0">
+                      <div className="rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="space-y-1 min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
                               dir="rtl"
@@ -943,7 +943,7 @@ export function AdminDraftsTab({
                             onClick={() =>
                               void handleInspectDraftWord(activeInspectedWord.raw, true)
                             }
-                            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-white px-3 py-1.5 text-[11px] font-bold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer touch-manipulation"
+                            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[#3B4D2B]/35 bg-white px-3 py-1.5 text-[11px] font-bold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 whitespace-nowrap cursor-pointer touch-manipulation"
                           >
                             {inspectingWordLoading ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
@@ -965,11 +965,11 @@ export function AdminDraftsTab({
                       <span className="font-semibold text-rose-900">
                         Delete this draft permanently?
                       </span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setDraftDeleteConfirmId(null)}
-                          className="min-h-[34px] rounded-lg border border-[#DCE5D3] bg-white px-3 py-1 font-semibold text-[#4A5543] hover:bg-[#FAFBF8] cursor-pointer touch-manipulation"
+                          className="min-h-[34px] rounded-lg border border-[#DCE5D3] bg-white px-3 py-1 font-semibold text-[#4A5543] hover:bg-[#FAFBF8] whitespace-nowrap cursor-pointer touch-manipulation"
                         >
                           إلغاء · Cancel
                         </button>
@@ -984,7 +984,7 @@ export function AdminDraftsTab({
                               `تم حذف المسودة «${activeDraft.titleAr}» · Draft deleted.`
                             );
                           }}
-                          className="min-h-[34px] rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white hover:bg-rose-800 cursor-pointer touch-manipulation"
+                          className="min-h-[34px] rounded-lg bg-rose-700 px-3 py-1 font-semibold text-white hover:bg-rose-800 whitespace-nowrap cursor-pointer touch-manipulation"
                         >
                           تأكيد الحذف · Delete
                         </button>
@@ -1008,7 +1008,7 @@ export function AdminDraftsTab({
                             prev === activeDraft.id ? null : activeDraft.id
                           );
                         }}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer touch-manipulation"
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-rose-700 hover:bg-rose-100 whitespace-nowrap cursor-pointer touch-manipulation"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>حذف · Delete</span>
@@ -1018,7 +1018,7 @@ export function AdminDraftsTab({
                         type="button"
                         title="تعديل المسودة · Edit Draft"
                         onClick={() => startEditDraft(activeDraft)}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] cursor-pointer touch-manipulation"
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] whitespace-nowrap cursor-pointer touch-manipulation"
                       >
                         <Pencil className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                         <span>تعديل · Edit</span>
@@ -1035,7 +1035,7 @@ export function AdminDraftsTab({
                             `تم اعتماد ونشر الدرس «${activeDraft.titleAr}» للطلاب · Published "${activeDraft.titleEn}".`
                           );
                         }}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3 py-1 text-[11px] sm:text-xs font-bold text-[#FEF08A] hover:brightness-110 shadow-xs cursor-pointer touch-manipulation"
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3 py-1 text-[11px] sm:text-xs font-bold text-[#FEF08A] hover:brightness-110 shadow-xs whitespace-nowrap cursor-pointer touch-manipulation"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
                         <span>اعتماد ونشر · Publish</span>

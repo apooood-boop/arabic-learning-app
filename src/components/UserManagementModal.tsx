@@ -223,11 +223,11 @@ export function UserManagementModal({
         {/* Dark Olive Green Header with Lemon-Gold Accent */}
         <div className="relative overflow-hidden flex items-center justify-between gap-3 border-b border-[#3E522D] bg-[linear-gradient(135deg,#24301B_0%,#3B4D2B_100%)] px-4 sm:px-6 py-3 sm:py-4 text-[#FAFBF8] shrink-0">
           <div className="islamic-geo-pattern pointer-events-none absolute inset-0 opacity-30" />
-          <div className="relative flex items-center gap-3 min-w-0">
+          <div className="relative flex items-center gap-3 min-w-0 flex-1">
             <span className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl border border-[#FACC15]/60 bg-[#16200F] text-[#FACC15] shadow-xs">
               <ShieldCheck className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2
                 id="admin-panel-title"
                 className="font-display text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-2"
@@ -237,7 +237,7 @@ export function UserManagementModal({
                 </span>
                 <span className="text-xs font-normal text-[#DCE5D3]">· Admin Panel</span>
               </h2>
-              <p className="hidden sm:block text-xs text-[#DCE5D3] truncate">
+              <p className="hidden sm:block text-xs text-[#DCE5D3] leading-snug">
                 Role-based user management, curriculum drafts, smart diagnostics &amp; cache repair.
               </p>
             </div>

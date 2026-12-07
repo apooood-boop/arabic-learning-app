@@ -330,7 +330,7 @@ export function PracticeMode({
       {/* Top Controls + Game Mode Switcher */}
       {embeddedInVocab ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-3">
-          <div className="space-y-0.5">
+          <div className="space-y-0.5 min-w-0 flex-1">
             <p className="text-xs font-bold text-[#1F2718]">
               {scope === 'hard'
                 ? 'Focused Hard Cards Queue · البطاقات الصعبة'
@@ -343,7 +343,7 @@ export function PracticeMode({
             </p>
           </div>
 
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1 shadow-2xs">
+          <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1 shadow-2xs">
             <button
               type="button"
               onClick={() => resetSession('all')}
@@ -388,7 +388,7 @@ export function PracticeMode({
         <div className="space-y-4">
           <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-              <div className="space-y-2 max-w-2xl min-w-0">
+              <div className="space-y-2 max-w-2xl min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
                   <Layers className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
                   <span>Practice Studio</span>
@@ -494,7 +494,7 @@ export function PracticeMode({
           <div
             role="tablist"
             aria-label="Practice game modes"
-            className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/80 p-1 self-start"
+            className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/80 p-1 self-start"
           >
             <button
               type="button"
@@ -625,7 +625,7 @@ export function PracticeMode({
                 </p>
               </div>
 
-              <div className="mx-auto grid max-w-md grid-cols-3 gap-4 border-y border-[#DCE5D3] py-5">
+              <div className="mx-auto grid max-w-md grid-cols-1 min-[380px]:grid-cols-3 gap-4 border-y border-[#DCE5D3] py-5">
                 <div>
                   <p className="font-mono text-2xl font-bold tabular-nums text-[#C2410C]">
                     {sessionResults.hard}
@@ -718,7 +718,7 @@ export function PracticeMode({
               <div className="space-y-2.5 pt-1">
                 {!isFlipped ? (
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         disabled={currentIndex === 0}
@@ -726,7 +726,7 @@ export function PracticeMode({
                           setIsFlipped(false);
                           setCurrentIndex((prev) => Math.max(0, prev - 1));
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2.5 text-xs font-semibold text-[#1F2718] hover:bg-[#EEF2E9] disabled:opacity-40 transition-colors cursor-pointer touch-manipulation"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3.5 py-2.5 text-xs font-semibold text-[#1F2718] hover:bg-[#EEF2E9] disabled:opacity-40 transition-colors whitespace-nowrap cursor-pointer touch-manipulation"
                       >
                         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                         <span className="font-arabic-cairo">السابق · Prev</span>
@@ -764,7 +764,7 @@ export function PracticeMode({
                             });
                           }
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-all cursor-pointer touch-manipulation ${
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer touch-manipulation ${
                           wordAudioState !== 'idle'
                             ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
                             : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#FBF3DC]'
@@ -801,7 +801,7 @@ export function PracticeMode({
                     <button
                       type="button"
                       onClick={() => setIsFlipped(true)}
-                      className="inline-flex flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#3B4D2B] shadow-xs transition-colors cursor-pointer touch-manipulation"
+                      className="inline-flex flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#3B4D2B] shadow-xs transition-colors whitespace-nowrap cursor-pointer touch-manipulation"
                     >
                       <RotateCw className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
                       <span className="font-arabic-cairo">اقلب · Flip</span>

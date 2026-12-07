@@ -1273,7 +1273,7 @@ export function LessonReader({
                   showTashkeel: !preferences.showTashkeel,
                 })
               }
-              className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 preferences.showTashkeel
                   ? activeReadingTheme === 'dark'
                     ? 'border-[#FACC15]/70 bg-[#3A2D14] text-[#FDE68A]'
@@ -1287,7 +1287,7 @@ export function LessonReader({
             <div
               role="group"
               aria-label="Arabic textbook font family"
-              className={`inline-flex rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
+              className={`inline-flex max-w-full flex-wrap rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
             >
               <button
                 type="button"
@@ -1362,7 +1362,7 @@ export function LessonReader({
             <div
               role="group"
               aria-label="Reading theme mode"
-              className={`inline-flex items-center rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
+              className={`inline-flex max-w-full flex-wrap items-center rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
             >
               {(
                 [
@@ -1402,7 +1402,7 @@ export function LessonReader({
               <button
                 type="button"
                 onClick={() => setShowVideo((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${themeStyles.toolbarBtn}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${themeStyles.toolbarBtn}`}
               >
                 <Video className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                 <span>{showVideo ? 'إخفاء الفيديو · Hide Video' : 'عرض الفيديو · Show Video'}</span>
@@ -1419,7 +1419,7 @@ export function LessonReader({
                     refId: lesson.id,
                   })
                 }
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${themeStyles.toolbarBtn}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${themeStyles.toolbarBtn}`}
               >
                 <NotebookPen className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                 <span className="font-arabic-cairo">ملاحظاتي</span>
@@ -1437,7 +1437,7 @@ export function LessonReader({
                 type="button"
                 onClick={() => onEditLesson(lesson)}
                 aria-label="تعديل الدرس"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-3.5 py-1.5 text-xs font-bold text-[#1F2718] hover:bg-[#F5E7BC] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-3.5 py-1.5 text-xs font-bold text-[#1F2718] hover:bg-[#F5E7BC] transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Pencil className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 <span className="font-arabic-cairo">تعديل الدرس · Edit</span>
@@ -1492,7 +1492,7 @@ export function LessonReader({
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-3 sm:gap-4">
                   <span className={`inline-flex items-center gap-1.5 font-semibold ${themeStyles.legendReviewText}`}>
                     <span className={`h-2 w-2 rounded-full ${themeStyles.legendReviewDot}`} aria-hidden="true" />
                     Amber: Reviewing
@@ -1535,7 +1535,7 @@ export function LessonReader({
                       }`}
                     >
                       {segment && (
-                        <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-sans">
+                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-sans">
                           <button
                             type="button"
                             onClick={() => handleJumpToSegment(segment.startSec)}
@@ -1653,13 +1653,13 @@ export function LessonReader({
               {wordCount > 0 && (
                 <div className={`mt-8 pt-5 border-t flex flex-wrap items-center justify-between gap-3 ${themeStyles.completionBar}`}>
                   {isLessonCompleted ? (
-                    <div className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold ${themeStyles.completedBadge}`}>
+                    <div className={`inline-flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold ${themeStyles.completedBadge}`}>
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-[#3E522D]" aria-hidden="true" />
                       <span className="font-arabic-cairo">أحسنت! أتممت قراءة الدرس</span>
                       <span className={`font-normal ${themeStyles.completedSub}`}>· Lesson Completed</span>
                     </div>
                   ) : (
-                    <p className={`text-xs ${themeStyles.hintText}`}>
+                    <p className={`text-xs min-w-0 flex-1 ${themeStyles.hintText}`}>
                       Finished reading this passage? Mark it complete to record your progress.
                     </p>
                   )}
@@ -1668,7 +1668,7 @@ export function LessonReader({
                     <button
                       type="button"
                       onClick={handleMarkLessonComplete}
-                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#3E522D]/25 bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-[#FAFBF8] hover:bg-[#3E522D] shadow-2xs transition-colors cursor-pointer touch-manipulation"
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#3E522D]/25 bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-[#FAFBF8] hover:bg-[#3E522D] shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
                     >
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
                       <span className="font-arabic-cairo">أتممت القراءة</span>
@@ -1684,9 +1684,9 @@ export function LessonReader({
         {/* AI Comprehension Quiz (اختبر فهمك) Section */}
         {wordCount > 0 && (
           <div className={`border-t px-4 py-6 sm:px-12 sm:py-8 transition-colors duration-200 ${themeStyles.quizSection}`}>
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2.5">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${themeStyles.quizIconBox}`}>
                     <ClipboardCheck className="h-5 w-5 text-[#D4A338]" aria-hidden="true" />
                   </div>
@@ -1726,12 +1726,12 @@ export function LessonReader({
             </div>
 
             {quizError && (
-              <div className="mt-4 rounded-xl border border-orange-200 bg-[#FEF2E8] px-4 py-3 text-xs text-[#9A3412] flex items-center justify-between gap-3">
-                <span>{quizError}</span>
+              <div className="mt-4 rounded-xl border border-orange-200 bg-[#FEF2E8] px-4 py-3 text-xs text-[#9A3412] flex flex-wrap items-center justify-between gap-3">
+                <span className="min-w-0 flex-1 leading-relaxed">{quizError}</span>
                 <button
                   type="button"
                   onClick={handleGenerateQuiz}
-                  className="font-semibold text-[#9A3412] underline cursor-pointer"
+                  className="font-semibold text-[#9A3412] underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   إعادة المحاولة · Retry
                 </button>
@@ -1861,8 +1861,8 @@ export function LessonReader({
                 })}
 
                 {quizCompleted && (
-                  <div className={`rounded-2xl border p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between shadow-2xs ${themeStyles.quizCard}`}>
-                    <div className="space-y-1">
+                  <div className={`rounded-2xl border p-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between shadow-2xs ${themeStyles.quizCard}`}>
+                    <div className="space-y-1 min-w-0 flex-1">
                       <p className={`font-display text-lg font-bold ${themeStyles.quizSummaryTitle}`}>
                         Score: {correctCount} / {quizQuestions.length} Correct
                       </p>
@@ -1877,7 +1877,7 @@ export function LessonReader({
                     <button
                       type="button"
                       onClick={handleGenerateQuiz}
-                      className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#3E522D] transition-colors shrink-0 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#3E522D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />
                       <span>اختبار جديد · New Quiz</span>

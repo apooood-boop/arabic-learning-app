@@ -486,8 +486,8 @@ export function NotesDrawer({
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#16200F]/80 border border-[#FACC15]/30 text-[#FACC15]">
               <NotebookPen className="h-5 w-5" aria-hidden="true" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-baseline gap-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                 <h2
                   id="notes-drawer-title"
                   dir="rtl"
@@ -503,7 +503,7 @@ export function NotesDrawer({
                   ({notes.length})
                 </span>
               </div>
-              <p className="text-xs text-[#DCE5D3] mt-0.5 truncate">
+              <p className="text-xs text-[#DCE5D3] mt-0.5 leading-snug">
                 Personal Arabic study notes synced across lessons &amp; flashcards
               </p>
             </div>
@@ -570,7 +570,7 @@ export function NotesDrawer({
               </div>
 
               {activeContext && contextMatchCount > 0 && (
-                <div className="inline-flex items-center gap-1 rounded-lg border border-[#DCE5D3] bg-[#F4F7EF] p-0.5 w-full">
+                <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-[#DCE5D3] bg-[#F4F7EF] p-0.5 w-full">
                   <button
                     type="button"
                     onClick={() => setFilterScope('all')}
@@ -746,7 +746,7 @@ export function NotesDrawer({
               >
                 {/* Pane Action Toolbar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE5D3] bg-white px-4 sm:px-6 py-3 shrink-0">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -761,14 +761,14 @@ export function NotesDrawer({
                       <span className="font-arabic-cairo">الملاحظات · Notes</span>
                     </button>
 
-                    <span className="text-sm font-bold text-[#1F2718] truncate">
+                    <span className="text-sm font-bold text-[#1F2718] leading-snug">
                       {editingId
                         ? 'تعديل الملاحظة · Edit Note'
                         : 'ملاحظة جديدة · New Study Note'}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {(editingId || sortedNotes.length > 0) && (
                       <button
                         type="button"
@@ -883,7 +883,7 @@ export function NotesDrawer({
               <div className="flex-1 min-h-0 flex flex-col">
                 {/* Reader Toolbar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE5D3] bg-white px-4 sm:px-6 py-3 shrink-0">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => setMobileView('list')}
@@ -908,7 +908,7 @@ export function NotesDrawer({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => handleStartEdit(selectedNote)}
@@ -920,7 +920,7 @@ export function NotesDrawer({
                     </button>
 
                     {confirmDeleteId === selectedNote.id ? (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           disabled={deletingId === selectedNote.id}
