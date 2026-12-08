@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
+  BellOff,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
+  Coins,
+  Compass,
   Crown,
   Feather,
   Flame,
@@ -13,10 +18,25 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  ShoppingBag,
+  Sparkles,
   Target,
   WifiOff,
+  Zap,
 } from 'lucide-react';
-import { ActiveTab, AuthUser, ProficiencyLevel, VocabCard } from '../types/arabic';
+import {
+  ActiveTab,
+  AuthUser,
+  PointEarningEntry,
+  ProficiencyLevel,
+  VocabCard,
+} from '../types/arabic';
+import {
+  DAILY_MISSIONS_TOTAL_POINTS,
+  MISSION_PRACTICE_10_WORDS_POINTS,
+  MISSION_QUICK_STUDY_POINTS,
+  MISSION_READ_2_LESSONS_POINTS,
+} from '../data/rewardsCatalog';
 import { getUserInitials, isAdminUser, isPrimaryOwnerEmail } from '../utils/auth';
 import { computeWordsToday, GOAL_PRESETS } from './DailyGoalCard';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -50,12 +70,22 @@ interface NavbarProps {
   todayKey: string;
   isViewingLesson?: boolean;
   onExitLesson?: () => void;
+  rewardPoints?: number;
+  recentPointEarnings?: PointEarningEntry[];
+  rewardedMissionKeys?: string[];
+  streakFreezeCharges?: number;
+  onOpenRewardsShop?: () => void;
+  onOpenDailyMissions?: () => void;
+  onStartQuickStudy?: () => void;
+  eveningReminderMuted?: boolean;
+  onToggleEveningReminderMute?: () => void;
 }
 
 export function Navbar({
   pendingDraftsCount = 0,
   onSelectHome,
   onSelectHistory,
+  onSelectLevels,
   currentUser,
   canAddContent,
   onOpenAuth,
@@ -69,9 +99,19 @@ export function Navbar({
   vocabCards,
   todayLog,
   todayKey,
+  rewardPoints = 0,
+  recentPointEarnings = [],
+  rewardedMissionKeys = [],
+  streakFreezeCharges = 0,
+  onOpenRewardsShop,
+  onOpenDailyMissions,
+  eveningReminderMuted = false,
+  onToggleEveningReminderMute,
 }: NavbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [goalPopoverOpen, setGoalPopoverOpen] = useState(false);
+  const [pointsPopoverOpen, setPointsPopoverOpen] = useState(false);
+  const [pointsPulseAnimating, setPointsPulseAnimating] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -79,7 +119,9 @@ export function Navbar({
 
   const menuRef = useRef<HTMLDivElement>(null);
   const goalRef = useRef<HTMLDivElement>(null);
+  const pointsRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef<HTMLDivElement>(null);
+  const prevPointsRef = useRef<number>(rewardPoints);
 
   const safeGoal = Math.max(1, Math.min(50, dailyWordGoal));
   const wordsToday = useMemo(
@@ -110,7 +152,17 @@ export function Navbar({
   }, []);
 
   useEffect(() => {
-    if (!menuOpen && !statusNoteOpen && !goalPopoverOpen) {
+    const prev = prevPointsRef.current;
+    prevPointsRef.current = rewardPoints;
+    if (rewardPoints > prev) {
+      setPointsPulseAnimating(true);
+      const timer = window.setTimeout(() => setPointsPulseAnimating(false), 1100);
+      return () => window.clearTimeout(timer);
+    }
+  }, [rewardPoints]);
+
+  useEffect(() => {
+    if (!menuOpen && !statusNoteOpen && !goalPopoverOpen && !pointsPopoverOpen) {
       return;
     }
     const handleOutside = (e: MouseEvent) => {
@@ -121,6 +173,9 @@ export function Navbar({
       if (goalRef.current && !goalRef.current.contains(target)) {
         setGoalPopoverOpen(false);
       }
+      if (pointsRef.current && !pointsRef.current.contains(target)) {
+        setPointsPopoverOpen(false);
+      }
       if (statusRef.current && !statusRef.current.contains(target)) {
         setStatusNoteOpen(false);
       }
@@ -129,6 +184,7 @@ export function Navbar({
       if (e.key === 'Escape') {
         setMenuOpen(false);
         setGoalPopoverOpen(false);
+        setPointsPopoverOpen(false);
         setStatusNoteOpen(false);
       }
     };
@@ -138,7 +194,7 @@ export function Navbar({
       window.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEscape);
     };
-  }, [menuOpen, statusNoteOpen, goalPopoverOpen]);
+  }, [menuOpen, statusNoteOpen, goalPopoverOpen, pointsPopoverOpen]);
 
   if (!currentUser) {
     return (
@@ -525,9 +581,295 @@ export function Navbar({
                       })}
                     </div>
                   </div>
+
+                  {(onToggleEveningReminderMute || onOpenRewardsShop) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF2E9] pt-2.5 text-[11px]">
+                      {onToggleEveningReminderMute && (
+                        <button
+                          type="button"
+                          onClick={onToggleEveningReminderMute}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1.5 font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] transition-colors cursor-pointer"
+                        >
+                          {eveningReminderMuted ? (
+                            <>
+                              <BellOff className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                              <span>تذكير المساء: متوقف</span>
+                            </>
+                          ) : (
+                            <>
+                              <Bell className="h-3.5 w-3.5 text-[#3E522D]" aria-hidden="true" />
+                              <span>تذكير 8 م: مفعّل</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {onOpenRewardsShop && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGoalPopoverOpen(false);
+                            onOpenRewardsShop();
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E8B948]/60 bg-[#FBF3DC] px-2.5 py-1.5 font-bold text-[#8A610C] hover:brightness-95 transition-all cursor-pointer"
+                        >
+                          <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span className="font-mono tabular-nums">{rewardPoints} pts</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
+
+            {/* Compact Rewards Points Indicator + Popover */}
+            {onOpenRewardsShop && (
+              <div className="relative flex items-center shrink-0" ref={pointsRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setGoalPopoverOpen(false);
+                    setStatusNoteOpen(false);
+                    setPointsPopoverOpen((prev) => !prev);
+                  }}
+                  aria-expanded={pointsPopoverOpen}
+                  aria-label={`رصيد نقاط الإنجاز: ${rewardPoints} نقطة. اضغط لعرض التفاصيل والانتقال إلى متجر المكافآت`}
+                  title="نقاط الإنجاز · Achievement Points"
+                  className={`group inline-flex items-center gap-1.5 rounded-xl border border-[#FACC15]/55 bg-[#16200F] px-2 sm:px-2.5 py-1.5 text-xs font-bold text-[#FEF08A] shadow-[0_2px_10px_rgba(0,0,0,0.24)] transition-all duration-200 hover:border-[#FEF08A] hover:bg-[#233018] whitespace-nowrap shrink-0 cursor-pointer touch-manipulation active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
+                    pointsPulseAnimating ? 'animate-points-bump border-[#FEF08A]' : ''
+                  }`}
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-lg border border-[#FACC15]/50 bg-[#FACC15]/20 text-[#FACC15] transition-transform duration-200 group-hover:scale-105">
+                    <Coins className="h-3 w-3 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                  </span>
+                  <span className="font-mono text-[11px] font-bold tabular-nums text-[#FACC15]">
+                    {rewardPoints}
+                  </span>
+                </button>
+
+                {pointsPopoverOpen && (() => {
+                  const rewardedMissionSet = new Set(rewardedMissionKeys);
+                  const lessonsReadToday = Math.max(
+                    todayLog?.readingLessonIds?.length ?? 0,
+                    todayLog?.lessonsRead ?? 0
+                  );
+                  const wordsPracticedToday = Math.max(
+                    wordsToday,
+                    (todayLog?.reviewed ?? 0) + (todayLog?.added ?? 0)
+                  );
+                  const quickStudyDoneToday =
+                    rewardedMissionSet.has(`${todayKey}::quick-study`) ||
+                    recentPointEarnings.some((entry) => {
+                      if (entry.type !== 'quick_study' || !entry.timestamp) return false;
+                      const d = new Date(entry.timestamp);
+                      const y = d.getFullYear();
+                      const m = String(d.getMonth() + 1).padStart(2, '0');
+                      const day = String(d.getDate()).padStart(2, '0');
+                      return `${y}-${m}-${day}` === todayKey;
+                    });
+
+                  const readDone =
+                    lessonsReadToday >= 2 || rewardedMissionSet.has(`${todayKey}::read-lessons`);
+                  const wordsDone =
+                    wordsPracticedToday >= 10 ||
+                    rewardedMissionSet.has(`${todayKey}::practice-words`);
+
+                  const dailyMissions = [
+                    {
+                      id: 'read-lessons',
+                      labelAr: 'قراءة درسين',
+                      labelEn: '2 lessons',
+                      current: readDone ? 2 : Math.min(2, lessonsReadToday),
+                      target: 2,
+                      points: MISSION_READ_2_LESSONS_POINTS,
+                      done: readDone,
+                      icon: BookOpen,
+                    },
+                    {
+                      id: 'practice-words',
+                      labelAr: 'ممارسة 10 كلمات',
+                      labelEn: '10 words',
+                      current: wordsDone ? 10 : Math.min(10, wordsPracticedToday),
+                      target: 10,
+                      points: MISSION_PRACTICE_10_WORDS_POINTS,
+                      done: wordsDone,
+                      icon: Target,
+                    },
+                    {
+                      id: 'quick-study',
+                      labelAr: 'دراسة سريعة',
+                      labelEn: 'Quick Study',
+                      current: quickStudyDoneToday ? 1 : 0,
+                      target: 1,
+                      points: MISSION_QUICK_STUDY_POINTS,
+                      done: quickStudyDoneToday,
+                      icon: Zap,
+                    },
+                  ];
+                  const completedMissionsCount = dailyMissions.filter((m) => m.done).length;
+                  const earnedMissionPointsToday = dailyMissions.reduce(
+                    (sum, m) => sum + (m.done ? m.points : 0),
+                    0
+                  );
+                  const missionProgressPct = Math.round(
+                    (earnedMissionPointsToday / DAILY_MISSIONS_TOTAL_POINTS) * 100
+                  );
+
+                  return (
+                    <div
+                      role="dialog"
+                      aria-label="Achievement Points Balance"
+                      className="animate-popover-in fixed sm:absolute left-3 right-3 sm:left-0 sm:right-auto top-[4.5rem] sm:top-full sm:mt-2 z-50 max-w-[calc(100vw-1.5rem)] sm:w-96 rounded-2xl border border-[#DCE5D3] bg-white p-4 text-[#1F2718] shadow-2xl space-y-3"
+                    >
+                      {/* Header: Total Balance + Today's Mission Points */}
+                      <div className="space-y-2 border-b border-[#EEF2E9] pb-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E8B948]/60 bg-gradient-to-br from-[#FBF3DC] to-[#F5E0A3] text-[#8A610C]">
+                              <Coins className="h-4.5 w-4.5" aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p
+                                dir="rtl"
+                                lang="ar"
+                                className="font-arabic-cairo text-xs font-bold text-[#2D3B22] leading-tight truncate text-right sm:text-left"
+                              >
+                                رصيدي · Points
+                              </p>
+                              <p className="text-[10.5px] font-medium text-[#5A6552] truncate">
+                                مكاسب اليوم: {earnedMissionPointsToday}/{DAILY_MISSIONS_TOTAL_POINTS} pts
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="font-mono text-xl font-bold tabular-nums text-[#1F2718]">
+                              {rewardPoints}
+                            </span>
+                            <span className="ml-1 text-[11px] font-semibold text-[#9A6F14]">pts</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Streak Freeze Status */}
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3 py-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[#2D3B22]">
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#3E522D]" aria-hidden="true" />
+                          <span className="font-arabic-cairo">تجميد السلسلة · Freeze</span>
+                        </span>
+                        <span className="font-mono font-bold tabular-nums text-[#1F2718]">
+                          {streakFreezeCharges}/2
+                        </span>
+                      </div>
+
+                      {/* Concise Daily Missions Summary */}
+                      <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#2D3B22] min-w-0">
+                            <Compass className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                            <span className="font-arabic-cairo truncate">المهام اليومية · Daily Missions</span>
+                          </span>
+                          <span className="font-mono text-[10.5px] font-bold tabular-nums text-[#8A610C] shrink-0">
+                            {completedMissionsCount}/3
+                          </span>
+                        </div>
+
+                        <div className="h-1 w-full overflow-hidden rounded-full bg-[#E5ECE0]">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#3B7A39] transition-all duration-300"
+                            style={{ width: `${missionProgressPct}%` }}
+                          />
+                        </div>
+
+                        <ul className="space-y-1.5 pt-0.5">
+                          {dailyMissions.map((mission) => {
+                            const MissionIcon = mission.icon;
+                            return (
+                              <li
+                                key={mission.id}
+                                className="flex items-center justify-between gap-2 text-[11px]"
+                              >
+                                <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
+                                  {mission.done ? (
+                                    <CheckCircle2
+                                      className="h-3.5 w-3.5 shrink-0 text-[#2F6B2E]"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <MissionIcon
+                                      className="h-3.5 w-3.5 shrink-0 text-[#5A6552]"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span
+                                    dir="rtl"
+                                    lang="ar"
+                                    className={`font-arabic-cairo truncate ${
+                                      mission.done
+                                        ? 'font-semibold text-[#2F6B2E]'
+                                        : 'font-medium text-[#1F2718]'
+                                    }`}
+                                  >
+                                    {mission.labelAr}
+                                  </span>
+                                  <span className="hidden min-[380px]:inline text-[10px] text-[#6B7861] shrink-0">
+                                    · {mission.labelEn}
+                                  </span>
+                                </span>
+                                <span className="inline-flex items-center gap-1.5 shrink-0">
+                                  <span className="font-mono text-[10px] font-semibold tabular-nums text-[#5A6552]">
+                                    {mission.current}/{mission.target}
+                                  </span>
+                                  <span
+                                    className={`rounded-md border px-1.5 py-0.5 text-[9.5px] font-bold whitespace-nowrap ${
+                                      mission.done
+                                        ? 'border-[#B5D4A4] bg-[#F2F8EE] text-[#2F6B2E] font-arabic-cairo'
+                                        : 'border-[#E8B948]/55 bg-[#FBF3DC] text-[#8A610C] font-mono tabular-nums'
+                                    }`}
+                                  >
+                                    {mission.done ? 'مكتملة · Done' : `+${mission.points}`}
+                                  </span>
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+
+                      {/* Bottom Actions Row: Store + Get More */}
+                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPointsPopoverOpen(false);
+                            onOpenRewardsShop();
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2D3B22] px-3 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span className="font-arabic-cairo">المتجر · Store</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPointsPopoverOpen(false);
+                            if (onOpenDailyMissions) {
+                              onOpenDailyMissions();
+                            } else {
+                              onSelectLevels();
+                            }
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-3 py-2 text-xs font-bold text-[#7A560B] hover:bg-[#F5E7BC] transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                          <span className="font-arabic-cairo">الحصول على المزيد · Get More</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
 
             {isAdminUser(currentUser) && onOpenUserManagement && (
               <button

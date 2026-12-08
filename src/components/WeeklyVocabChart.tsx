@@ -16,6 +16,10 @@ export interface DailyStudyLog {
   reviewed: number;
   translated: number;
   wordIds?: string[];
+  lessonsRead?: number;
+  readingLessonIds?: string[];
+  quizCompletedCount?: number;
+  readingMinutes?: number;
 }
 
 interface WeeklyVocabChartProps {
@@ -173,12 +177,12 @@ export function WeeklyVocabChart({
   return (
     <div aria-label="Weekly vocabulary learning progress" className={wrapperClass}>
       {/* Compact Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[#EEF2E9]">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pb-3.5 border-b border-[#EEF2E9]">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8B948]/40">
             <TrendingUp className="h-4 w-4" aria-hidden="true" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h3 className="font-display text-sm font-bold text-[#1F2718] leading-snug">
               Weekly Vocabulary Progress
             </h3>
@@ -191,7 +195,7 @@ export function WeeklyVocabChart({
         <div
           role="group"
           aria-label="Chart metric mode"
-          className="inline-flex items-center gap-0.5 rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] p-0.5 shrink-0"
+          className="flex items-center gap-2 shrink-0 self-start sm:self-auto max-w-full rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] p-0.5"
         >
           <button
             type="button"

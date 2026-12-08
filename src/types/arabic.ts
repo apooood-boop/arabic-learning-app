@@ -1,6 +1,6 @@
 export type ProficiencyLevel = 'beginner' | 'intermediate' | 'advanced';
 
-export type ArabicFontStyle = 'scheherazade' | 'amiri' | 'naskh';
+export type ArabicFontStyle = 'scheherazade' | 'amiri' | 'naskh' | 'heritage';
 
 export type PracticeStatus = 'needs_review' | 'learned';
 
@@ -80,7 +80,7 @@ export interface TranscriptSegment {
 
 export type LessonStatus = 'published' | 'draft';
 
-export type ReaderTheme = 'light' | 'sepia' | 'dark';
+export type ReaderTheme = 'light' | 'sepia' | 'dark' | 'olive';
 
 export interface Lesson {
   id: string;
@@ -245,3 +245,99 @@ export interface StudyNote {
   createdAt: number;
   updatedAt: number;
 }
+
+export type StreakBadgeTier =
+  | 'ember'
+  | 'ribbon'
+  | 'crest'
+  | 'bronze'
+  | 'silver'
+  | 'gold'
+  | 'emerald'
+  | 'crown'
+  | 'diamond';
+
+export interface StreakMilestoneDefinition {
+  target: number;
+  rewardEn: string;
+  rewardAr: string;
+  descriptionEn: string;
+  tier: StreakBadgeTier;
+}
+
+export interface UnlockedStreakBadge {
+  target: number;
+  rewardEn: string;
+  rewardAr: string;
+  tier: StreakBadgeTier;
+  unlockedAtDate: string; // Local YYYY-MM-DD
+  unlockedAtTs: number;
+}
+
+export type RewardCategory =
+  | 'streak_protection'
+  | 'reader_font'
+  | 'reader_theme'
+  | 'achievement_badge';
+
+export interface RewardShopItem {
+  id: string;
+  category: RewardCategory;
+  titleAr: string;
+  titleEn: string;
+  descriptionAr: string;
+  descriptionEn: string;
+  price: number;
+  consumable?: boolean;
+  maxStack?: number;
+  fontValue?: ArabicFontStyle;
+  themeValue?: ReaderTheme;
+  previewSampleAr?: string;
+}
+
+export interface StreakFreezeUsageNotice {
+  dateKey: string;
+  missedDateKey: string;
+  streakPreserved: number;
+}
+
+export interface StreakFreezeState {
+  charges: number;
+  awarded30DayTargets: number[];
+  protectedDates: string[];
+  lastUsedNotice: StreakFreezeUsageNotice | null;
+}
+
+export type PointEarningActionType =
+  | 'word_mastered'
+  | 'lesson_completed'
+  | 'daily_goal'
+  | 'daily_mission'
+  | 'streak_milestone'
+  | 'quick_study'
+  | 'opening_balance';
+
+export interface PointEarningEntry {
+  id: string;
+  type: PointEarningActionType;
+  points: number;
+  labelAr: string;
+  labelEn: string;
+  timestamp: number;
+}
+
+export interface RewardsWalletState {
+  balance: number;
+  totalEarned: number;
+  openingBalanceGranted: boolean;
+  openingBalanceAmount: number;
+  ownedItemIds: string[];
+  equippedShopBadgeId: string | null;
+  rewardedGoalDates: string[];
+  rewardedLearnedCardIds: string[];
+  rewardedLessonIds: string[];
+  rewardedMilestones: number[];
+  rewardedMissionKeys?: string[];
+  recentEarnings?: PointEarningEntry[];
+}
+

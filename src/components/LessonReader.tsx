@@ -4,7 +4,9 @@ import {
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
+  Crown,
   Loader2,
+  Lock,
   Minus,
   Moon,
   NotebookPen,
@@ -21,6 +23,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  ArabicFontStyle,
   Lesson,
   LessonQuizQuestion,
   NoteContextTag,
@@ -70,6 +73,9 @@ interface LessonReaderProps {
   onOpenNotes?: (context?: NoteContextTag) => void;
   canEditLesson?: boolean;
   onEditLesson?: (lesson: Lesson) => void;
+  unlockedFonts?: ArabicFontStyle[];
+  unlockedThemes?: ReaderTheme[];
+  onOpenRewardsShop?: () => void;
 }
 
 interface ReaderThemeStyles {
@@ -301,6 +307,64 @@ const READER_THEME_PALETTES: Record<ReaderTheme, ReaderThemeStyles> = {
     quizExplanationBold: 'text-[#FACC15]',
     quizSummaryTitle: 'text-[#FACC15]',
   },
+  olive: {
+    article: 'border-[#4A5E37] bg-[#1F2A17]',
+    banner: 'border-[#4A5E37] bg-gradient-to-br from-[#28361E] via-[#202C18] to-[#1A2413]',
+    titleAr: 'text-[#FACC15]',
+    titleEn: 'text-[#FAFBF8]',
+    description: 'text-[#D4DEC9]',
+    toolbar: 'border-[#435632] bg-[#25331B]',
+    toolbarBtn: 'border-[#50663C] bg-[#2C3C20] text-[#FAFBF8] hover:bg-[#364A28] hover:border-[#E8B948]',
+    toolbarBtnActive: 'bg-[#E8B948] text-[#1A2413] shadow-xs ring-4 ring-[#E8B948]/25',
+    toolbarGroup: 'border-[#50663C] bg-[#2C3C20]',
+    toolbarGroupIdle: 'text-[#D4DEC9] hover:text-white',
+    toolbarGroupActive: 'bg-[#E8B948] text-[#1A2413]',
+    fontSizeText: 'text-[#FAFBF8]',
+    fontSizeBtn: 'text-[#D4DEC9] hover:bg-[#3A4E2A] hover:text-white',
+    canvasEmpty: 'border-[#4A5E37] bg-[#25331B] text-[#D4DEC9]',
+    hintText: 'text-[#C4D1B7]',
+    videoSyncBadge: 'border-[#50663C] bg-[#2C3C20] text-[#FACC15]',
+    legendReviewText: 'text-[#FDE047]',
+    legendReviewDot: 'bg-[#E8B948]',
+    legendLearnedText: 'text-[#CBE4B1]',
+    legendLearnedDot: 'bg-[#94B876]',
+    prose: 'text-[#F6F8F2]',
+    videoSegActive:
+      'border-r-4 border-[#E8B948] bg-gradient-to-l from-[#3D3518]/80 via-[#25331B] to-[#2C3C20]/90 px-4 py-3.5 shadow-2xs ring-1 ring-[#E8B948]/45',
+    videoSegIdle:
+      'border-r-2 border-[#435632] px-4 py-2 hover:border-[#6A8350] hover:bg-[#23301A]',
+    videoSegBtnActive: 'bg-[#E8B948] text-[#1A2413] shadow-2xs',
+    videoSegBtnIdle:
+      'border border-[#50663C] bg-[#2C3C20] text-[#FAFBF8] hover:border-[#E8B948] hover:bg-[#384C29] hover:text-[#FACC15]',
+    activeSentence: 'bg-[#314124] ring-1 ring-[#E8B948]/75 px-2 py-0.5',
+    wordHover: 'hover:bg-[#364827] hover:text-[#FEF08A]',
+    wordKaraoke: 'bg-[#FACC15] text-[#1A2413] shadow-sm ring-2 ring-[#FEF08A] scale-[1.03]',
+    wordSelected: 'bg-[#465C33] text-[#FEF08A] ring-2 ring-[#E8B948]/85',
+    wordVideoSpoken: 'bg-[#2E3F22] text-[#DCE5D3] hover:bg-[#394D2B] hover:text-[#FACC15]',
+    wordLearned:
+      'bg-[#2C4020] text-[#D9ECC5] underline decoration-[#94B876]/75 decoration-dotted underline-offset-[10px] hover:bg-[#374F28]',
+    wordReview:
+      'bg-[#413414] text-[#FDE68A] underline decoration-[#E8B948]/85 decoration-dotted underline-offset-[10px] hover:bg-[#504019]',
+    completionBar: 'border-[#435632]',
+    completedBadge: 'border-[#50663C] bg-[#2C3C20] text-[#D9ECC5]',
+    completedSub: 'text-[#C4D1B7]',
+    quizSection: 'border-[#4A5E37] bg-gradient-to-br from-[#25331B] via-[#1F2A17] to-[#2B3B20]',
+    quizIconBox: 'bg-[#413414] text-[#FACC15] border-[#E8B948]/45',
+    quizHeadingEn: 'text-[#FAFBF8]',
+    quizHeadingAr: 'text-[#FACC15]',
+    quizCard: 'border-[#4A5E37] bg-[#25331B]',
+    quizQuestionNum: 'text-[#FACC15]',
+    quizCorrectText: 'text-[#CBE4B1]',
+    quizQuestionAr: 'text-[#FAFBF8]',
+    quizQuestionEn: 'text-[#DCE5D3]',
+    quizOptionIdle: 'border-[#50663C] bg-[#2C3C20] text-[#F6F8F2] hover:border-[#E8B948] hover:bg-[#364A28]',
+    quizOptionCorrect: 'border-[#94B876] bg-[#2C4020] text-[#E2F4CF] font-semibold',
+    quizOptionWrong: 'border-[#EA580C] bg-[#442317] text-[#FED7AA]',
+    quizOptionDim: 'border-[#435632] bg-[#212D19] text-[#9EAD90] opacity-75',
+    quizExplanation: 'bg-[#1B2514] border-[#4A5E37] text-[#DCE5D3]',
+    quizExplanationBold: 'text-[#FACC15]',
+    quizSummaryTitle: 'text-[#FACC15]',
+  },
 };
 
 interface SentenceWordRange {
@@ -399,6 +463,9 @@ export function LessonReader({
   onOpenNotes,
   canEditLesson = false,
   onEditLesson,
+  unlockedFonts,
+  unlockedThemes,
+  onOpenRewardsShop,
 }: LessonReaderProps) {
   const activeReadingTheme = normalizeReadingTheme(preferences.readingTheme);
   const themeStyles = READER_THEME_PALETTES[activeReadingTheme];
@@ -1289,39 +1356,50 @@ export function LessonReader({
               aria-label="Arabic textbook font family"
               className={`inline-flex max-w-full flex-wrap rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
             >
-              <button
-                type="button"
-                onClick={() => onUpdatePreferences({ ...preferences, fontStyle: 'scheherazade' })}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  preferences.fontStyle === 'scheherazade' || (preferences.fontStyle as string) === 'cairo'
-                    ? themeStyles.toolbarGroupActive
-                    : themeStyles.toolbarGroupIdle
-                }`}
-              >
-                Scheherazade New
-              </button>
-              <button
-                type="button"
-                onClick={() => onUpdatePreferences({ ...preferences, fontStyle: 'amiri' })}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  preferences.fontStyle === 'amiri'
-                    ? themeStyles.toolbarGroupActive
-                    : themeStyles.toolbarGroupIdle
-                }`}
-              >
-                Amiri
-              </button>
-              <button
-                type="button"
-                onClick={() => onUpdatePreferences({ ...preferences, fontStyle: 'naskh' })}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  preferences.fontStyle === 'naskh'
-                    ? themeStyles.toolbarGroupActive
-                    : themeStyles.toolbarGroupIdle
-                }`}
-              >
-                Noto Naskh
-              </button>
+              {(
+                [
+                  { value: 'scheherazade', label: 'Scheherazade New' },
+                  { value: 'naskh', label: 'Modern Naskh' },
+                  { value: 'amiri', label: 'Classic Amiri' },
+                  { value: 'heritage', label: 'Heritage Literary' },
+                ] as const
+              ).map((fontOpt) => {
+                const isSelected =
+                  preferences.fontStyle === fontOpt.value ||
+                  (fontOpt.value === 'scheherazade' &&
+                    (preferences.fontStyle as string) === 'cairo');
+                const isLocked =
+                  Boolean(unlockedFonts) && !unlockedFonts?.includes(fontOpt.value);
+
+                return (
+                  <button
+                    key={fontOpt.value}
+                    type="button"
+                    title={
+                      isLocked
+                        ? `${fontOpt.label} — Unlock in Rewards Shop`
+                        : fontOpt.label
+                    }
+                    onClick={() => {
+                      if (isLocked) {
+                        onOpenRewardsShop?.();
+                        return;
+                      }
+                      onUpdatePreferences({ ...preferences, fontStyle: fontOpt.value });
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      isSelected
+                        ? themeStyles.toolbarGroupActive
+                        : isLocked
+                        ? `${themeStyles.toolbarGroupIdle} opacity-75`
+                        : themeStyles.toolbarGroupIdle
+                    }`}
+                  >
+                    {isLocked && <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />}
+                    <span>{fontOpt.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             <div className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 ${themeStyles.toolbarGroup}`}>
@@ -1358,7 +1436,7 @@ export function LessonReader({
               </button>
             </div>
 
-            {/* Reader Theme Selector: Light / Sepia / Dark */}
+            {/* Reader Theme Selector: Light / Sepia / Dark / Royal Olive */}
             <div
               role="group"
               aria-label="Reading theme mode"
@@ -1367,31 +1445,48 @@ export function LessonReader({
               {(
                 [
                   { value: 'light', label: 'Light', ar: 'نهاري', icon: Sun },
-                  { value: 'sepia', label: 'Sepia', ar: 'دافئ', icon: BookOpen },
-                  { value: 'dark', label: 'Dark', ar: 'ليلي', icon: Moon },
+                  { value: 'sepia', label: 'Warm Cream', ar: 'كريمي', icon: BookOpen },
+                  { value: 'dark', label: 'Calm Night', ar: 'ليلي', icon: Moon },
+                  { value: 'olive', label: 'Royal Olive', ar: 'زيتوني', icon: Crown },
                 ] as const
               ).map((opt) => {
                 const Icon = opt.icon;
                 const isSelected = activeReadingTheme === opt.value;
+                const isLocked =
+                  Boolean(unlockedThemes) && !unlockedThemes?.includes(opt.value);
                 return (
                   <button
                     key={opt.value}
                     type="button"
                     aria-pressed={isSelected}
-                    title={`${opt.label} · ${opt.ar}`}
-                    onClick={() =>
+                    title={
+                      isLocked
+                        ? `${opt.label} · ${opt.ar} — Unlock in Rewards Shop`
+                        : `${opt.label} · ${opt.ar}`
+                    }
+                    onClick={() => {
+                      if (isLocked) {
+                        onOpenRewardsShop?.();
+                        return;
+                      }
                       onUpdatePreferences({
                         ...preferences,
                         readingTheme: opt.value,
-                      })
-                    }
+                      });
+                    }}
                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       isSelected
                         ? themeStyles.toolbarGroupActive
+                        : isLocked
+                        ? `${themeStyles.toolbarGroupIdle} opacity-75`
                         : themeStyles.toolbarGroupIdle
                     }`}
                   >
-                    <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    {isLocked ? (
+                      <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    )}
                     <span>{opt.ar} · {opt.label}</span>
                   </button>
                 );

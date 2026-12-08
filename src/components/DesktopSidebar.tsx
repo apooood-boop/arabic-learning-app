@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   Bell,
   BookOpen,
   ChevronRight,
+  Coins,
   GraduationCap,
   Headphones,
   History,
@@ -44,11 +46,15 @@ export interface DesktopSidebarProps {
   historyCount: number;
   notesCount: number;
   onOpenNotes: () => void;
+  badgesCount?: number;
+  onOpenBadges?: () => void;
   canAddContent: boolean;
   onOpenAddLesson: () => void;
   isAdmin: boolean;
   onOpenUserManagement?: () => void;
   isViewingLesson?: boolean;
+  rewardPoints?: number;
+  onOpenRewardsShop?: () => void;
 }
 
 export function DesktopSidebar({
@@ -66,9 +72,13 @@ export function DesktopSidebar({
   historyCount,
   notesCount,
   onOpenNotes,
+  badgesCount = 0,
+  onOpenBadges,
   canAddContent,
   onOpenAddLesson,
   isViewingLesson = false,
+  rewardPoints = 0,
+  onOpenRewardsShop,
 }: DesktopSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useLocalStorage<boolean>(
     SIDEBAR_COLLAPSED_STORAGE_KEY,
@@ -597,6 +607,78 @@ export function DesktopSidebar({
             </span>
           )}
         </button>
+
+        {/* Streak Badges */}
+        {onOpenBadges && (
+          <button
+            type="button"
+            onClick={onOpenBadges}
+            title={`الأوسمة · Streak Badges${badgesCount > 0 ? ` (${badgesCount})` : ''}`}
+            className={`group relative flex w-full items-center rounded-xl transition-all cursor-pointer text-[#2D3B22] hover:bg-[#E7EDE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${
+              isCollapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-2.5 px-3 py-2.5'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Award className="h-4.5 w-4.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+              {!isCollapsed && (
+                <span className="flex flex-col items-start min-w-0">
+                  <span
+                    dir="rtl"
+                    lang="ar"
+                    className="font-arabic-cairo text-[13px] font-bold leading-tight text-[#1F2718] truncate"
+                  >
+                    الأوسمة
+                  </span>
+                  <span className="text-[10px] leading-tight text-[#5A6552] truncate">
+                    Streak Badges
+                  </span>
+                </span>
+              )}
+            </span>
+
+            {!isCollapsed && badgesCount > 0 && (
+              <span className="rounded-md border border-[#E5CE8F] bg-[#FBF3DC] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#7A5B10]">
+                {badgesCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {/* Rewards Shop */}
+        {onOpenRewardsShop && (
+          <button
+            type="button"
+            onClick={onOpenRewardsShop}
+            title={`متجر المكافآت · Rewards (${rewardPoints} pts)`}
+            className={`group relative flex w-full items-center rounded-xl transition-all cursor-pointer text-[#2D3B22] hover:bg-[#FBF3DC]/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${
+              isCollapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-2.5 px-3 py-2.5'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Coins className="h-4.5 w-4.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+              {!isCollapsed && (
+                <span className="flex flex-col items-start min-w-0">
+                  <span
+                    dir="rtl"
+                    lang="ar"
+                    className="font-arabic-cairo text-[13px] font-bold leading-tight text-[#1F2718] truncate"
+                  >
+                    متجر المكافآت
+                  </span>
+                  <span className="text-[10px] leading-tight text-[#5A6552] truncate">
+                    Rewards Shop
+                  </span>
+                </span>
+              )}
+            </span>
+
+            {!isCollapsed && (
+              <span className="rounded-md border border-[#E5CE8F] bg-[#FBF3DC] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#7A5B10]">
+                {rewardPoints}
+              </span>
+            )}
+          </button>
+        )}
       </nav>
 
       {/* Bottom Compact Utility Action */}

@@ -10,6 +10,7 @@ export const READER_THEME_OPTIONS: ReadonlyArray<{
   { value: 'light', labelEn: 'Light', labelAr: 'نهاري' },
   { value: 'sepia', labelEn: 'Sepia', labelAr: 'دافئ' },
   { value: 'dark', labelEn: 'Dark', labelAr: 'ليلي' },
+  { value: 'olive', labelEn: 'Royal Olive', labelAr: 'زيتوني ملكي' },
 ];
 
 export function normalizeReadingTheme(raw?: unknown): ReaderTheme {
@@ -17,6 +18,7 @@ export function normalizeReadingTheme(raw?: unknown): ReaderTheme {
   const normalized = raw.trim().toLowerCase();
   if (normalized === 'sepia') return 'sepia';
   if (normalized === 'dark') return 'dark';
+  if (normalized === 'olive') return 'olive';
   return 'light';
 }
 
@@ -26,7 +28,12 @@ export function readStoredReadingTheme(): ReaderTheme | null {
     const raw = window.localStorage.getItem(READING_THEME_STORAGE_KEY);
     if (!raw) return null;
     const normalized = raw.trim().toLowerCase();
-    if (normalized === 'light' || normalized === 'sepia' || normalized === 'dark') {
+    if (
+      normalized === 'light' ||
+      normalized === 'sepia' ||
+      normalized === 'dark' ||
+      normalized === 'olive'
+    ) {
       return normalized;
     }
     return null;

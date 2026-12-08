@@ -4,9 +4,12 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  Bell,
   BookOpen,
   CheckCircle2,
   Clock,
+  Coins,
+  Compass,
   Flame,
   GraduationCap,
   History,
@@ -15,14 +18,20 @@ import {
   NotebookPen,
   Pencil,
   Plus,
+  ShieldCheck,
+  Sparkles,
   Trash2,
   Video,
   Volume2,
   X,
   Zap,
 } from 'lucide-react';
+import { ActivityCalendar7Days } from './components/ActivityCalendar7Days';
 import { AddLessonModal } from './components/AddLessonModal';
 import { AuthModal } from './components/AuthModal';
+import { BadgesDrawer } from './components/BadgesDrawer';
+import { computeWordsToday } from './components/DailyGoalCard';
+import { DailyMissionsModal } from './components/DailyMissionsModal';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { EditLessonModal, type EditLessonSaveResult } from './components/EditLessonModal';
 import { ExamsView } from './components/ExamsView';
@@ -35,12 +44,14 @@ import { NotesDrawer, type SaveNoteResult } from './components/NotesDrawer';
 import { PracticeScope } from './components/PracticeMode';
 import { isCardDueForQuickStudy, QuickStudyModal } from './components/QuickStudyModal';
 import { ReadingHistoryView } from './components/ReadingHistoryView';
+import { RewardsShopModal } from './components/RewardsShopModal';
 import { stopAllAppAudio } from './utils/audioManager';
 import {
   normalizeSpeechRate,
   SPEECH_RATE_STORAGE_KEY,
   type SpeechSpeedValue,
 } from './components/SpeechSpeedControl';
+import { StreakConfettiCanvas } from './components/StreakConfettiCanvas';
 import { UserManagementModal } from './components/UserManagementModal';
 import { VocabularyView } from './components/VocabularyView';
 import { DailyStudyLog, WeeklyVocabChart } from './components/WeeklyVocabChart';
@@ -51,20 +62,53 @@ import {
 } from './components/WordContextMenu';
 import { buildResilientWordAnalysis, lookupFallbackWord } from './data/fallbackLexicon';
 import { SAMPLE_LESSONS } from './data/lessons';
+import {
+  appendPointEarningEntries,
+  computeOpeningBalanceFromProgress,
+  DAILY_GOAL_POINTS,
+  DEFAULT_REWARDS_WALLET,
+  DEFAULT_STREAK_FREEZE_STATE,
+  FREE_BASELINE_FONT,
+  FREE_BASELINE_THEME,
+  getShopItemForFont,
+  getShopItemForTheme,
+  LEARNED_WORD_POINTS,
+  LESSON_COMPLETED_POINTS,
+  MAX_STREAK_FREEZE_CHARGES,
+  MILESTONE_POINTS_BONUS,
+  MISSION_PRACTICE_10_WORDS_POINTS,
+  MISSION_QUICK_STUDY_POINTS,
+  MISSION_READ_2_LESSONS_POINTS,
+  QUICK_STUDY_SESSION_POINTS,
+  REWARDS_SHOP_CATALOG,
+} from './data/rewardsCatalog';
+import {
+  getMilestoneForTarget,
+  parseLocalDateKeyToTs,
+  shiftLocalDateKey,
+  STREAK_MILESTONES,
+} from './data/streakMilestones';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import {
   ActiveTab,
+  ArabicFontStyle,
   AuthUser,
   Lesson,
   NoteContextTag,
+  PointEarningEntry,
   PracticeStatus,
   ProficiencyLevel,
   ReaderPreferences,
+  ReaderTheme,
   ReadingHistoryItem,
+  RewardShopItem,
+  RewardsWalletState,
   SentencePair,
   SrsRating,
+  StreakFreezeState,
   StudyNote,
   StudyStreak,
+  UnlockedStreakBadge,
   VocabCard,
   WordAnalysis,
 } from './types/arabic';
@@ -553,6 +597,25 @@ export default function App() {
     `qalam_study_streak_v2::${sessionScope}`,
     { count: 0, lastActivityDate: null }
   );
+  const [celebratedMilestone, setCelebratedMilestone] = useLocalStorage<{
+    target: number;
+    date: string;
+  } | null>(`qalam_streak_milestone_celebrated_v1::${sessionScope}`, null);
+  const [unlockedBadges, setUnlockedBadges] = useLocalStorage<UnlockedStreakBadge[]>(
+    `qalam_streak_badges_v1::${sessionScope}`,
+    []
+  );
+  const [confettiPlayedMilestone, setConfettiPlayedMilestone] = useLocalStorage<{
+    target: number;
+    date: string;
+  } | null>(`qalam_streak_confetti_played_v1::${sessionScope}`, null);
+  const [streakConfettiKey, setStreakConfettiKey] = useState(0);
+  const streakConfettiCounterRef = useRef(0);
+  const [streakUnlockToast, setStreakUnlockToast] = useState<{
+    target: number;
+    rewardEn: string;
+    rewardAr: string;
+  } | null>(null);
   // Daily vocabulary learning logs for weekly progress chart per user session
   const [dailyLogs, setDailyLogs] = useLocalStorage<Record<string, DailyStudyLog>>(
     `qalam_daily_study_logs_v2::${sessionScope}`,
@@ -567,6 +630,21 @@ export default function App() {
     `qalam_study_notes_v2::${sessionScope}`,
     []
   );
+  const [streakFreezeState, setStreakFreezeState] = useLocalStorage<StreakFreezeState>(
+    `qalam_streak_freezes_v1::${sessionScope}`,
+    DEFAULT_STREAK_FREEZE_STATE
+  );
+  const [rewardsWallet, setRewardsWallet] = useLocalStorage<RewardsWalletState>(
+    `qalam_rewards_wallet_v1::${sessionScope}`,
+    DEFAULT_REWARDS_WALLET
+  );
+  const [eveningReminderMuted, setEveningReminderMuted] = useLocalStorage<boolean>(
+    `qalam_evening_reminder_muted_v1::${sessionScope}`,
+    false
+  );
+  const [eveningReminderDismissedDate, setEveningReminderDismissedDate] = useLocalStorage<
+    string | null
+  >(`qalam_evening_reminder_dismissed_v1::${sessionScope}`, null);
 
   const [activeLessonId, setActiveLessonId] = useState<string | null>(
     initialNavRef.current.route.lessonId
@@ -579,11 +657,21 @@ export default function App() {
   const [editingLesson, setEditingLesson] = useState<Lesson | null>(null);
   const [isQuickStudyOpen, setIsQuickStudyOpen] = useState(false);
   const [isNotesOpen, setIsNotesOpen] = useState(false);
+  const [isBadgesOpen, setIsBadgesOpen] = useState(false);
+  const [isRewardsShopOpen, setIsRewardsShopOpen] = useState(false);
+  const [isDailyMissionsOpen, setIsDailyMissionsOpen] = useState(false);
   const [isUserManagementOpen, setIsUserManagementOpen] = useState(false);
   const [notesContext, setNotesContext] = useState<NoteContextTag | null>(null);
   const [apiNotice, setApiNotice] = useState<string | null>(null);
   const [audioToast, setAudioToast] = useState<string | null>(null);
   const [lessonToast, setLessonToast] = useState<{ ok: boolean; message: string } | null>(null);
+  const [pointsToast, setPointsToast] = useState<{
+    points: number;
+    labelAr: string;
+    labelEn: string;
+  } | null>(null);
+  const [freezeNoticeDismissedDate, setFreezeNoticeDismissedDate] = useState<string | null>(null);
+  const [isAfter8Pm, setIsAfter8Pm] = useState<boolean>(() => new Date().getHours() >= 20);
   const [vocabDeleteError, setVocabDeleteError] = useState<string | null>(null);
   const [vocabToast, setVocabToast] = useState<{
     wordAr: string;
@@ -1600,6 +1688,100 @@ export default function App() {
 
   const todayKey = getLocalDateKey();
   const yesterdayKey = getYesterdayDateKey();
+  const twoDaysAgoKey = shiftLocalDateKey(todayKey, -2);
+
+  const wordsToday = useMemo(
+    () => computeWordsToday(vocabCards, dailyLogs[todayKey], todayKey),
+    [vocabCards, dailyLogs, todayKey]
+  );
+  const safeDailyGoal = Math.max(1, Math.min(50, dailyWordGoal));
+  const isDailyGoalReached = wordsToday >= safeDailyGoal;
+
+  const dailyMissionsStatus = useMemo(() => {
+    const todayLogEntry = dailyLogs[todayKey];
+    const lessonsReadToday = Math.max(
+      todayLogEntry?.readingLessonIds?.length ?? 0,
+      todayLogEntry?.lessonsRead ?? 0
+    );
+    const wordsPracticedToday = Math.max(
+      wordsToday,
+      (todayLogEntry?.reviewed ?? 0) + (todayLogEntry?.added ?? 0)
+    );
+    const rewardedMissionSet = new Set(rewardsWallet.rewardedMissionKeys ?? []);
+    const quickStudyDoneToday =
+      rewardedMissionSet.has(`${todayKey}::quick-study`) ||
+      (rewardsWallet.recentEarnings ?? []).some((entry) => {
+        if (entry.type !== 'quick_study' || !entry.timestamp) return false;
+        return getLocalDateKey(new Date(entry.timestamp)) === todayKey;
+      });
+    const readMissionDone =
+      lessonsReadToday >= 2 || rewardedMissionSet.has(`${todayKey}::read-lessons`);
+    const wordsMissionDone =
+      wordsPracticedToday >= 10 || rewardedMissionSet.has(`${todayKey}::practice-words`);
+    const completedCount =
+      (readMissionDone ? 1 : 0) +
+      (wordsMissionDone ? 1 : 0) +
+      (quickStudyDoneToday ? 1 : 0);
+
+    return {
+      lessonsReadToday,
+      wordsPracticedToday,
+      quickStudyDoneToday,
+      readMissionDone,
+      wordsMissionDone,
+      completedCount,
+    };
+  }, [
+    dailyLogs,
+    todayKey,
+    wordsToday,
+    rewardsWallet.rewardedMissionKeys,
+    rewardsWallet.recentEarnings,
+  ]);
+
+  // Automatic Streak Freeze protection when user missed 1 day and has >=1 freeze charge
+  useEffect(() => {
+    if (!currentUser) return;
+    if (
+      studyStreak.count > 0 &&
+      studyStreak.lastActivityDate === twoDaysAgoKey &&
+      streakFreezeState.charges > 0 &&
+      !streakFreezeState.protectedDates.includes(yesterdayKey)
+    ) {
+      const preservedCount = studyStreak.count;
+      setStreakFreezeState((prev) => {
+        if (prev.charges <= 0 || prev.protectedDates.includes(yesterdayKey)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          charges: Math.max(0, prev.charges - 1),
+          protectedDates: [...prev.protectedDates, yesterdayKey].slice(-30),
+          lastUsedNotice: {
+            dateKey: todayKey,
+            missedDateKey: yesterdayKey,
+            streakPreserved: preservedCount,
+          },
+        };
+      });
+      setStudyStreak((prev) =>
+        prev.lastActivityDate === twoDaysAgoKey && prev.count > 0
+          ? { count: prev.count, lastActivityDate: yesterdayKey }
+          : prev
+      );
+    }
+  }, [
+    currentUser,
+    studyStreak.count,
+    studyStreak.lastActivityDate,
+    twoDaysAgoKey,
+    yesterdayKey,
+    todayKey,
+    streakFreezeState.charges,
+    streakFreezeState.protectedDates,
+    setStreakFreezeState,
+    setStudyStreak,
+  ]);
 
   const effectiveStreakCount = useMemo(() => {
     if (!studyStreak.lastActivityDate) return 0;
@@ -1614,6 +1796,211 @@ export default function App() {
 
   const studiedToday = studyStreak.lastActivityDate === todayKey && effectiveStreakCount > 0;
 
+  // Grant 1 free Streak Freeze upon completing a 30-day streak (capped at max 2 charges)
+  useEffect(() => {
+    if (!currentUser || effectiveStreakCount < 30) return;
+    const cycleTarget = 30;
+    if (streakFreezeState.awarded30DayTargets.includes(cycleTarget)) return;
+
+    setStreakFreezeState((prev) => {
+      if (prev.awarded30DayTargets.includes(cycleTarget)) return prev;
+      return {
+        ...prev,
+        charges: Math.min(MAX_STREAK_FREEZE_CHARGES, prev.charges + 1),
+        awarded30DayTargets: [...prev.awarded30DayTargets, cycleTarget],
+      };
+    });
+  }, [
+    currentUser,
+    effectiveStreakCount,
+    streakFreezeState.awarded30DayTargets,
+    setStreakFreezeState,
+  ]);
+
+  const showPointsEarnedToast = useCallback(
+    (points: number, labelAr: string, labelEn: string) => {
+      if (points <= 0) return;
+      setPointsToast({ points, labelAr, labelEn });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!pointsToast) return;
+    const timer = window.setTimeout(() => setPointsToast(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [pointsToast]);
+
+  const streakMilestoneInfo = useMemo(() => {
+    let prevTarget = 0;
+    let nextTarget = STREAK_MILESTONES[0].target;
+    let rewardEn = STREAK_MILESTONES[0].rewardEn;
+    let rewardAr = STREAK_MILESTONES[0].rewardAr;
+
+    const matchIdx = STREAK_MILESTONES.findIndex((m) => m.target > effectiveStreakCount);
+    if (matchIdx >= 0) {
+      prevTarget = matchIdx > 0 ? STREAK_MILESTONES[matchIdx - 1].target : 0;
+      nextTarget = STREAK_MILESTONES[matchIdx].target;
+      rewardEn = STREAK_MILESTONES[matchIdx].rewardEn;
+      rewardAr = STREAK_MILESTONES[matchIdx].rewardAr;
+    } else {
+      prevTarget = Math.max(365, Math.floor(effectiveStreakCount / 100) * 100);
+      nextTarget = Math.ceil((effectiveStreakCount + 1) / 100) * 100;
+      if (nextTarget <= prevTarget) nextTarget = prevTarget + 100;
+      const diamond = getMilestoneForTarget(nextTarget);
+      rewardEn = diamond.rewardEn;
+      rewardAr = diamond.rewardAr;
+    }
+
+    const exactBase = STREAK_MILESTONES.find((m) => m.target === effectiveStreakCount);
+    const exactUnlocked = exactBase
+      ? exactBase
+      : effectiveStreakCount >= 400 && effectiveStreakCount % 100 === 0
+      ? getMilestoneForTarget(effectiveStreakCount)
+      : null;
+
+    let latestEarned: { target: number; rewardEn: string; rewardAr: string } | null = null;
+    if (effectiveStreakCount >= 400) {
+      latestEarned = getMilestoneForTarget(Math.floor(effectiveStreakCount / 100) * 100);
+    } else {
+      for (let i = STREAK_MILESTONES.length - 1; i >= 0; i -= 1) {
+        if (effectiveStreakCount >= STREAK_MILESTONES[i].target) {
+          latestEarned = STREAK_MILESTONES[i];
+          break;
+        }
+      }
+    }
+
+    const daysLeft = Math.max(1, nextTarget - effectiveStreakCount);
+    const span = Math.max(1, nextTarget - prevTarget);
+    const progressPct = Math.min(
+      100,
+      Math.max(0, Math.round(((effectiveStreakCount - prevTarget) / span) * 100))
+    );
+
+    return {
+      target: nextTarget,
+      daysLeft,
+      progressPct,
+      rewardEn,
+      rewardAr,
+      exactUnlocked,
+      latestEarned,
+    };
+  }, [effectiveStreakCount]);
+
+  // Persist every reached streak milestone with its achievement date
+  useEffect(() => {
+    if (effectiveStreakCount <= 0) return;
+
+    const reachedTargets = STREAK_MILESTONES.filter(
+      (m) => m.target <= effectiveStreakCount
+    ).map((m) => m.target);
+
+    if (effectiveStreakCount >= 400) {
+      const maxCentury = Math.floor(effectiveStreakCount / 100) * 100;
+      for (let t = 400; t <= maxCentury; t += 100) {
+        reachedTargets.push(t);
+      }
+    }
+
+    if (reachedTargets.length === 0) return;
+
+    const anchorDate = studyStreak.lastActivityDate || todayKey;
+
+    setUnlockedBadges((prev) => {
+      const existingTargets = new Set(prev.map((b) => b.target));
+      const missingTargets = reachedTargets.filter((t) => !existingTargets.has(t));
+      if (missingTargets.length === 0) return prev;
+
+      const additions: UnlockedStreakBadge[] = missingTargets.map((target) => {
+        const def = getMilestoneForTarget(target);
+        const daysAgo = Math.max(0, effectiveStreakCount - target);
+        const unlockedAtDate =
+          daysAgo === 0 ? anchorDate : shiftLocalDateKey(anchorDate, -daysAgo);
+        const unlockedAtTs =
+          daysAgo === 0 && unlockedAtDate === todayKey
+            ? Date.now()
+            : parseLocalDateKeyToTs(unlockedAtDate);
+
+        return {
+          target: def.target,
+          rewardEn: def.rewardEn,
+          rewardAr: def.rewardAr,
+          tier: def.tier,
+          unlockedAtDate,
+          unlockedAtTs,
+        };
+      });
+
+      return [...prev, ...additions].sort((a, b) => a.target - b.target);
+    });
+  }, [effectiveStreakCount, studyStreak.lastActivityDate, todayKey, setUnlockedBadges]);
+
+  const activeMilestoneUnlock = useMemo(() => {
+    if (!studiedToday || !streakMilestoneInfo.exactUnlocked) return null;
+    if (
+      celebratedMilestone &&
+      celebratedMilestone.target === streakMilestoneInfo.exactUnlocked.target
+    ) {
+      return null;
+    }
+    return streakMilestoneInfo.exactUnlocked;
+  }, [studiedToday, streakMilestoneInfo.exactUnlocked, celebratedMilestone]);
+
+  const dismissMilestoneUnlock = useCallback(() => {
+    const targetToDismiss =
+      activeMilestoneUnlock?.target ??
+      streakUnlockToast?.target ??
+      streakMilestoneInfo.exactUnlocked?.target;
+    if (targetToDismiss) {
+      setCelebratedMilestone({ target: targetToDismiss, date: todayKey });
+    }
+    setStreakUnlockToast(null);
+  }, [
+    activeMilestoneUnlock,
+    streakUnlockToast,
+    streakMilestoneInfo.exactUnlocked,
+    setCelebratedMilestone,
+    todayKey,
+  ]);
+
+  const prevEffectiveStreakRef = useRef<number>(effectiveStreakCount);
+  const streakSyncInitRef = useRef(false);
+
+  useEffect(() => {
+    if (!streakSyncInitRef.current) {
+      streakSyncInitRef.current = true;
+      prevEffectiveStreakRef.current = effectiveStreakCount;
+      return;
+    }
+
+    const prevCount = prevEffectiveStreakRef.current;
+    prevEffectiveStreakRef.current = effectiveStreakCount;
+
+    if (
+      effectiveStreakCount > prevCount &&
+      studiedToday &&
+      streakMilestoneInfo.exactUnlocked &&
+      celebratedMilestone?.target !== streakMilestoneInfo.exactUnlocked.target
+    ) {
+      setStreakUnlockToast(streakMilestoneInfo.exactUnlocked);
+    }
+  }, [
+    effectiveStreakCount,
+    studiedToday,
+    streakMilestoneInfo.exactUnlocked,
+    celebratedMilestone,
+  ]);
+
+  useEffect(() => {
+    if (!streakUnlockToast) return;
+    const timer = window.setTimeout(() => {
+      setStreakUnlockToast(null);
+    }, 8500);
+    return () => window.clearTimeout(timer);
+  }, [streakUnlockToast]);
+
   const [timeGreeting, setTimeGreeting] = useState<'صباح الخير' | 'مساء الخير'>(() =>
     getLocalTimeGreeting()
   );
@@ -1622,6 +2009,7 @@ export default function App() {
     const syncGreeting = () => {
       const next = getLocalTimeGreeting();
       setTimeGreeting((prev) => (prev === next ? prev : next));
+      setIsAfter8Pm(new Date().getHours() >= 20);
     };
     syncGreeting();
     const intervalId = window.setInterval(syncGreeting, 60_000);
@@ -1636,6 +2024,684 @@ export default function App() {
     () => resolveGreetingDisplayName(currentUser),
     [currentUser]
   );
+
+  // One-time Opening Balance calculation for existing users based on prior learned words & completed lessons
+  useEffect(() => {
+    if (!currentUser || rewardsWallet.openingBalanceGranted) return;
+
+    const learnedIds = vocabCards
+      .filter((c) => c.status === 'learned')
+      .map((c) => c.id);
+    const completedIds = readingHistory
+      .filter((h) => h.progressPercent >= 100 || h.quizCompleted)
+      .map((h) => h.lessonId);
+
+    const { amount, seededLearnedCardIds, seededLessonIds, seededMilestones } =
+      computeOpeningBalanceFromProgress({
+        learnedCardIds: learnedIds,
+        completedLessonIds: completedIds,
+        reachedStreakCount: effectiveStreakCount,
+      });
+
+    // Preserve any pre-existing selected font/theme in owned items
+    const preOwnedIds: string[] = [];
+    const activeFontItem = getShopItemForFont(preferences.fontStyle);
+    if (activeFontItem) preOwnedIds.push(activeFontItem.id);
+    const activeThemeItem = getShopItemForTheme(normalizeReadingTheme(preferences.readingTheme));
+    if (activeThemeItem) preOwnedIds.push(activeThemeItem.id);
+
+    const seedCandidates: PointEarningEntry[] = [];
+    const learnedCards = vocabCards.filter((c) => c.status === 'learned');
+    for (const card of learnedCards) {
+      const wordLabel = (card.wordWithTashkeel || card.word || '').trim();
+      seedCandidates.push({
+        id: `seed_word_${card.id}`,
+        type: 'word_mastered',
+        points: LEARNED_WORD_POINTS,
+        labelAr: wordLabel ? `إتقان كلمة: ${wordLabel}` : 'إتقان كلمة جديدة',
+        labelEn: 'Word Mastered',
+        timestamp: card.lastReviewedAt ?? card.createdAt ?? Date.now(),
+      });
+    }
+    const completedHistory = readingHistory.filter(
+      (h) => h.progressPercent >= 100 || h.quizCompleted
+    );
+    for (const item of completedHistory) {
+      seedCandidates.push({
+        id: `seed_lesson_${item.lessonId}`,
+        type: 'lesson_completed',
+        points: LESSON_COMPLETED_POINTS,
+        labelAr: item.titleAr ? `إكمال درس: ${item.titleAr}` : 'إكمال درس بنجاح',
+        labelEn: item.titleEn ? `Lesson Completed · ${item.titleEn}` : 'Lesson Completed',
+        timestamp: item.lastReadAt ?? Date.now(),
+      });
+    }
+    for (const target of seededMilestones) {
+      const bonus = MILESTONE_POINTS_BONUS[target] ?? 0;
+      if (bonus > 0) {
+        seedCandidates.push({
+          id: `seed_milestone_${target}`,
+          type: 'streak_milestone',
+          points: bonus,
+          labelAr: `مكافأة سلسلة ${target} يوم`,
+          labelEn: `${target}-Day Streak Bonus`,
+          timestamp: Date.now(),
+        });
+      }
+    }
+    seedCandidates.sort((a, b) => b.timestamp - a.timestamp);
+    const initialRecent =
+      seedCandidates.length > 0
+        ? seedCandidates.slice(0, 20)
+        : amount > 0
+        ? [
+            {
+              id: `seed_opening_${Date.now()}`,
+              type: 'opening_balance' as const,
+              points: amount,
+              labelAr: 'رصيد التقدم السابق',
+              labelEn: 'Prior Progress Bonus',
+              timestamp: Date.now(),
+            },
+          ]
+        : [];
+
+    setRewardsWallet((prev) => {
+      if (prev.openingBalanceGranted) return prev;
+      return {
+        ...prev,
+        balance: prev.balance + amount,
+        totalEarned: prev.totalEarned + amount,
+        openingBalanceGranted: true,
+        openingBalanceAmount: amount,
+        ownedItemIds: Array.from(new Set([...prev.ownedItemIds, ...preOwnedIds])),
+        rewardedLearnedCardIds: Array.from(
+          new Set([...prev.rewardedLearnedCardIds, ...seededLearnedCardIds])
+        ),
+        rewardedLessonIds: Array.from(
+          new Set([...prev.rewardedLessonIds, ...seededLessonIds])
+        ),
+        rewardedMilestones: Array.from(
+          new Set([...prev.rewardedMilestones, ...seededMilestones])
+        ),
+        recentEarnings:
+          prev.recentEarnings && prev.recentEarnings.length > 0
+            ? prev.recentEarnings
+            : initialRecent,
+      };
+    });
+  }, [
+    currentUser,
+    rewardsWallet.openingBalanceGranted,
+    vocabCards,
+    readingHistory,
+    effectiveStreakCount,
+    preferences.fontStyle,
+    preferences.readingTheme,
+    setRewardsWallet,
+  ]);
+
+  // One-time backfill of recentEarnings for existing wallets upgraded from earlier builds
+  useEffect(() => {
+    if (
+      !currentUser ||
+      !rewardsWallet.openingBalanceGranted ||
+      rewardsWallet.recentEarnings !== undefined
+    ) {
+      return;
+    }
+
+    const cardById = new Map(vocabCards.map((c) => [c.id, c]));
+    const historyByLessonId = new Map(readingHistory.map((h) => [h.lessonId, h]));
+    const backfilled: PointEarningEntry[] = [];
+
+    for (const cardId of rewardsWallet.rewardedLearnedCardIds) {
+      const card = cardById.get(cardId);
+      const wordLabel = (card?.wordWithTashkeel || card?.word || '').trim();
+      backfilled.push({
+        id: `hist_word_${cardId}`,
+        type: 'word_mastered',
+        points: LEARNED_WORD_POINTS,
+        labelAr: wordLabel ? `إتقان كلمة: ${wordLabel}` : 'إتقان كلمة جديدة',
+        labelEn: 'Word Mastered',
+        timestamp: card?.lastReviewedAt ?? card?.createdAt ?? 0,
+      });
+    }
+
+    for (const lessonId of rewardsWallet.rewardedLessonIds) {
+      const h = historyByLessonId.get(lessonId);
+      backfilled.push({
+        id: `hist_lesson_${lessonId}`,
+        type: 'lesson_completed',
+        points: LESSON_COMPLETED_POINTS,
+        labelAr: h?.titleAr ? `إكمال درس: ${h.titleAr}` : 'إكمال درس بنجاح',
+        labelEn: h?.titleEn ? `Lesson Completed · ${h.titleEn}` : 'Lesson Completed',
+        timestamp: h?.lastReadAt ?? 0,
+      });
+    }
+
+    for (const dateKey of rewardsWallet.rewardedGoalDates) {
+      const ts = parseLocalDateKeyToTs(dateKey) ?? 0;
+      backfilled.push({
+        id: `hist_goal_${dateKey}`,
+        type: 'daily_goal',
+        points: DAILY_GOAL_POINTS,
+        labelAr: 'تحقيق الهدف اليومي',
+        labelEn: 'Daily Goal Achieved',
+        timestamp: ts,
+      });
+    }
+
+    for (const target of rewardsWallet.rewardedMilestones) {
+      const bonus = MILESTONE_POINTS_BONUS[target] ?? 0;
+      if (bonus > 0) {
+        backfilled.push({
+          id: `hist_milestone_${target}`,
+          type: 'streak_milestone',
+          points: bonus,
+          labelAr: `مكافأة سلسلة ${target} يوم`,
+          labelEn: `${target}-Day Streak Bonus`,
+          timestamp: Date.now() - 1000,
+        });
+      }
+    }
+
+    backfilled.sort((a, b) => b.timestamp - a.timestamp);
+    const trimmed = backfilled.slice(0, 20);
+
+    setRewardsWallet((prev) => {
+      if (prev.recentEarnings !== undefined) return prev;
+      return {
+        ...prev,
+        recentEarnings: trimmed,
+      };
+    });
+  }, [
+    currentUser,
+    rewardsWallet.openingBalanceGranted,
+    rewardsWallet.recentEarnings,
+    rewardsWallet.rewardedLearnedCardIds,
+    rewardsWallet.rewardedLessonIds,
+    rewardsWallet.rewardedGoalDates,
+    rewardsWallet.rewardedMilestones,
+    vocabCards,
+    readingHistory,
+    setRewardsWallet,
+  ]);
+
+  // Auto-earn: +2 pts per newly learned word (idempotent per card ID)
+  useEffect(() => {
+    if (!currentUser || !rewardsWallet.openingBalanceGranted) return;
+    const rewardedSet = new Set(rewardsWallet.rewardedLearnedCardIds);
+    const newlyLearnedCards = vocabCards.filter(
+      (c) => c.status === 'learned' && !rewardedSet.has(c.id)
+    );
+    const newlyLearned = newlyLearnedCards.map((c) => c.id);
+    if (newlyLearned.length === 0) return;
+
+    const cardById = new Map(newlyLearnedCards.map((c) => [c.id, c]));
+    const earned = newlyLearned.length * LEARNED_WORD_POINTS;
+    setRewardsWallet((prev) => {
+      const existing = new Set(prev.rewardedLearnedCardIds);
+      const fresh = newlyLearned.filter((id) => !existing.has(id));
+      if (fresh.length === 0) return prev;
+      const pts = fresh.length * LEARNED_WORD_POINTS;
+      const newEntries =
+        fresh.length <= 5
+          ? fresh.map((id, idx) => {
+              const card = cardById.get(id);
+              const wordLabel = (card?.wordWithTashkeel || card?.word || '').trim();
+              return {
+                id: `word_${id}_${Date.now()}`,
+                type: 'word_mastered' as const,
+                points: LEARNED_WORD_POINTS,
+                labelAr: wordLabel ? `إتقان كلمة: ${wordLabel}` : 'إتقان كلمة جديدة',
+                labelEn: 'Word Mastered',
+                timestamp: Date.now() + idx,
+              };
+            })
+          : [
+              {
+                id: `words_batch_${Date.now()}`,
+                type: 'word_mastered' as const,
+                points: pts,
+                labelAr: `إتقان ${fresh.length} كلمات`,
+                labelEn: `${fresh.length} Words Mastered`,
+                timestamp: Date.now(),
+              },
+            ];
+      return {
+        ...prev,
+        balance: prev.balance + pts,
+        totalEarned: prev.totalEarned + pts,
+        rewardedLearnedCardIds: [...prev.rewardedLearnedCardIds, ...fresh],
+        recentEarnings: appendPointEarningEntries(prev.recentEarnings, newEntries),
+      };
+    });
+    showPointsEarnedToast(
+      earned,
+      newlyLearned.length === 1 ? 'إتقان كلمة جديدة' : `إتقان ${newlyLearned.length} كلمات`,
+      newlyLearned.length === 1 ? 'Word mastered' : `${newlyLearned.length} words mastered`
+    );
+  }, [
+    currentUser,
+    rewardsWallet.openingBalanceGranted,
+    rewardsWallet.rewardedLearnedCardIds,
+    vocabCards,
+    setRewardsWallet,
+    showPointsEarnedToast,
+  ]);
+
+  // Auto-earn: +10 pts per completed lesson (idempotent per lesson ID)
+  useEffect(() => {
+    if (!currentUser || !rewardsWallet.openingBalanceGranted) return;
+    const rewardedSet = new Set(rewardsWallet.rewardedLessonIds);
+    const newlyCompletedItems = readingHistory.filter(
+      (h) => (h.progressPercent >= 100 || h.quizCompleted) && !rewardedSet.has(h.lessonId)
+    );
+    const newlyCompleted = newlyCompletedItems.map((h) => h.lessonId);
+    if (newlyCompleted.length === 0) return;
+
+    const historyById = new Map(newlyCompletedItems.map((h) => [h.lessonId, h]));
+    const earned = newlyCompleted.length * LESSON_COMPLETED_POINTS;
+    setRewardsWallet((prev) => {
+      const existing = new Set(prev.rewardedLessonIds);
+      const fresh = newlyCompleted.filter((id) => !existing.has(id));
+      if (fresh.length === 0) return prev;
+      const pts = fresh.length * LESSON_COMPLETED_POINTS;
+      const newEntries = fresh.map((lessonId, idx) => {
+        const item = historyById.get(lessonId);
+        return {
+          id: `lesson_${lessonId}_${Date.now()}`,
+          type: 'lesson_completed' as const,
+          points: LESSON_COMPLETED_POINTS,
+          labelAr: item?.titleAr ? `إكمال درس: ${item.titleAr}` : 'إكمال درس بنجاح',
+          labelEn: item?.titleEn ? `Lesson Completed · ${item.titleEn}` : 'Lesson Completed',
+          timestamp: Date.now() + idx,
+        };
+      });
+      return {
+        ...prev,
+        balance: prev.balance + pts,
+        totalEarned: prev.totalEarned + pts,
+        rewardedLessonIds: [...prev.rewardedLessonIds, ...fresh],
+        recentEarnings: appendPointEarningEntries(prev.recentEarnings, newEntries),
+      };
+    });
+    showPointsEarnedToast(earned, 'إكمال درس بنجاح', 'Lesson completed');
+  }, [
+    currentUser,
+    rewardsWallet.openingBalanceGranted,
+    rewardsWallet.rewardedLessonIds,
+    readingHistory,
+    setRewardsWallet,
+    showPointsEarnedToast,
+  ]);
+
+  // Auto-earn: +15 pts when Daily Goal is achieved (once per day)
+  useEffect(() => {
+    if (!currentUser || !rewardsWallet.openingBalanceGranted || !isDailyGoalReached) return;
+    if (rewardsWallet.rewardedGoalDates.includes(todayKey)) return;
+
+    setRewardsWallet((prev) => {
+      if (prev.rewardedGoalDates.includes(todayKey)) return prev;
+      return {
+        ...prev,
+        balance: prev.balance + DAILY_GOAL_POINTS,
+        totalEarned: prev.totalEarned + DAILY_GOAL_POINTS,
+        rewardedGoalDates: [...prev.rewardedGoalDates, todayKey].slice(-60),
+        recentEarnings: appendPointEarningEntries(prev.recentEarnings, [
+          {
+            id: `goal_${todayKey}`,
+            type: 'daily_goal',
+            points: DAILY_GOAL_POINTS,
+            labelAr: 'تحقيق الهدف اليومي',
+            labelEn: 'Daily Goal Achieved',
+            timestamp: Date.now(),
+          },
+        ]),
+      };
+    });
+    showPointsEarnedToast(DAILY_GOAL_POINTS, 'تحقيق الهدف اليومي', 'Daily Goal achieved');
+  }, [
+    currentUser,
+    rewardsWallet.openingBalanceGranted,
+    rewardsWallet.rewardedGoalDates,
+    isDailyGoalReached,
+    todayKey,
+    setRewardsWallet,
+    showPointsEarnedToast,
+  ]);
+
+  // Auto-earn: Milestone bonuses (+30 @ 7d, +60 @ 14d, +150 @ 30d)
+  useEffect(() => {
+    if (!currentUser || !rewardsWallet.openingBalanceGranted || effectiveStreakCount < 7) return;
+    const rewardedSet = new Set(rewardsWallet.rewardedMilestones);
+    const eligibleTargets = [7, 14, 30].filter(
+      (target) => effectiveStreakCount >= target && !rewardedSet.has(target)
+    );
+    if (eligibleTargets.length === 0) return;
+
+    const totalBonus = eligibleTargets.reduce(
+      (sum, t) => sum + (MILESTONE_POINTS_BONUS[t] ?? 0),
+      0
+    );
+    setRewardsWallet((prev) => {
+      const existing = new Set(prev.rewardedMilestones);
+      const fresh = eligibleTargets.filter((t) => !existing.has(t));
+      if (fresh.length === 0) return prev;
+      const bonus = fresh.reduce((sum, t) => sum + (MILESTONE_POINTS_BONUS[t] ?? 0), 0);
+      const newEntries = fresh.map((target, idx) => ({
+        id: `milestone_${target}_${Date.now()}`,
+        type: 'streak_milestone' as const,
+        points: MILESTONE_POINTS_BONUS[target] ?? 0,
+        labelAr: `مكافأة سلسلة ${target} يوم`,
+        labelEn: `${target}-Day Streak Bonus`,
+        timestamp: Date.now() + idx,
+      }));
+      return {
+        ...prev,
+        balance: prev.balance + bonus,
+        totalEarned: prev.totalEarned + bonus,
+        rewardedMilestones: [...prev.rewardedMilestones, ...fresh],
+        recentEarnings: appendPointEarningEntries(prev.recentEarnings, newEntries),
+      };
+    });
+    showPointsEarnedToast(
+      totalBonus,
+      `مكافأة سلسلة ${eligibleTargets[eligibleTargets.length - 1]} يوم`,
+      `${eligibleTargets[eligibleTargets.length - 1]}-Day Streak Bonus`
+    );
+  }, [
+    currentUser,
+    rewardsWallet.openingBalanceGranted,
+    rewardsWallet.rewardedMilestones,
+    effectiveStreakCount,
+    setRewardsWallet,
+    showPointsEarnedToast,
+  ]);
+
+  // Auto-earn: Daily Missions (+20 Read 2 lessons, +20 Practice 10 words, sync Quick Study 1/1; once per day per mission)
+  useEffect(() => {
+    if (!currentUser || !rewardsWallet.openingBalanceGranted) return;
+
+    const todayLogEntry = dailyLogs[todayKey];
+    const lessonsReadToday = Math.max(
+      todayLogEntry?.readingLessonIds?.length ?? 0,
+      todayLogEntry?.lessonsRead ?? 0
+    );
+    const wordsPracticedToday = Math.max(
+      wordsToday,
+      (todayLogEntry?.reviewed ?? 0) + (todayLogEntry?.added ?? 0)
+    );
+    const quickStudyDoneEarlierToday = (rewardsWallet.recentEarnings ?? []).some((entry) => {
+      if (entry.type !== 'quick_study' || !entry.timestamp) return false;
+      return getLocalDateKey(new Date(entry.timestamp)) === todayKey;
+    });
+
+    const readKey = `${todayKey}::read-lessons`;
+    const wordsKey = `${todayKey}::practice-words`;
+    const quickKey = `${todayKey}::quick-study`;
+    const existingSet = new Set(rewardsWallet.rewardedMissionKeys ?? []);
+
+    const needsReadAward = lessonsReadToday >= 2 && !existingSet.has(readKey);
+    const needsWordsAward = wordsPracticedToday >= 10 && !existingSet.has(wordsKey);
+    const needsQuickSync = quickStudyDoneEarlierToday && !existingSet.has(quickKey);
+
+    if (!needsReadAward && !needsWordsAward && !needsQuickSync) return;
+
+    let awardedTotal = 0;
+    let lastToastLabelAr = '';
+    let lastToastLabelEn = '';
+
+    setRewardsWallet((prev) => {
+      const prevSet = new Set(prev.rewardedMissionKeys ?? []);
+      const freshKeys: string[] = [];
+      const newEntries: Array<{
+        id: string;
+        type: 'daily_mission';
+        points: number;
+        labelAr: string;
+        labelEn: string;
+        timestamp: number;
+      }> = [];
+      let ptsToAdd = 0;
+      const now = Date.now();
+
+      if (lessonsReadToday >= 2 && !prevSet.has(readKey)) {
+        freshKeys.push(readKey);
+        ptsToAdd += MISSION_READ_2_LESSONS_POINTS;
+        newEntries.push({
+          id: `mission_read_${todayKey}`,
+          type: 'daily_mission',
+          points: MISSION_READ_2_LESSONS_POINTS,
+          labelAr: 'مهمة يومية: قراءة درسين',
+          labelEn: 'Mission: Read 2 lessons',
+          timestamp: now,
+        });
+      }
+
+      if (wordsPracticedToday >= 10 && !prevSet.has(wordsKey)) {
+        freshKeys.push(wordsKey);
+        ptsToAdd += MISSION_PRACTICE_10_WORDS_POINTS;
+        newEntries.push({
+          id: `mission_words_${todayKey}`,
+          type: 'daily_mission',
+          points: MISSION_PRACTICE_10_WORDS_POINTS,
+          labelAr: 'مهمة يومية: ممارسة 10 كلمات',
+          labelEn: 'Mission: Practice 10 words',
+          timestamp: now + 1,
+        });
+      }
+
+      if (quickStudyDoneEarlierToday && !prevSet.has(quickKey)) {
+        freshKeys.push(quickKey);
+      }
+
+      if (freshKeys.length === 0) return prev;
+
+      return {
+        ...prev,
+        balance: prev.balance + ptsToAdd,
+        totalEarned: prev.totalEarned + ptsToAdd,
+        rewardedMissionKeys: [...(prev.rewardedMissionKeys ?? []), ...freshKeys].slice(-90),
+        recentEarnings:
+          newEntries.length > 0
+            ? appendPointEarningEntries(prev.recentEarnings, newEntries)
+            : prev.recentEarnings,
+      };
+    });
+
+    if (needsReadAward) {
+      awardedTotal += MISSION_READ_2_LESSONS_POINTS;
+      lastToastLabelAr = 'مهمة يومية: قراءة درسين';
+      lastToastLabelEn = 'Mission: Read 2 lessons';
+    }
+    if (needsWordsAward) {
+      awardedTotal += MISSION_PRACTICE_10_WORDS_POINTS;
+      lastToastLabelAr = needsReadAward
+        ? 'إتمام مهمتين يوميتين'
+        : 'مهمة يومية: ممارسة 10 كلمات';
+      lastToastLabelEn = needsReadAward
+        ? '2 Daily Missions completed'
+        : 'Mission: Practice 10 words';
+    }
+    if (awardedTotal > 0) {
+      showPointsEarnedToast(awardedTotal, lastToastLabelAr, lastToastLabelEn);
+    }
+  }, [
+    currentUser,
+    rewardsWallet.openingBalanceGranted,
+    rewardsWallet.rewardedMissionKeys,
+    rewardsWallet.recentEarnings,
+    dailyLogs,
+    todayKey,
+    wordsToday,
+    setRewardsWallet,
+    showPointsEarnedToast,
+  ]);
+
+  const unlockedFonts = useMemo<ArabicFontStyle[]>(() => {
+    const owned = REWARDS_SHOP_CATALOG.filter(
+      (item) =>
+        item.category === 'reader_font' &&
+        item.fontValue &&
+        rewardsWallet.ownedItemIds.includes(item.id)
+    ).map((item) => item.fontValue as ArabicFontStyle);
+    return Array.from(new Set([FREE_BASELINE_FONT, ...owned, preferences.fontStyle]));
+  }, [rewardsWallet.ownedItemIds, preferences.fontStyle]);
+
+  const unlockedThemes = useMemo<ReaderTheme[]>(() => {
+    const currentTheme = normalizeReadingTheme(preferences.readingTheme);
+    const owned = REWARDS_SHOP_CATALOG.filter(
+      (item) =>
+        item.category === 'reader_theme' &&
+        item.themeValue &&
+        rewardsWallet.ownedItemIds.includes(item.id)
+    ).map((item) => item.themeValue as ReaderTheme);
+    return Array.from(new Set([FREE_BASELINE_THEME, ...owned, currentTheme]));
+  }, [rewardsWallet.ownedItemIds, preferences.readingTheme]);
+
+  const ownedShopBadgeIds = useMemo(
+    () =>
+      rewardsWallet.ownedItemIds.filter((id) =>
+        REWARDS_SHOP_CATALOG.some(
+          (item) => item.id === id && item.category === 'achievement_badge'
+        )
+      ),
+    [rewardsWallet.ownedItemIds]
+  );
+
+  const handleApplyRewardItem = useCallback(
+    (item: RewardShopItem) => {
+      if (item.category === 'reader_font' && item.fontValue) {
+        handleUpdatePreferences((prev) => ({
+          ...prev,
+          fontStyle: item.fontValue as ArabicFontStyle,
+        }));
+      } else if (item.category === 'reader_theme' && item.themeValue) {
+        handleUpdatePreferences((prev) => ({
+          ...prev,
+          readingTheme: item.themeValue as ReaderTheme,
+        }));
+        writeStoredReadingTheme(item.themeValue);
+      } else if (item.category === 'achievement_badge') {
+        setRewardsWallet((prev) => ({
+          ...prev,
+          equippedShopBadgeId: item.id,
+        }));
+      }
+    },
+    [handleUpdatePreferences, setRewardsWallet]
+  );
+
+  const handlePurchaseRewardItem = useCallback(
+    (item: RewardShopItem): { ok: boolean; message?: string } => {
+      if (item.id === 'streak-freeze') {
+        if (streakFreezeState.charges >= MAX_STREAK_FREEZE_CHARGES) {
+          return {
+            ok: false,
+            message: 'لديك الحد الأقصى (2/2) من شحنات تجميد السلسلة · Max charges reached.',
+          };
+        }
+        if (rewardsWallet.balance < item.price) {
+          return {
+            ok: false,
+            message: `تحتاج ${item.price - rewardsWallet.balance} نقطة إضافية · Insufficient points.`,
+          };
+        }
+        setRewardsWallet((prev) => ({
+          ...prev,
+          balance: Math.max(0, prev.balance - item.price),
+        }));
+        setStreakFreezeState((prev) => ({
+          ...prev,
+          charges: Math.min(MAX_STREAK_FREEZE_CHARGES, prev.charges + 1),
+        }));
+        return {
+          ok: true,
+          message: 'تمت إضافة شحنة تجميد السلسلة بنجاح! · Streak Freeze added.',
+        };
+      }
+
+      if (rewardsWallet.ownedItemIds.includes(item.id)) {
+        handleApplyRewardItem(item);
+        return { ok: true, message: `تم تفعيل "${item.titleAr}" · Applied ${item.titleEn}` };
+      }
+
+      if (rewardsWallet.balance < item.price) {
+        return {
+          ok: false,
+          message: `تحتاج ${item.price - rewardsWallet.balance} نقطة إضافية · Insufficient points.`,
+        };
+      }
+
+      setRewardsWallet((prev) => {
+        if (prev.balance < item.price || prev.ownedItemIds.includes(item.id)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          balance: prev.balance - item.price,
+          ownedItemIds: [...prev.ownedItemIds, item.id],
+          equippedShopBadgeId:
+            item.category === 'achievement_badge' ? item.id : prev.equippedShopBadgeId,
+        };
+      });
+
+      if (item.category === 'reader_font' || item.category === 'reader_theme') {
+        handleApplyRewardItem(item);
+      }
+
+      return {
+        ok: true,
+        message: `تم فتح وتفعيل "${item.titleAr}"! · Unlocked & applied ${item.titleEn}`,
+      };
+    },
+    [
+      streakFreezeState.charges,
+      rewardsWallet.balance,
+      rewardsWallet.ownedItemIds,
+      setRewardsWallet,
+      setStreakFreezeState,
+      handleApplyRewardItem,
+    ]
+  );
+
+  const handleQuickStudyComplete = useCallback(() => {
+    const today = getLocalDateKey();
+    const missionKey = `${today}::quick-study`;
+    const alreadyRewardedToday = (rewardsWallet.rewardedMissionKeys ?? []).includes(missionKey);
+    if (alreadyRewardedToday) {
+      return;
+    }
+
+    setRewardsWallet((prev) => {
+      const prevKeys = prev.rewardedMissionKeys ?? [];
+      if (prevKeys.includes(missionKey)) return prev;
+      return {
+        ...prev,
+        balance: prev.balance + MISSION_QUICK_STUDY_POINTS,
+        totalEarned: prev.totalEarned + MISSION_QUICK_STUDY_POINTS,
+        rewardedMissionKeys: [...prevKeys, missionKey].slice(-90),
+        recentEarnings: appendPointEarningEntries(prev.recentEarnings, [
+          {
+            id: `quick_study_${today}`,
+            type: 'quick_study',
+            points: MISSION_QUICK_STUDY_POINTS,
+            labelAr: 'مهمة يومية: دراسة سريعة',
+            labelEn: 'Mission: Quick Study',
+            timestamp: Date.now(),
+          },
+        ]),
+      };
+    });
+    showPointsEarnedToast(
+      MISSION_QUICK_STUDY_POINTS,
+      'مهمة يومية: دراسة سريعة',
+      'Mission: Quick Study completed'
+    );
+  }, [rewardsWallet.rewardedMissionKeys, setRewardsWallet, showPointsEarnedToast]);
 
   const recordStudyActivity = useCallback(
     (actionType?: 'added' | 'reviewed' | 'translated', cardId?: string) => {
@@ -1775,6 +2841,34 @@ export default function App() {
           ? Math.round(timeSpentDeltaMs)
           : 0;
 
+      const today = getLocalDateKey();
+      setDailyLogs((prev) => {
+        const current = prev[today] ?? { added: 0, reviewed: 0, translated: 0 };
+        const existingLessonIds = Array.isArray(current.readingLessonIds)
+          ? current.readingLessonIds
+          : [];
+        const nextLessonIds =
+          rest.lessonId && !existingLessonIds.includes(rest.lessonId)
+            ? [...existingLessonIds, rest.lessonId]
+            : existingLessonIds;
+        const addedMinutes = deltaMs > 0 ? Math.max(0, Math.round(deltaMs / 60000)) : 0;
+        return {
+          ...prev,
+          [today]: {
+            ...current,
+            lessonsRead: nextLessonIds.length,
+            readingLessonIds: nextLessonIds,
+            quizCompletedCount: rest.quizCompleted
+              ? (current.quizCompletedCount ?? 0) + 1
+              : current.quizCompletedCount,
+            readingMinutes: Math.max(
+              current.readingMinutes ?? 0,
+              (current.readingMinutes ?? 0) + addedMinutes
+            ),
+          },
+        };
+      });
+
       setReadingHistory((prev) => {
         const existingIndex = prev.findIndex((h) => h.lessonId === rest.lessonId);
         const targetLesson = allLessons.find((l) => l.id === rest.lessonId);
@@ -1819,7 +2913,7 @@ export default function App() {
         return [newItem, ...prev];
       });
     },
-    [allLessons, setReadingHistory]
+    [allLessons, setDailyLogs, setReadingHistory]
   );
 
   const handleClearReadingHistory = useCallback(() => {
@@ -1835,6 +2929,24 @@ export default function App() {
 
   const handleOpenLesson = (lessonId: string) => {
     recordStudyActivity();
+    const today = getLocalDateKey();
+    setDailyLogs((prev) => {
+      const current = prev[today] ?? { added: 0, reviewed: 0, translated: 0 };
+      const existingLessonIds = Array.isArray(current.readingLessonIds)
+        ? current.readingLessonIds
+        : [];
+      const nextLessonIds = existingLessonIds.includes(lessonId)
+        ? existingLessonIds
+        : [...existingLessonIds, lessonId];
+      return {
+        ...prev,
+        [today]: {
+          ...current,
+          lessonsRead: nextLessonIds.length,
+          readingLessonIds: nextLessonIds,
+        },
+      };
+    });
     setActiveHeroSwitch(null);
     setActiveTab('lessons');
     setActiveNavSection('home');
@@ -3304,6 +4416,45 @@ export default function App() {
   }, [wordSelection, vocabCards, activeWordKey, activeStandaloneWordKey]);
   const isCurrentWordSaved = activeWordKey ? vocabStatusMap.has(activeWordKey) : false;
   const isViewingLesson = Boolean(currentUser && activeTab === 'lessons' && activeLesson);
+  const isHomeStreakVisible = Boolean(
+    currentUser && activeTab === 'lessons' && activeNavSection === 'home' && !isViewingLesson
+  );
+
+  useEffect(() => {
+    if (!isHomeStreakVisible) {
+      setStreakConfettiKey(0);
+      return;
+    }
+    if (!activeMilestoneUnlock) return;
+    if (
+      confettiPlayedMilestone &&
+      confettiPlayedMilestone.target === activeMilestoneUnlock.target &&
+      confettiPlayedMilestone.date === todayKey
+    ) {
+      return;
+    }
+
+    setConfettiPlayedMilestone({
+      target: activeMilestoneUnlock.target,
+      date: todayKey,
+    });
+    streakConfettiCounterRef.current += 1;
+    setStreakConfettiKey(streakConfettiCounterRef.current);
+  }, [
+    isHomeStreakVisible,
+    activeMilestoneUnlock,
+    confettiPlayedMilestone,
+    todayKey,
+    setConfettiPlayedMilestone,
+  ]);
+
+  useEffect(() => {
+    if (streakConfettiKey <= 0) return;
+    const timer = window.setTimeout(() => {
+      setStreakConfettiKey(0);
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, [streakConfettiKey]);
 
   return (
     <div
@@ -3348,6 +4499,21 @@ export default function App() {
         todayLog={dailyLogs[todayKey]}
         todayKey={todayKey}
         isViewingLesson={isViewingLesson}
+        rewardPoints={rewardsWallet.balance}
+        recentPointEarnings={rewardsWallet.recentEarnings ?? []}
+        rewardedMissionKeys={rewardsWallet.rewardedMissionKeys ?? []}
+        streakFreezeCharges={streakFreezeState.charges}
+        onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
+        onOpenDailyMissions={() => setIsDailyMissionsOpen(true)}
+        onStartQuickStudy={() => {
+          if (vocabCards.length > 0) {
+            setIsQuickStudyOpen(true);
+          } else {
+            handleSelectTab('vocabulary');
+          }
+        }}
+        eveningReminderMuted={eveningReminderMuted}
+        onToggleEveningReminderMute={() => setEveningReminderMuted((prev) => !prev)}
         onExitLesson={() => {
           setActiveLessonId(null);
           setActiveNavSection('levels');
@@ -3461,6 +4627,8 @@ export default function App() {
               historyCount={readingHistory.length}
               notesCount={studyNotes.length}
               onOpenNotes={() => handleOpenNotes()}
+              badgesCount={unlockedBadges.length}
+              onOpenBadges={() => setIsBadgesOpen(true)}
               canAddContent={canAddContent}
               onOpenAddLesson={() => {
                 if (canAddContent) {
@@ -3473,6 +4641,8 @@ export default function App() {
                 if (isAdminUser(currentUser)) setIsUserManagementOpen(true);
               }}
               isViewingLesson={isViewingLesson}
+              rewardPoints={rewardsWallet.balance}
+              onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
             />
 
             <div className="flex min-w-0 flex-1 flex-col">
@@ -3505,6 +4675,9 @@ export default function App() {
                 onOpenNotes={(ctx) => handleOpenNotes(ctx)}
                 canEditLesson={canEditAnyLesson}
                 onEditLesson={(lessonToEdit) => setEditingLesson(lessonToEdit)}
+                unlockedFonts={unlockedFonts}
+                unlockedThemes={unlockedThemes}
+                onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
               />
             ) : activeNavSection === 'levels' ? (
               <div className="space-y-6">
@@ -3916,6 +5089,42 @@ export default function App() {
                           </span>
                         )}
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsDailyMissionsOpen(true)}
+                        aria-pressed={isDailyMissionsOpen}
+                        title="عرض المهام اليومية وكسب النقاط تلقائياً · View daily missions"
+                        className={`qalam-switch-btn text-xs sm:text-sm font-semibold ${
+                          isDailyMissionsOpen ? 'is-active font-bold' : ''
+                        }`}
+                      >
+                        <Compass
+                          className={`h-4 w-4 shrink-0 transition-colors duration-[180ms] ${
+                            isDailyMissionsOpen ? 'text-[#2D3B22]' : 'text-[#FACC15]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="font-arabic-cairo">المهام اليومية</span>
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            isDailyMissionsOpen ? 'text-[#3E522D]' : 'text-[#DCE5D3]'
+                          }`}
+                        >
+                          · Daily Missions
+                        </span>
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums transition-colors duration-[180ms] ${
+                            dailyMissionsStatus.completedCount === 3
+                              ? 'bg-[#FACC15] text-[#1F2718]'
+                              : isDailyMissionsOpen
+                              ? 'bg-[#2D3B22]/15 text-[#1F2718]'
+                              : 'bg-[#182111]/60 text-[#FACC15]'
+                          }`}
+                        >
+                          {dailyMissionsStatus.completedCount}/3
+                        </span>
+                      </button>
                     </div>
 
                     {/* Clear Live Statistics Grid Inside the Olive Hero Card */}
@@ -3941,13 +5150,95 @@ export default function App() {
                         </p>
                       </div>
 
-                      <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                        <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#E8B948]">
-                          <AnimatedStatNumber value={effectiveStreakCount} />
-                        </p>
-                        <p className="text-[11px] font-medium leading-snug text-[#DCE5D3]">
-                          Day Streak
-                        </p>
+                      <div
+                        className={`relative min-w-0 overflow-hidden rounded-lg border px-3 py-2.5 flex flex-col justify-between transition-all ${
+                          activeMilestoneUnlock
+                            ? 'animate-streak-unlock border-[#FACC15]/80 bg-gradient-to-br from-[#FACC15]/15 via-white/[0.06] to-[#D4A338]/10'
+                            : isDailyGoalReached
+                            ? 'animate-daily-goal-streak-glow border-[#E8B948]/55 bg-white/[0.05]'
+                            : 'border-white/10 bg-white/[0.03]'
+                        }`}
+                      >
+                        {activeMilestoneUnlock && (
+                          <div className="streak-shimmer-overlay" aria-hidden="true" />
+                        )}
+                        {streakConfettiKey > 0 && (
+                          <StreakConfettiCanvas triggerKey={streakConfettiKey} palette="dark" />
+                        )}
+                        <div className="relative">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#E8B948]">
+                              <AnimatedStatNumber value={effectiveStreakCount} />
+                            </p>
+                            {activeMilestoneUnlock ? (
+                              <span className="animate-streak-badge-pop inline-flex items-center gap-1 rounded-md border border-[#FACC15]/60 bg-[#FACC15]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#FEF08A]">
+                                <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                                <span>Unlocked</span>
+                                <button
+                                  type="button"
+                                  onClick={dismissMilestoneUnlock}
+                                  aria-label="Acknowledge milestone reward"
+                                  className="ml-0.5 rounded p-0.5 text-[#FEF08A]/85 hover:bg-white/15 hover:text-white cursor-pointer"
+                                >
+                                  <X className="h-2.5 w-2.5" aria-hidden="true" />
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setIsBadgesOpen(true)}
+                                title={`View streak badges (${unlockedBadges.length} unlocked)`}
+                                className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold text-[#FEF08A] hover:border-[#FACC15]/60 hover:bg-white/[0.12] transition-colors cursor-pointer"
+                              >
+                                <Award className="h-3 w-3 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                                <span className="truncate max-w-[96px]">
+                                  {streakMilestoneInfo.latestEarned
+                                    ? streakMilestoneInfo.latestEarned.rewardEn
+                                    : `Badges (${unlockedBadges.length})`}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] font-medium leading-snug text-[#DCE5D3]">
+                            Day Streak
+                          </p>
+                          {activeMilestoneUnlock && (
+                            <button
+                              type="button"
+                              onClick={() => setIsBadgesOpen(true)}
+                              className="mt-1 text-left text-[10px] font-bold leading-snug text-[#FACC15] hover:underline cursor-pointer"
+                            >
+                              {activeMilestoneUnlock.rewardEn} Unlocked! · View Badges
+                            </button>
+                          )}
+                        </div>
+                        <div className="relative mt-2 pt-1.5 border-t border-white/10 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 text-[10px] leading-tight">
+                            <span
+                              className="font-semibold text-[#FEF08A]"
+                              title={`${streakMilestoneInfo.rewardEn} · ${streakMilestoneInfo.rewardAr} (${streakMilestoneInfo.target} days)`}
+                            >
+                              Next: {streakMilestoneInfo.rewardEn}
+                            </span>
+                            <span className="font-mono tabular-nums text-[#DCE5D3]">
+                              {streakMilestoneInfo.daysLeft}{' '}
+                              {streakMilestoneInfo.daysLeft === 1 ? 'day' : 'days'} left
+                            </span>
+                          </div>
+                          <div
+                            role="progressbar"
+                            aria-label={`Next streak milestone: ${streakMilestoneInfo.rewardEn} at ${streakMilestoneInfo.target} days, ${streakMilestoneInfo.daysLeft} days left`}
+                            aria-valuenow={effectiveStreakCount}
+                            aria-valuemin={0}
+                            aria-valuemax={streakMilestoneInfo.target}
+                            className="h-1 w-full overflow-hidden rounded-full bg-white/10"
+                          >
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#FACC15] transition-all duration-500 ease-out"
+                              style={{ width: `${streakMilestoneInfo.progressPct}%` }}
+                            />
+                          </div>
+                        </div>
                       </div>
 
                       <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
@@ -4020,41 +5311,205 @@ export default function App() {
                           <span className="font-mono tabular-nums">({difficultCount})</span>
                         )}
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsRewardsShopOpen(true)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8B948]/65 bg-[#FBF3DC] px-3.5 py-2 text-xs font-bold text-[#8A610C] hover:brightness-95 shadow-2xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Coins className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                        <span className="font-arabic-cairo">المكافآت</span>
+                        <span className="font-mono tabular-nums">({rewardsWallet.balance})</span>
+                      </button>
                     </div>
                   </div>
+
+                  {/* Automatic Streak Freeze Notice Banner */}
+                  {streakFreezeState.lastUsedNotice &&
+                    streakFreezeState.lastUsedNotice.dateKey === todayKey &&
+                    freezeNoticeDismissedDate !== todayKey && (
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className="rounded-xl border border-[#E8B948]/70 bg-[#FBF3DC] px-4 py-3 flex items-start justify-between gap-3 text-xs text-[#1F2718]"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          <ShieldCheck
+                            className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#9A6F14]"
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0 space-y-0.5">
+                            <p
+                              dir="rtl"
+                              lang="ar"
+                              className="font-arabic-cairo font-bold text-[#2D3B22]"
+                            >
+                              تم استخدام شحنة تجميد السلسلة تلقائياً وحماية سلسلتك ({streakFreezeState.lastUsedNotice.streakPreserved} يوماً)!
+                            </p>
+                            <p className="text-[11px] text-[#5A6552]">
+                              Streak Freeze automatically protected your{' '}
+                              <strong>{streakFreezeState.lastUsedNotice.streakPreserved}-day</strong>{' '}
+                              streak after missing yesterday. Remaining charges:{' '}
+                              <span className="font-mono font-bold text-[#1F2718]">
+                                {streakFreezeState.charges}/{MAX_STREAK_FREEZE_CHARGES}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setFreezeNoticeDismissedDate(todayKey)}
+                          aria-label="Dismiss Streak Freeze notice"
+                          className="rounded-md p-1 text-[#7A5B10] hover:bg-[#E8B948]/25 cursor-pointer shrink-0"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
 
                   {/* Unified Layout: Left Compact Stat Cards Grid + Right Weekly Chart */}
                   <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
                     <div className="xl:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       {/* 1. Daily Streak */}
-                      <div className="min-w-0 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 flex items-start justify-between gap-2.5 transition-all hover:border-[#3E522D]/50">
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-[#5A6552]">Daily Streak</p>
-                          <div className="mt-1 flex items-baseline gap-1">
-                            <span className="font-mono text-2xl font-bold tabular-nums text-[#1F2718]">
-                              {effectiveStreakCount}
+                      <div
+                        id="home-streak-card"
+                        className={`relative min-w-0 overflow-hidden rounded-2xl border p-4 flex flex-col justify-between gap-2.5 transition-all ${
+                          activeMilestoneUnlock
+                            ? 'animate-streak-unlock border-[#E8B948] bg-gradient-to-br from-[#FFFDF4] via-[#FAFBF8] to-[#FBF3DC]/70 shadow-sm'
+                            : isDailyGoalReached
+                            ? 'animate-daily-goal-streak-glow border-[#E8B948]/85 bg-gradient-to-br from-[#FFFDF7] via-[#FAFBF8] to-[#FBF3DC]/45'
+                            : 'border-[#DCE5D3] bg-[#FAFBF8] hover:border-[#3E522D]/50'
+                        }`}
+                      >
+                        {activeMilestoneUnlock && (
+                          <div className="streak-shimmer-overlay" aria-hidden="true" />
+                        )}
+                        {streakConfettiKey > 0 && (
+                          <StreakConfettiCanvas triggerKey={streakConfettiKey} palette="light" />
+                        )}
+                        <div className="relative flex items-start justify-between gap-2.5">
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-[#5A6552]">Daily Streak</p>
+                            <div className="mt-1 flex items-baseline gap-1">
+                              <span className="font-mono text-2xl font-bold tabular-nums text-[#1F2718]">
+                                {effectiveStreakCount}
+                              </span>
+                              <span className="text-[11px] font-medium text-[#5A6552]">
+                                {effectiveStreakCount === 1 ? 'day' : 'days'}
+                              </span>
+                            </div>
+                            <p
+                              className={`mt-0.5 text-[11px] font-semibold leading-snug ${
+                                studiedToday ? 'text-[#9A6F14]' : 'text-[#6B7861]'
+                              }`}
+                            >
+                              {studiedToday ? 'Active today' : 'Read to extend'}
+                            </p>
+                            {!activeMilestoneUnlock && streakMilestoneInfo.latestEarned && (
+                              <p className="mt-1 inline-flex items-center gap-1 rounded-md border border-[#E8B948]/45 bg-[#FBF3DC]/75 px-1.5 py-0.5 text-[10px] font-semibold text-[#7A540C]">
+                                <Award className="h-3 w-3 shrink-0 text-[#B4831D]" aria-hidden="true" />
+                                <span>{streakMilestoneInfo.latestEarned.rewardEn}</span>
+                              </p>
+                            )}
+                          </div>
+                          <div
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                              activeMilestoneUnlock
+                                ? 'animate-streak-badge-pop bg-gradient-to-br from-[#FACC15] to-[#D4A338] text-[#1F2718] border-[#B4831D]/40 shadow-xs'
+                                : studiedToday
+                                ? 'bg-[#FBF3DC] text-[#9A6F14] border-[#E8B948]/50'
+                                : 'bg-[#EEF2E9] text-[#5A6552] border-[#DCE5D3]'
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {activeMilestoneUnlock ? (
+                              <Award className="h-4.5 w-4.5" />
+                            ) : (
+                              <Flame className="h-4.5 w-4.5" />
+                            )}
+                          </div>
+                        </div>
+
+                        {activeMilestoneUnlock && (
+                          <div
+                            role="status"
+                            aria-live="polite"
+                            className="relative flex items-start justify-between gap-2 rounded-xl border border-[#E8B948]/70 bg-[#FBF3DC] px-2.5 py-2 text-[#1F2718]"
+                          >
+                            <div className="flex items-start gap-1.5 min-w-0">
+                              <Sparkles
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B4831D]"
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-[10px] font-bold uppercase tracking-wide text-[#9A6F14]">
+                                  Milestone Unlocked!
+                                </p>
+                                <p className="text-[11px] font-bold leading-snug text-[#1F2718]">
+                                  {activeMilestoneUnlock.rewardEn}{' '}
+                                  <span dir="rtl" lang="ar" className="font-arabic-cairo text-[#3B4D2B]">
+                                    · {activeMilestoneUnlock.rewardAr}
+                                  </span>
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={dismissMilestoneUnlock}
+                              aria-label="Dismiss milestone unlock notice"
+                              className="shrink-0 rounded-md p-0.5 text-[#7A540C] hover:bg-[#E8B948]/25 hover:text-[#1F2718] cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="relative pt-2 border-t border-[#EEF2E9] space-y-2">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] leading-tight">
+                              <span
+                                className="font-semibold text-[#3B4D2B]"
+                                title={`${streakMilestoneInfo.rewardEn} · ${streakMilestoneInfo.rewardAr} (${streakMilestoneInfo.target} days)`}
+                              >
+                                Next: {streakMilestoneInfo.rewardEn}{' '}
+                                <span className="font-mono text-[#5A6552]">
+                                  ({streakMilestoneInfo.target}d)
+                                </span>
+                              </span>
+                              <span className="font-mono font-semibold tabular-nums text-[#9A6F14]">
+                                {streakMilestoneInfo.daysLeft}{' '}
+                                {streakMilestoneInfo.daysLeft === 1 ? 'day' : 'days'} left
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2E9]" aria-hidden="true">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#3E522D] transition-all duration-500 ease-out"
+                                style={{ width: `${streakMilestoneInfo.progressPct}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                            <span className="inline-flex items-center gap-1 font-medium text-[#5A6552]">
+                              <ShieldCheck className="h-3.5 w-3.5 text-[#3E522D]" aria-hidden="true" />
+                              <span>تجميد · Freeze</span>
                             </span>
-                            <span className="text-[11px] font-medium text-[#5A6552]">
-                              {effectiveStreakCount === 1 ? 'day' : 'days'}
+                            <span className="font-mono font-bold tabular-nums text-[#2D3B22]">
+                              {streakFreezeState.charges}/{MAX_STREAK_FREEZE_CHARGES}
                             </span>
                           </div>
-                          <p
-                            className={`mt-0.5 text-[11px] font-semibold leading-snug ${
-                              studiedToday ? 'text-[#9A6F14]' : 'text-[#6B7861]'
-                            }`}
+
+                          <button
+                            type="button"
+                            onClick={() => setIsBadgesOpen(true)}
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#2D3B22] hover:bg-[#FBF3DC] hover:border-[#D4A338]/70 transition-colors whitespace-nowrap cursor-pointer"
                           >
-                            {studiedToday ? 'Active today' : 'Read to extend'}
-                          </p>
-                        </div>
-                        <div
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
-                            studiedToday
-                              ? 'bg-[#FBF3DC] text-[#9A6F14] border-[#E8B948]/50'
-                              : 'bg-[#EEF2E9] text-[#5A6552] border-[#DCE5D3]'
-                          }`}
-                          aria-hidden="true"
-                        >
-                          <Flame className="h-4.5 w-4.5" />
+                            <Award className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                            <span className="font-arabic-cairo">الأوسمة</span>
+                            <span className="text-[10px] font-semibold text-[#5A6552]">
+                              · Badges ({unlockedBadges.length + ownedShopBadgeIds.length})
+                            </span>
+                          </button>
                         </div>
                       </div>
 
@@ -4137,6 +5592,16 @@ export default function App() {
                       />
                     </div>
                   </div>
+
+                  {/* Unified 7-Day Words + Reading Activity Calendar */}
+                  <ActivityCalendar7Days
+                    vocabCards={vocabCards}
+                    dailyLogs={dailyLogs}
+                    readingHistory={readingHistory}
+                    streakFreezeProtectedDates={streakFreezeState.protectedDates}
+                    onQuickStudy={() => setIsQuickStudyOpen(true)}
+                    onGoToLessons={handleSelectLevelsNav}
+                  />
                 </section>
               </div>
             )}
@@ -4287,6 +5752,10 @@ export default function App() {
             historyCount={readingHistory.length}
             notesCount={studyNotes.length}
             onOpenNotes={() => handleOpenNotes()}
+            badgesCount={unlockedBadges.length + ownedShopBadgeIds.length}
+            onOpenBadges={() => setIsBadgesOpen(true)}
+            rewardPoints={rewardsWallet.balance}
+            onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
             canAddContent={canAddContent}
             onOpenAddLesson={() => {
               if (canAddContent) {
@@ -4414,6 +5883,58 @@ export default function App() {
             onDeleteNote={handleDeleteNote}
           />
 
+          <BadgesDrawer
+            isOpen={isBadgesOpen}
+            onClose={() => setIsBadgesOpen(false)}
+            effectiveStreakCount={effectiveStreakCount}
+            studiedToday={studiedToday}
+            todayKey={todayKey}
+            unlockedBadges={unlockedBadges}
+            nextMilestone={{
+              target: streakMilestoneInfo.target,
+              daysLeft: streakMilestoneInfo.daysLeft,
+              progressPct: streakMilestoneInfo.progressPct,
+              rewardEn: streakMilestoneInfo.rewardEn,
+              rewardAr: streakMilestoneInfo.rewardAr,
+            }}
+            onStartStudying={() => setIsQuickStudyOpen(true)}
+            ownedShopBadgeIds={ownedShopBadgeIds}
+            equippedShopBadgeId={rewardsWallet.equippedShopBadgeId}
+            rewardPoints={rewardsWallet.balance}
+            onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
+          />
+
+          <RewardsShopModal
+            isOpen={isRewardsShopOpen}
+            onClose={() => setIsRewardsShopOpen(false)}
+            wallet={rewardsWallet}
+            streakFreeze={streakFreezeState}
+            preferences={preferences}
+            onPurchaseItem={handlePurchaseRewardItem}
+            onApplyItem={handleApplyRewardItem}
+          />
+
+          <DailyMissionsModal
+            isOpen={isDailyMissionsOpen}
+            onClose={() => setIsDailyMissionsOpen(false)}
+            rewardPoints={rewardsWallet.balance}
+            lessonsReadToday={dailyMissionsStatus.lessonsReadToday}
+            wordsPracticedToday={dailyMissionsStatus.wordsPracticedToday}
+            quickStudyDoneToday={dailyMissionsStatus.quickStudyDoneToday}
+            readMissionDone={dailyMissionsStatus.readMissionDone}
+            wordsMissionDone={dailyMissionsStatus.wordsMissionDone}
+            onGoToLessons={handleSelectLevelsNav}
+            onGoToVocabulary={() => handleSelectTab('vocabulary')}
+            onStartQuickStudy={() => {
+              if (vocabCards.length > 0) {
+                setIsQuickStudyOpen(true);
+              } else {
+                handleSelectTab('vocabulary');
+              }
+            }}
+            onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
+          />
+
           <QuickStudyModal
             isOpen={isQuickStudyOpen}
             cards={vocabCards}
@@ -4422,6 +5943,9 @@ export default function App() {
             onRateSrs={(id, rating) => {
               handleRateVocabCard(id, rating);
             }}
+            dailyWordGoal={safeDailyGoal}
+            wordsToday={wordsToday}
+            onSessionComplete={handleQuickStudyComplete}
             onGoToLessons={handleSelectLevelsNav}
             onGoToVocabulary={() => handleSelectTab('vocabulary')}
             onClose={() => setIsQuickStudyOpen(false)}
@@ -4502,6 +6026,57 @@ export default function App() {
             </div>
           )}
 
+          {streakUnlockToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="animate-fade-slide-up animate-streak-unlock fixed top-20 right-4 sm:right-6 z-50 flex max-w-sm items-center justify-between gap-3 rounded-2xl border border-[#FACC15]/75 bg-[#24301B]/95 px-4 py-3 text-xs text-[#FAFBF8] shadow-2xl backdrop-blur-md"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="animate-streak-badge-pop mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FACC15] to-[#D4A338] text-[#1F2718] shadow-xs">
+                  <Award className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles className="h-3 w-3 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                    <span className="font-bold text-[#FACC15]">Milestone Unlocked!</span>
+                  </div>
+                  <p className="mt-0.5 font-semibold text-white leading-snug">
+                    {streakUnlockToast.target}-Day Streak · {streakUnlockToast.rewardEn}
+                  </p>
+                  <p
+                    dir="rtl"
+                    lang="ar"
+                    className="font-arabic-cairo text-[11px] text-[#DCE5D3]"
+                  >
+                    تم فتح {streakUnlockToast.rewardAr}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStreakUnlockToast(null);
+                    setIsBadgesOpen(true);
+                  }}
+                  className="rounded-lg border border-[#FACC15]/50 bg-[#3B4D2B] px-2.5 py-1.5 text-[11px] font-bold text-[#FACC15] hover:bg-[#495E36] transition-colors whitespace-nowrap cursor-pointer touch-manipulation"
+                >
+                  الأوسمة · Badges
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStreakUnlockToast(null)}
+                  aria-label="Dismiss milestone notification"
+                  className="rounded-md p-1 text-[#DCE5D3] hover:bg-white/10 hover:text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {audioToast && (
             <div
               role="status"
@@ -4522,6 +6097,100 @@ export default function App() {
               </button>
             </div>
           )}
+
+          {pointsToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="animate-fade-slide-up fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 sm:right-6 z-50 flex items-center gap-2.5 rounded-2xl border border-[#FACC15]/70 bg-[#24301B]/95 px-4 py-2.5 text-xs text-[#FAFBF8] shadow-xl backdrop-blur-md"
+            >
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#FACC15] text-[#1F2718]">
+                <Coins className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-mono font-bold text-[#FACC15]">
+                  +{pointsToast.points} نقاط الإنجاز · pts
+                </p>
+                <p className="text-[11px] text-[#DCE5D3] leading-snug">
+                  <span className="font-arabic-cairo">{pointsToast.labelAr}</span> ·{' '}
+                  {pointsToast.labelEn}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPointsToast(null)}
+                aria-label="Dismiss points notification"
+                className="ml-1 rounded-md p-1 text-[#DCE5D3] hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {isAfter8Pm &&
+            !isDailyGoalReached &&
+            !eveningReminderMuted &&
+            eveningReminderDismissedDate !== todayKey && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="animate-fade-slide-up fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 left-4 right-4 sm:right-auto sm:left-6 z-40 sm:max-w-sm rounded-2xl border border-[#E8B948]/70 bg-[#FAFBF8] p-3.5 text-xs text-[#1F2718] shadow-xl space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] border border-[#E8B948]/60 text-[#9A6F14]">
+                      <Bell className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#2D3B22]">
+                        تذكير المساء · تبقى {Math.max(1, safeDailyGoal - wordsToday)} كلمات لهدف اليوم
+                      </p>
+                      <p className="text-[11px] text-[#5A6552] leading-snug">
+                        Just {Math.max(1, safeDailyGoal - wordsToday)} more{' '}
+                        {safeDailyGoal - wordsToday === 1 ? 'word' : 'words'} tonight to hit your
+                        daily goal &amp; earn +{DAILY_GOAL_POINTS} pts.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEveningReminderDismissedDate(todayKey)}
+                    aria-label="Dismiss evening reminder"
+                    className="rounded-md p-1 text-[#5A6552] hover:bg-[#EEF2E9] cursor-pointer shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEveningReminderDismissedDate(todayKey);
+                      setIsQuickStudyOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2D3B22] px-3 py-1.5 text-[11px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Zap className="h-3 w-3" aria-hidden="true" />
+                    <span className="font-arabic-cairo">دراسة سريعة · Study</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEveningReminderDismissedDate(todayKey)}
+                    className="inline-flex items-center rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#5A6552] hover:bg-[#EEF2E9] transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    لاحقاً · Dismiss
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEveningReminderMuted(true)}
+                    className="inline-flex items-center rounded-lg px-2 py-1.5 text-[11px] font-medium text-[#6B7861] hover:text-[#1F2718] hover:underline whitespace-nowrap cursor-pointer"
+                  >
+                    إيقاف التذكير · Mute
+                  </button>
+                </div>
+              </div>
+            )}
 
         </>
       )}

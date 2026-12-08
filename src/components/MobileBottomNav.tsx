@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   Bell,
   BookOpen,
   CheckCircle2,
+  Coins,
   GraduationCap,
   Headphones,
   History,
@@ -41,12 +43,16 @@ export interface MobileBottomNavProps {
   historyCount: number;
   notesCount: number;
   onOpenNotes: () => void;
+  badgesCount?: number;
+  onOpenBadges?: () => void;
   canAddContent: boolean;
   onOpenAddLesson: () => void;
   isAdmin: boolean;
   onOpenUserManagement?: () => void;
   isViewingLesson?: boolean;
   onExitLesson?: () => void;
+  rewardPoints?: number;
+  onOpenRewardsShop?: () => void;
 }
 
 export function MobileBottomNav({
@@ -64,10 +70,14 @@ export function MobileBottomNav({
   historyCount,
   notesCount,
   onOpenNotes,
+  badgesCount = 0,
+  onOpenBadges,
   canAddContent,
   onOpenAddLesson,
   isViewingLesson = false,
   onExitLesson,
+  rewardPoints = 0,
+  onOpenRewardsShop,
 }: MobileBottomNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -221,6 +231,46 @@ export function MobileBottomNav({
                 </span>
               )}
             </button>
+
+            {onOpenBadges && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenBadges();
+                }}
+                className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-white/12 bg-[#16200F]/70 px-3 py-2 text-left text-xs font-semibold text-[#FAFBF8] hover:border-[#FACC15]/60 transition-colors cursor-pointer touch-manipulation"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Award className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                  <span className="font-arabic-cairo leading-tight">الأوسمة · Badges</span>
+                </span>
+                {badgesCount > 0 && (
+                  <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums shrink-0">
+                    {badgesCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {onOpenRewardsShop && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenRewardsShop();
+                }}
+                className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-[#FACC15]/40 bg-[#16200F]/85 px-3 py-2 text-left text-xs font-semibold text-[#FEF08A] hover:border-[#FACC15] transition-colors cursor-pointer touch-manipulation"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Coins className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                  <span className="font-arabic-cairo leading-tight">المكافآت · Rewards</span>
+                </span>
+                <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums shrink-0">
+                  {rewardPoints}
+                </span>
+              </button>
+            )}
 
             {canAddContent && (
               <button

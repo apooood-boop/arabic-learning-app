@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
+  Flame,
   Layers,
   Loader2,
   RotateCcw,
   RotateCw,
+  Sparkles,
   Volume2,
   X,
   Zap,
@@ -60,6 +62,13 @@ interface QuickStudyModalProps {
   onGoToLessons: () => void;
   onGoToVocabulary: () => void;
   onClose: () => void;
+  dailyWordGoal?: number;
+  wordsToday?: number;
+  onSessionComplete?: (summary: {
+    reviewed: number;
+    mastered: number;
+    needsReview: number;
+  }) => void;
 }
 
 export function QuickStudyModal({
@@ -71,6 +80,9 @@ export function QuickStudyModal({
   onGoToLessons,
   onGoToVocabulary,
   onClose,
+  dailyWordGoal = 5,
+  wordsToday = 0,
+  onSessionComplete,
 }: QuickStudyModalProps) {
   const [sessionCardIds, setSessionCardIds] = useState<string[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -82,6 +94,7 @@ export function QuickStudyModal({
     easy: 0,
   });
   const [audioState, setAudioState] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const sessionCompletedNotifiedRef = useRef(false);
 
   const cardMap = useMemo(() => {
     const map = new Map<string, VocabCard>();
@@ -92,6 +105,7 @@ export function QuickStudyModal({
   const startFreshRound = useCallback(() => {
     stopArabicSpeech();
     setAudioState('idle');
+    sessionCompletedNotifiedRef.current = false;
     const picked = pickRandomQuickStudyCards(cards, 5, Date.now());
     setSessionCardIds(picked.map((c) => c.id));
     setCurrentIndex(0);
@@ -135,16 +149,27 @@ export function QuickStudyModal({
       stopArabicSpeech();
       setAudioState('idle');
       onRateSrs(currentCard.id, rating);
-      setResults((prev) => ({ ...prev, [rating]: prev[rating] + 1 }));
+      const nextResults = { ...results, [rating]: results[rating] + 1 };
+      setResults(nextResults);
 
       if (currentIndex + 1 >= sessionDeck.length) {
         setIsComplete(true);
+        if (!sessionCompletedNotifiedRef.current) {
+          sessionCompletedNotifiedRef.current = true;
+          const reviewed = nextResults.hard + nextResults.good + nextResults.easy;
+          const mastered = nextResults.good + nextResults.easy;
+          onSessionComplete?.({
+            reviewed,
+            mastered,
+            needsReview: nextResults.hard,
+          });
+        }
       } else {
         setIsFlipped(false);
         setCurrentIndex((idx) => idx + 1);
       }
     },
-    [currentCard, currentIndex, onRateSrs, sessionDeck.length]
+    [currentCard, currentIndex, onRateSrs, onSessionComplete, results, sessionDeck.length]
   );
 
   const handleListenCurrent = useCallback(() => {
@@ -303,93 +328,160 @@ export function QuickStudyModal({
               </div>
             </div>
           ) : isComplete ? (
-            <div className="rounded-2xl border border-[#DCE5D3] bg-white px-5 py-8 text-center space-y-5 shadow-2xs">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF2E9] text-[#2D3B22]">
-                <CheckCircle2 className="h-6 w-6 text-[#3B4D2B]" aria-hidden="true" />
-              </div>
-              <div className="space-y-1.5">
-                <h3
-                  dir="rtl"
-                  lang="ar"
-                  className="font-arabic-cairo text-2xl font-bold text-[#2D3B22]"
-                >
-                  أنهيت جولة الدراسة السريعة!
-                </h3>
-                <p className="text-sm text-[#5A6552]">
-                  Reviewed{' '}
-                  <span className="font-mono font-bold tabular-nums text-[#1F2718]">
-                    {results.hard + results.good + results.easy}
-                  </span>{' '}
-                  {results.hard + results.good + results.easy === 1 ? 'card' : 'cards'} and synced your SRS progress.
-                </p>
-              </div>
+            (() => {
+              const totalReviewed = results.hard + results.good + results.easy;
+              const masteredCount = results.good + results.easy;
+              const needsReviewCount = results.hard;
+              const safeGoal = Math.max(1, Math.min(50, dailyWordGoal));
+              const goalPct = Math.min(100, Math.round((wordsToday / safeGoal) * 100));
+              const goalReached = wordsToday >= safeGoal;
+              const remainingGoal = Math.max(0, safeGoal - wordsToday);
 
-              <div className="mx-auto grid max-w-md grid-cols-3 gap-3 border-y border-[#EEF2E9] py-4">
-                <div>
-                  <p className="font-mono text-2xl font-bold tabular-nums text-[#C2410C]">
-                    {results.hard}
-                  </p>
-                  <p className="text-[11px] font-medium text-[#5A6552]">صعب · Hard</p>
-                </div>
-                <div>
-                  <p className="font-mono text-2xl font-bold tabular-nums text-[#9A6F14]">
-                    {results.good}
-                  </p>
-                  <p className="text-[11px] font-medium text-[#5A6552]">جيد · Good</p>
-                </div>
-                <div>
-                  <p className="font-mono text-2xl font-bold tabular-nums text-[#2D3B22]">
-                    {results.easy}
-                  </p>
-                  <p className="text-[11px] font-medium text-[#5A6552]">سهل · Easy</p>
-                </div>
-              </div>
+              return (
+                <div className="rounded-2xl border border-[#DCE5D3] bg-white px-4 py-6 sm:px-6 sm:py-7 text-center space-y-5 shadow-2xs">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#E8B948]/45 bg-[#FBF3DC] text-[#9A6F14]">
+                    <CheckCircle2 className="h-6 w-6 text-[#2D3B22]" aria-hidden="true" />
+                  </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                {remainingDueCount > 0 ? (
-                  <button
-                    type="button"
-                    onClick={startFreshRound}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4.5 py-2 text-xs sm:text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors cursor-pointer"
-                  >
-                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                    <span className="font-arabic-cairo">
-                      جولة جديدة · New ({Math.min(5, remainingDueCount)})
-                    </span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onGoToLessons();
-                    }}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4.5 py-2 text-xs sm:text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors cursor-pointer"
-                  >
-                    <BookOpen className="h-4 w-4" aria-hidden="true" />
-                    <span className="font-arabic-cairo">الدروس · Lessons</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onGoToVocabulary();
-                  }}
-                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] transition-colors cursor-pointer"
-                >
-                  <Layers className="h-4 w-4 text-[#9A6F14]" aria-hidden="true" />
-                  <span className="font-arabic-cairo">مفرداتي · Vocab</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="inline-flex min-h-[42px] items-center rounded-xl px-3.5 py-2 text-xs font-semibold text-[#5A6552] hover:bg-[#EEF2E9] transition-colors cursor-pointer font-arabic-cairo"
-                >
-                  إغلاق · Done
-                </button>
-              </div>
-            </div>
+                  <div className="space-y-1.5">
+                    <h3
+                      dir="rtl"
+                      lang="ar"
+                      className="font-arabic-cairo text-xl sm:text-2xl font-bold text-[#2D3B22]"
+                    >
+                      ملخص جلسة الدراسة السريعة
+                    </h3>
+                    <p className="text-xs sm:text-sm text-[#5A6552]">
+                      Reviewed{' '}
+                      <span className="font-mono font-bold tabular-nums text-[#1F2718]">
+                        {totalReviewed}
+                      </span>{' '}
+                      {totalReviewed === 1 ? 'card' : 'cards'} ·{' '}
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#9A6F14]">
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        +5 نقاط الإنجاز · Points
+                      </span>
+                    </p>
+                  </div>
+
+                  {/* Primary Mastery Breakdown: Mastered vs Needs Review */}
+                  <div className="mx-auto grid max-w-md grid-cols-2 gap-3">
+                    <div className="rounded-xl border border-[#CFE0C3] bg-[#EEF2E9]/70 px-3 py-3">
+                      <p className="font-mono text-2xl font-bold tabular-nums text-[#2D3B22]">
+                        {masteredCount}
+                      </p>
+                      <p className="font-arabic-cairo text-xs font-bold text-[#2D3B22] mt-0.5">
+                        متقنة · Mastered
+                      </p>
+                      <p className="text-[10px] text-[#5A6552] mt-0.5">
+                        Good ({results.good}) · Easy ({results.easy})
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E8B948]/60 bg-[#FBF3DC]/75 px-3 py-3">
+                      <p className="font-mono text-2xl font-bold tabular-nums text-[#C2410C]">
+                        {needsReviewCount}
+                      </p>
+                      <p className="font-arabic-cairo text-xs font-bold text-[#9A3412] mt-0.5">
+                        تحتاج مراجعة · Needs Review
+                      </p>
+                      <p className="text-[10px] text-[#7A5B10] mt-0.5">
+                        Hard ({results.hard})
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Updated Daily Goal Progress */}
+                  <div className="mx-auto max-w-md rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3.5 text-left space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#1F2718]">
+                        <Flame className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                        <span className="font-arabic-cairo">الهدف اليومي</span>
+                        <span className="text-[#5A6552] font-medium">· Daily Goal</span>
+                      </span>
+                      <span className="font-mono font-bold tabular-nums text-[#2D3B22]">
+                        {wordsToday}/{safeGoal} ({goalPct}%)
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label={`Daily goal progress: ${wordsToday} of ${safeGoal} words`}
+                      aria-valuenow={wordsToday}
+                      aria-valuemin={0}
+                      aria-valuemax={safeGoal}
+                      className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2E9]"
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ease-out ${
+                          goalReached
+                            ? 'bg-gradient-to-r from-[#D4A338] to-[#FACC15]'
+                            : 'bg-gradient-to-r from-[#3E522D] to-[#24301B]'
+                        }`}
+                        style={{ width: `${goalPct}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] font-medium text-[#5A6552]">
+                      {goalReached ? (
+                        <span className="font-semibold text-[#9A6F14]">
+                          أحسنت! اكتمل هدفك اليومي · Daily Goal Achieved!
+                        </span>
+                      ) : (
+                        <span>
+                          تبقى <strong className="font-mono text-[#1F2718]">{remainingGoal}</strong>{' '}
+                          {remainingGoal === 1 ? 'word' : 'words'} لإكمال هدف اليوم
+                        </span>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    {remainingDueCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={startFreshRound}
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs sm:text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className="font-arabic-cairo">
+                          متابعة · Continue ({Math.min(5, remainingDueCount)})
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onGoToLessons();
+                        }}
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs sm:text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className="font-arabic-cairo">متابعة · Continue</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onGoToVocabulary();
+                      }}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Layers className="h-4 w-4 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                      <span className="font-arabic-cairo">مفرداتي · Vocab</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="inline-flex min-h-[42px] items-center rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-2 text-xs sm:text-sm font-semibold text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718] transition-colors whitespace-nowrap cursor-pointer font-arabic-cairo"
+                    >
+                      إغلاق · Close
+                    </button>
+                  </div>
+                </div>
+              );
+            })()
           ) : currentCard ? (
             <div className="space-y-4">
               {/* Progress Bar */}

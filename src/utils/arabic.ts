@@ -946,6 +946,7 @@ export function parsePastedTranscriptSegments(
 export function getArabicFontClass(fontStyle?: ArabicFontStyle | string): string {
   if (fontStyle === 'amiri') return 'font-arabic-amiri';
   if (fontStyle === 'naskh') return 'font-arabic-naskh';
+  if (fontStyle === 'heritage') return 'font-arabic-heritage';
   return 'font-arabic-scheherazade';
 }
 
