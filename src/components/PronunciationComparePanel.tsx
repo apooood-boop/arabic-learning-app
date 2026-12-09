@@ -50,8 +50,8 @@ export function PronunciationComparePanel({
       aria-label="Compare your saved recording with the AI pronunciation model"
       className="rounded-2xl border border-[#DCE5D3] bg-[#F6F9F2] p-4 sm:p-5 space-y-3.5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-0.5 min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
+        <div className="space-y-0.5 min-w-[240px] flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#2D3B22]">
               استمع لتسجيلك وقارنه بالنموذج

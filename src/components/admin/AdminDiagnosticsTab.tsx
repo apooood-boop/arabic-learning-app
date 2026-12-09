@@ -598,8 +598,8 @@ export function AdminDiagnosticsTab({
 
         {/* Automatic Data & Cache Repair Box */}
         <div className="rounded-2xl border border-[#3B4D2B]/30 bg-white p-4 space-y-3">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3">
+            <div className="w-full min-w-0">
               <h4 className="text-xs font-bold text-[#1F2718] flex flex-wrap items-center gap-1.5">
                 <Sparkles className="h-4 w-4 text-[#D4A338]" aria-hidden="true" />
                 <span>Automatic Data &amp; Cache Repair · الفحص والإصلاح التلقائي</span>

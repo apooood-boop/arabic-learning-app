@@ -456,11 +456,11 @@ export function BadgesDrawer({
               )}
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-[#EEF2E9] pt-3.5">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-t border-[#EEF2E9] pt-3.5">
               <div
                 role="tablist"
                 aria-label="Filter streak badges"
-                className="inline-flex w-full sm:w-auto flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#F4F7EF] p-1"
+                className="inline-flex w-full sm:w-auto flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#F4F7EF] p-1 shrink-0"
               >
                 <button
                   type="button"

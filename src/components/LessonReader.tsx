@@ -1834,8 +1834,8 @@ export function LessonReader({
         {/* AI Comprehension Quiz (اختبر فهمك) Section */}
         {wordCount > 0 && (
           <div className={`border-t px-4 py-6 sm:px-12 sm:py-8 transition-colors duration-200 ${themeStyles.quizSection}`}>
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-              <div className="space-y-1 min-w-0 flex-1">
+            <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+              <div className="space-y-1 min-w-[260px] flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${themeStyles.quizIconBox}`}>
                     <ClipboardCheck className="h-5 w-5 text-[#D4A338]" aria-hidden="true" />
@@ -2052,8 +2052,8 @@ export function LessonReader({
                       </div>
                     )}
 
-                    <div className={`rounded-2xl border p-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between shadow-2xs ${themeStyles.quizCard}`}>
-                      <div className="space-y-1 min-w-0 flex-1">
+                    <div className={`rounded-2xl border p-5 flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between shadow-2xs ${themeStyles.quizCard}`}>
+                      <div className="space-y-1 min-w-[240px] flex-1">
                         <p className={`font-display text-lg font-bold ${themeStyles.quizSummaryTitle}`}>
                           Score: {correctCount} / {quizQuestions.length} Correct
                         </p>

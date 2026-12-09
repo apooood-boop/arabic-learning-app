@@ -185,12 +185,12 @@ export function ActivityCalendar7Days({
     >
       <div className="space-y-4">
         {/* Harmonized Header + 3-Tab Filter */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[#EEF2E9]">
+        <div className="flex flex-col gap-3 pb-3.5 border-b border-[#EEF2E9]">
           <div className="flex items-start gap-2.5 min-w-0">
             <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22]">
               <CalendarDays className="h-4.5 w-4.5 text-[#3E522D]" aria-hidden="true" />
             </div>
-            <div className="min-w-0 space-y-0.5">
+            <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <h3 className="font-display text-sm sm:text-base font-bold text-[#1F2718] leading-snug">
                   7-Day Study Activity Calendar
@@ -215,7 +215,7 @@ export function ActivityCalendar7Days({
           <div
             role="tablist"
             aria-label="Filter 7-day activity calendar"
-            className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/75 p-1 shrink-0"
+            className="inline-flex max-w-full self-start flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/75 p-1"
           >
             <button
               type="button"

@@ -1259,8 +1259,8 @@ export function VocabularyView({
       ) : (
         <>
           {/* Unified Study & Mini-Game Switcher */}
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between rounded-2xl border border-[#DCE5D3] bg-white px-4 py-3 shadow-2xs">
-            <div className="flex flex-wrap items-baseline gap-2.5 min-w-0 flex-1">
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between rounded-2xl border border-[#DCE5D3] bg-white px-4 py-3 shadow-2xs">
+            <div className="flex flex-wrap items-baseline gap-2.5 min-w-[200px] flex-1">
               <span className="text-sm font-bold text-[#1F2718]">Study &amp; Practice</span>
               <span
                 dir="rtl"
@@ -2067,8 +2067,8 @@ export function VocabularyView({
                   repairingTranslations ||
                   repairSummary !== null) && (
                   <div className="rounded-2xl border border-[#3B4D2B]/35 bg-white px-4 py-3.5 shadow-2xs space-y-2.5">
-                    <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
-                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+                      <div className="flex items-start gap-2.5 min-w-[260px] flex-1">
                         <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#2D3B22] text-[#FACC15] border border-[#3B4D2B]">
                           <Languages className="h-4 w-4" aria-hidden="true" />
                         </span>

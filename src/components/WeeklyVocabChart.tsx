@@ -178,12 +178,12 @@ export function WeeklyVocabChart({
     <div aria-label="Weekly vocabulary learning progress" className={wrapperClass}>
       <div className="space-y-4">
         {/* Harmonized Header + Segmented Mode Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[#EEF2E9]">
+        <div className="flex flex-col gap-3 pb-3.5 border-b border-[#EEF2E9]">
           <div className="flex items-start gap-2.5 min-w-0">
             <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8B948]/45">
               <TrendingUp className="h-4.5 w-4.5" aria-hidden="true" />
             </div>
-            <div className="min-w-0 space-y-0.5">
+            <div className="min-w-0 flex-1 space-y-0.5">
               <h3 className="font-display text-sm sm:text-base font-bold text-[#1F2718] leading-snug">
                 Weekly Vocabulary Progress
               </h3>
@@ -196,7 +196,7 @@ export function WeeklyVocabChart({
           <div
             role="group"
             aria-label="Chart metric mode"
-            className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/75 p-1 shrink-0"
+            className="inline-flex max-w-full self-start flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/75 p-1"
           >
             <button
               type="button"

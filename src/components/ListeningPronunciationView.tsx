@@ -2930,8 +2930,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'repeat' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3.5 border-b border-[#EEF2E9] pb-4">
+            <div className="w-full min-w-0 space-y-1">
               <h2
                 dir="rtl"
                 lang="ar"
@@ -2939,12 +2939,12 @@ export function ListeningPronunciationView({
               >
                 التكرار وتقييم النطق
               </h2>
-              <p className="text-xs text-[#5A6552] mt-0.5">
+              <p className="text-xs sm:text-[13px] text-[#5A6552] leading-relaxed">
                 Listen closely at normal or slow speed, then record yourself reading aloud.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               {(
                 [
                   { id: 'all', label: 'الكل · All' },
@@ -3476,8 +3476,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'dictation' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3.5 border-b border-[#EEF2E9] pb-4">
+            <div className="w-full min-w-0 space-y-1">
               <h2
                 dir="rtl"
                 lang="ar"
@@ -3485,7 +3485,7 @@ export function ListeningPronunciationView({
               >
                 الإملاء الذكي
               </h2>
-              <p className="text-xs text-[#5A6552] mt-0.5">
+              <p className="text-xs sm:text-[13px] text-[#5A6552] leading-relaxed">
                 Hear the word or sentence without seeing the text, write it in Arabic, and spot subtle sound differences.
               </p>
             </div>
@@ -3935,8 +3935,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'pairs' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3.5 border-b border-[#EEF2E9] pb-4">
+            <div className="w-full min-w-0 space-y-1">
               <h2
                 dir="rtl"
                 lang="ar"
@@ -3944,7 +3944,7 @@ export function ListeningPronunciationView({
               >
                 المتشابهات الصوتية
               </h2>
-              <p className="text-xs text-[#5A6552] mt-0.5">
+              <p className="text-xs sm:text-[13px] text-[#5A6552] leading-relaxed">
                 Master similar-sounding Arabic word pairs, then test your ear in «اختبرني».
               </p>
             </div>
@@ -4300,8 +4300,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'drills' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3.5 border-b border-[#EEF2E9] pb-4">
+            <div className="w-full min-w-0 space-y-1">
               <div className="flex flex-wrap items-baseline gap-2">
                 <h2
                   dir="rtl"
@@ -4314,7 +4314,7 @@ export function ListeningPronunciationView({
                   · Listen &amp; Pronounce Check
                 </span>
               </div>
-              <p className="text-xs text-[#5A6552] mt-0.5">
+              <p className="text-xs sm:text-[13px] text-[#5A6552] leading-relaxed">
                 {drillSubTab === 'listen_choose'
                   ? 'Listen to Arabic speech first, then pick the matching meaning or natural response.'
                   : 'Read full sentences aloud adapted to your level and review your word-level fluency score.'}
@@ -5059,8 +5059,8 @@ export function ListeningPronunciationView({
       {/* =================================================================== */}
       {activeMode === 'free' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
-          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 border-b border-[#EEF2E9] pb-4">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 border-b border-[#EEF2E9] pb-4">
+            <div className="min-w-0 flex-1 space-y-1">
               <h2
                 dir="rtl"
                 lang="ar"
@@ -5068,10 +5068,12 @@ export function ListeningPronunciationView({
               >
                 تكلم / قل شيئاً
               </h2>
-              <p className="text-xs text-[#5A6552] mt-0.5">
+              <p className="text-xs sm:text-[13px] text-[#5A6552] leading-relaxed">
                 Speak freely in Arabic about any story, news, or daily thought — get gentle, practical feedback without nitpicking.
               </p>
             </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
 
             <button
               type="button"
@@ -5090,6 +5092,7 @@ export function ListeningPronunciationView({
                 كيف تتحدث؟
               </span>
             </button>
+            </div>
           </div>
 
           {showSpeakGuide && (

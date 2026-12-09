@@ -2618,7 +2618,7 @@ export default function App() {
   ]);
 
   const handleSimulateReferral = useCallback(() => {
-    if (!currentUser) return;
+    if (!currentUser || !isAdminUser(currentUser)) return;
     const dummyFriendId = `friend_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     try {
       const rawLedger = localStorage.getItem('qalam_referral_ledger_v1');
@@ -2634,8 +2634,8 @@ export default function App() {
       id: `ref_bonus_${dummyFriendId}_${now}`,
       type: 'referral_bonus',
       points: REFERRAL_BONUS_POINTS,
-      labelAr: 'مكافأة دعوة صديق جديد: +50 نقطة',
-      labelEn: 'Referral Bonus: +50 points',
+      labelAr: 'مكافأة دعوة صديق جديد: +50 نقطة (تجربة المدير)',
+      labelEn: 'Referral Bonus: +50 points (Admin test)',
       timestamp: now,
     };
     setRewardsWallet((prev) => ({
@@ -2651,8 +2651,8 @@ export default function App() {
     }));
     showPointsEarnedToast(
       REFERRAL_BONUS_POINTS,
-      'تم تسجيل صديق جديد بنجاح! +50 نقطة مكافأة',
-      'New friend registered via your link! +50 points bonus'
+      'تم تسجيل صديق جديد بنجاح! +50 نقطة مكافأة (تجربة المدير)',
+      'New friend registered via your link! +50 points bonus (Admin test)'
     );
   }, [currentUser, userReferralCode, setRewardsWallet, showPointsEarnedToast]);
 
@@ -5514,8 +5514,8 @@ export default function App() {
                   className="scroll-mt-20 space-y-5 animate-fade-slide-up"
                 >
                   <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-5 sm:p-7 text-[#FAFBF8] shadow-lg">
-                    <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                      <div className="space-y-1.5 min-w-0 flex-1">
+                    <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                      <div className="space-y-1.5 min-w-[280px] flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
                           <BookOpen className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
                           <span>Reading Curriculum</span>
@@ -6301,7 +6301,7 @@ export default function App() {
                     currentUser={currentUser}
                     referralCode={userReferralCode}
                     invitedCount={rewardsWallet.invitedUserIds?.length ?? 0}
-                    onSimulateInvite={handleSimulateReferral}
+                    onSimulateInvite={isAdminUser(currentUser) ? handleSimulateReferral : undefined}
                   />
                 </section>
               </div>

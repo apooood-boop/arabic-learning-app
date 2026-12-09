@@ -329,8 +329,8 @@ export function PracticeMode({
     <section className="mx-auto max-w-3xl space-y-6 animate-fade-slide-up">
       {/* Top Controls + Game Mode Switcher */}
       {embeddedInVocab ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-3">
-          <div className="space-y-0.5 min-w-0 flex-1">
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-3.5">
+          <div className="w-full space-y-1 min-w-0">
             <p className="text-xs font-bold text-[#1F2718]">
               {scope === 'hard'
                 ? 'Focused Hard Cards Queue · البطاقات الصعبة'
@@ -387,8 +387,8 @@ export function PracticeMode({
       ) : (
         <div className="space-y-4">
           <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
-            <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-              <div className="space-y-2 max-w-2xl min-w-0 flex-1">
+            <div className="flex flex-col gap-4">
+              <div className="w-full space-y-2 min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
                   <Layers className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
                   <span>Practice Studio</span>

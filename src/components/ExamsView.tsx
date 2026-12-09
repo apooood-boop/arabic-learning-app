@@ -1132,8 +1132,8 @@ export function ExamsView({
             {/* Mistake Review Section (In-Place Unlockable) */}
             {missedQuestions.length > 0 && (
               <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-sm space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF2E9] pb-3">
-                  <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF2E9] pb-3">
+                  <div className="space-y-0.5 min-w-[220px] flex-1">
                     <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-base font-bold text-[#2D3B22]">
                       شرح مفصل للأخطاء · Mistake Review
                     </h3>
@@ -1267,8 +1267,8 @@ export function ExamsView({
 
           {/* Question Prompt */}
           <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-              <div className="space-y-1 min-w-0 flex-1">
+            <div className="flex flex-col gap-3">
+              <div className="space-y-1 w-full min-w-0">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#9A6F14]">
                   {currentQuestion.type === 'fill_blank'
                     ? 'Fill in the Blank'
