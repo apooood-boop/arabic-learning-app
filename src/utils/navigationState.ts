@@ -113,7 +113,7 @@ export const DEFAULT_LISTENING_SUBSTATE: ListeningSubState = {
 
 export const DEFAULT_EXAMS_SUBSTATE: ExamsSubState = {
   focus: 'saved',
-  questionCount: 5,
+  questionCount: 8,
 };
 
 export const DEFAULT_HISTORY_SUBSTATE: HistorySubState = {

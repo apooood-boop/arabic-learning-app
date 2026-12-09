@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Languages,
   Loader2,
+  Lock,
   Plus,
   Sparkles,
   Volume2,
@@ -57,7 +58,10 @@ interface WordContextMenuProps {
   onCloseCompare?: () => void;
   extraExamplesLoading?: boolean;
   extraExamplesNotice?: string | null;
+  moreExamplesLocked?: boolean;
+  moreExamplesPrice?: number;
   onFetchMoreExamples?: () => void;
+  onOpenDailyMissions?: () => void;
   onAddToVocabulary: () => void;
   onOpenVocabulary: () => void;
   onClose: () => void;
@@ -81,7 +85,10 @@ export function WordContextMenu({
   onCloseCompare,
   extraExamplesLoading = false,
   extraExamplesNotice = null,
+  moreExamplesLocked = false,
+  moreExamplesPrice = 25,
   onFetchMoreExamples,
+  onOpenDailyMissions,
   onAddToVocabulary,
   onOpenVocabulary,
   onClose,
@@ -517,12 +524,19 @@ export function WordContextMenu({
                         >
                           {extraExamplesLoading ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                          ) : moreExamplesLocked ? (
+                            <Lock className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                           ) : (
                             <Sparkles className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                           )}
                           <span>
                             {extraExamplesLoading ? 'جاري الجلب... · Loading' : 'أمثلة إضافية · More'}
                           </span>
+                          {!extraExamplesLoading && moreExamplesLocked && (
+                            <span className="rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                              {moreExamplesPrice} · Unlock
+                            </span>
+                          )}
                         </button>
                       )}
                     </div>
@@ -728,9 +742,24 @@ export function WordContextMenu({
                   )}
 
                   {extraExamplesNotice && (
-                    <p className="rounded-lg border border-[#DCE5D3] bg-[#EEF2E9]/70 px-3 py-1.5 text-[11px] font-medium text-[#2D3B22]">
-                      {extraExamplesNotice}
-                    </p>
+                    <div
+                      className={`rounded-lg border px-3 py-2 text-[11px] font-medium flex flex-wrap items-center justify-between gap-2 ${
+                        extraExamplesNotice.includes('You need')
+                          ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A540E]'
+                          : 'border-[#DCE5D3] bg-[#EEF2E9]/70 text-[#2D3B22]'
+                      }`}
+                    >
+                      <span>{extraExamplesNotice}</span>
+                      {extraExamplesNotice.includes('You need') && onOpenDailyMissions && (
+                        <button
+                          type="button"
+                          onClick={onOpenDailyMissions}
+                          className="rounded-md bg-[#2D3B22] px-2 py-1 text-[10px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] cursor-pointer whitespace-nowrap"
+                        >
+                          اكسب نقاط · Earn Points
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   {onFetchMoreExamples && (
@@ -747,11 +776,20 @@ export function WordContextMenu({
                         </>
                       ) : (
                         <>
-                          <Plus className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                          {moreExamplesLocked ? (
+                            <Lock className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                          )}
                           <span>Fetch More AI Usage Examples</span>
                           <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px]">
                             · أمثلة إضافية
                           </span>
+                          {moreExamplesLocked && (
+                            <span className="rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                              {moreExamplesPrice} pts · Unlock
+                            </span>
+                          )}
                         </>
                       )}
                     </button>

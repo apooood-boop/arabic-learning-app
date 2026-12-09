@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Coins,
   Crown,
   Eye,
   EyeOff,
+  Gift,
   KeyRound,
   Loader2,
   Lock,
@@ -15,10 +17,12 @@ import {
 import { AdminManagedAccount, AuthUser, UserRole } from '../../types/arabic';
 import {
   adminDeleteUser,
+  adminGrantSpendablePointsAsync,
   adminResetUserPassword,
   adminUpdateUserRoleAsync,
   getActiveUser,
   getUserInitials,
+  isAdminUser,
   MIN_PASSWORD_LENGTH,
 } from '../../utils/auth';
 
@@ -56,6 +60,13 @@ export function AdminUsersTab({
   const [resetError, setResetError] = useState<string | null>(null);
   const [savingReset, setSavingReset] = useState(false);
   const [updatingRoleUserId, setUpdatingRoleUserId] = useState<string | null>(null);
+  const [grantTargetId, setGrantTargetId] = useState<string | null>(null);
+  const [grantPointsInput, setGrantPointsInput] = useState('25');
+  const [grantReasonInput, setGrantReasonInput] = useState('');
+  const [grantError, setGrantError] = useState<string | null>(null);
+  const [savingGrant, setSavingGrant] = useState(false);
+
+  const canManageAdminActions = isAdminUser(currentUser);
 
   useEffect(() => {
     setSearchQuery('');
@@ -66,6 +77,11 @@ export function AdminUsersTab({
     setShowNewPassword(false);
     setResetError(null);
     setUpdatingRoleUserId(null);
+    setGrantTargetId(null);
+    setGrantPointsInput('25');
+    setGrantReasonInput('');
+    setGrantError(null);
+    setSavingGrant(false);
   }, [resetSignal]);
 
   const filteredAccounts = useMemo(() => {
@@ -144,12 +160,67 @@ export function AdminUsersTab({
 
   const openInlineReset = (accountId: string) => {
     setDeleteConfirmId(null);
+    setGrantTargetId(null);
+    setGrantError(null);
     setResetTargetId((prev) => (prev === accountId ? null : accountId));
     setNewPassword('');
     setConfirmPassword('');
     setShowNewPassword(false);
     setResetError(null);
     onNotice(null);
+  };
+
+  const openInlineGrant = (accountId: string) => {
+    if (!canManageAdminActions) return;
+    setDeleteConfirmId(null);
+    setResetTargetId(null);
+    setResetError(null);
+    setGrantTargetId((prev) => (prev === accountId ? null : accountId));
+    setGrantPointsInput('25');
+    setGrantReasonInput('');
+    setGrantError(null);
+    onNotice(null);
+  };
+
+  const handleSubmitGrantPoints = async (e: FormEvent, account: AdminManagedAccount) => {
+    e.preventDefault();
+    if (!canManageAdminActions || savingGrant) return;
+    setGrantError(null);
+    onError(null);
+    onNotice(null);
+
+    const parsed = Number(grantPointsInput.trim());
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 10000) {
+      setGrantError(
+        'أدخل عدد نقاط صحيحاً وموجباً بين 1 و 10000 · Enter a positive integer between 1 and 10,000.'
+      );
+      return;
+    }
+
+    setSavingGrant(true);
+    try {
+      const cleanReason = grantReasonInput.trim();
+      const res = await adminGrantSpendablePointsAsync({
+        actorUser: currentUser,
+        targetUserId: account.id,
+        targetEmail: account.email,
+        points: parsed,
+        reason: cleanReason || undefined,
+      });
+      onAccountsChange(res.accounts);
+      setGrantTargetId(null);
+      setGrantPointsInput('25');
+      setGrantReasonInput('');
+      onNotice(
+        `تم منح +${parsed} نقطة للإنفاق لـ ${account.name} (${account.email}) — الرصيد الحالي القابل للإنفاق: ${res.newSpendableBalance} نقطة${
+          cleanReason ? ` · السبب: ${cleanReason}` : ''
+        }. · Granted +${parsed} spendable pts.`
+      );
+    } catch (err) {
+      setGrantError(err instanceof Error ? err.message : 'Failed to grant points.');
+    } finally {
+      setSavingGrant(false);
+    }
   };
 
   const handleSubmitAdminReset = async (e: FormEvent, account: AdminManagedAccount) => {
@@ -232,7 +303,9 @@ export function AdminUsersTab({
           filteredAccounts.map((acc) => {
             const isSelf = acc.id === currentUser.id;
             const isResetOpen = resetTargetId === acc.id;
+            const isGrantOpen = grantTargetId === acc.id;
             const isDeleteConfirm = deleteConfirmId === acc.id;
+            const spendableBalance = Math.max(0, Math.floor(Number(acc.spendableBalance ?? 0)));
 
             return (
               <div
@@ -273,8 +346,19 @@ export function AdminUsersTab({
                     </div>
                   </div>
 
-                  {/* Role Badge */}
+                  {/* Spendable Balance & Role Badges */}
                   <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      title="الرصيد الحالي القابل للإنفاق · Current spendable points balance"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E8B948]/70 bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-bold text-[#7A560B] tabular-nums"
+                    >
+                      <Coins className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                        رصيد الإنفاق:
+                      </span>
+                      <span className="font-mono">{spendableBalance} pts</span>
+                    </span>
+
                     {acc.isPrimaryOwner ? (
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FACC15]/65 bg-[#16200F] px-3 py-1 text-[11px] font-bold text-[#FACC15]">
                         <Crown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -341,6 +425,7 @@ export function AdminUsersTab({
                             type="button"
                             onClick={() => {
                               setResetTargetId(null);
+                              setGrantTargetId(null);
                               setDeleteConfirmId((prev) =>
                                 prev === acc.id ? null : acc.id
                               );
@@ -354,6 +439,22 @@ export function AdminUsersTab({
                           </button>
                         )}
                       </>
+                    )}
+
+                    {canManageAdminActions && (
+                      <button
+                        type="button"
+                        aria-expanded={isGrantOpen}
+                        onClick={() => openInlineGrant(acc.id)}
+                        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
+                          isGrantOpen
+                            ? 'bg-[#2D3B22] text-[#FACC15]'
+                            : 'border border-[#E8B948]/80 bg-[#FBF3DC] text-[#7A560B] hover:bg-[#F5E6BE]'
+                        }`}
+                      >
+                        <Gift className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>منح نقاط · Grant Points</span>
+                      </button>
                     )}
 
                     <button
@@ -371,6 +472,121 @@ export function AdminUsersTab({
                     </button>
                   </div>
                 </div>
+
+                {/* Inline Admin Grant Spendable Points Form */}
+                {canManageAdminActions && isGrantOpen && (
+                  <form
+                    onSubmit={(e) => void handleSubmitGrantPoints(e, acc)}
+                    className="mt-3 rounded-xl border border-[#E8B948]/75 bg-[#FBF7EB] p-3.5 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-[#2D3B22] break-words">
+                          <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                            منح نقاط قابلة للإنفاق لـ
+                          </span>{' '}
+                          <span className="underline">{acc.name}</span>
+                        </p>
+                        <p className="text-[11px] text-[#6A5218]">
+                          يُضاف الرصيد إلى نقاط الإنفاق فقط ولا يؤثر على إجمالي التقدم أو رتبة قلم · Spendable balance only.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {[25, 50, 100].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              setGrantPointsInput(String(preset));
+                              setGrantError(null);
+                            }}
+                            className={`min-h-[30px] rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer touch-manipulation ${
+                              grantPointsInput.trim() === String(preset)
+                                ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                                : 'border-[#E8B948]/70 bg-white text-[#7A560B] hover:bg-[#FBF3DC]'
+                            }`}
+                          >
+                            +{preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {grantError && (
+                      <p className="rounded-lg border border-amber-300 bg-[#FEF7E6] px-3 py-1.5 text-xs font-medium text-[#7C4A03]">
+                        {grantError}
+                      </p>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="relative">
+                        <Coins
+                          className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9A6F14]"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          max={10000}
+                          step={1}
+                          required
+                          aria-label={`Points to grant to ${acc.email}`}
+                          value={grantPointsInput}
+                          onChange={(e) => {
+                            setGrantPointsInput(e.target.value);
+                            if (grantError) setGrantError(null);
+                          }}
+                          placeholder="Points (1–10000)"
+                          className="min-h-[38px] w-full rounded-xl border border-[#E8D7A7] bg-white pl-8 pr-3 py-2 font-mono text-xs font-bold text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none focus:ring-2 focus:ring-[#FACC15]/40"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <input
+                          type="text"
+                          maxLength={160}
+                          aria-label={`Optional reason for granting points to ${acc.email}`}
+                          value={grantReasonInput}
+                          onChange={(e) => setGrantReasonInput(e.target.value)}
+                          placeholder="السبب اختياري (مثال: مكافأة تشجيعية أو تعويض) · Optional reason"
+                          className="min-h-[38px] w-full rounded-xl border border-[#E8D7A7] bg-white px-3 py-2 text-xs text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none focus:ring-2 focus:ring-[#FACC15]/40"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={savingGrant}
+                        onClick={() => {
+                          setGrantTargetId(null);
+                          setGrantError(null);
+                        }}
+                        className="min-h-[36px] rounded-xl border border-[#DCE5D3] bg-white px-3 py-1.5 text-xs font-semibold text-[#4A5543] hover:bg-[#EEF2E9] disabled:opacity-60 whitespace-nowrap cursor-pointer touch-manipulation"
+                      >
+                        إلغاء · Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingGrant}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3.5 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-60 whitespace-nowrap cursor-pointer touch-manipulation"
+                      >
+                        {savingGrant ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FACC15]" aria-hidden="true" />
+                        ) : (
+                          <Gift className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                        )}
+                        <span>
+                          {savingGrant
+                            ? 'جاري المنح... · Granting'
+                            : 'تأكيد المنح · Grant Points'}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {/* Inline Delete Confirmation (Protected against Primary Owner) */}
                 {isDeleteConfirm && !acc.isPrimaryOwner && !isSelf && (

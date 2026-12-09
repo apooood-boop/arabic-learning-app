@@ -155,6 +155,23 @@ export interface GeminiRestResult {
   modelUsed?: string;
 }
 
+function isHtmlResponsePayload(contentType: string, bodyText: string): boolean {
+  if (contentType.toLowerCase().includes('text/html')) {
+    return true;
+  }
+  return /^\s*(?:<!doctype\b|<html\b|<head\b|<body\b)/i.test(bodyText);
+}
+
+function tryParseJsonObject(bodyText: string): unknown | null {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchGeminiGenerateContent(params: {
   model: string;
   apiKey?: string;
@@ -237,17 +254,38 @@ export async function fetchGeminiGenerateContent(params: {
         headers: directHeaders,
         body: JSON.stringify(params.payload || {}),
       });
+      const directText = await directRes.text().catch(() => '');
+      const directContentType = (directRes.headers.get('content-type') || '').toLowerCase();
+
       if (directRes.ok) {
+        if (isHtmlResponsePayload(directContentType, directText) || !tryParseJsonObject(directText)) {
+          const invalidPayloadMsg = 'Direct Gemini endpoint returned non-JSON/HTML content.';
+          const errorJson = JSON.stringify({ error: { message: invalidPayloadMsg } });
+          return {
+            response: new Response(errorJson, {
+              status: 502,
+              statusText: 'Bad Gateway',
+              headers: { 'Content-Type': 'application/json' },
+            }),
+            errorBody: errorJson,
+            errorMessage: invalidPayloadMsg,
+            url: targetGoogleUrl,
+            modelUsed: effectiveModel,
+          };
+        }
         return {
-          response: directRes,
+          response: new Response(directText, {
+            status: directRes.status,
+            statusText: directRes.statusText,
+            headers: { 'Content-Type': directContentType || 'application/json; charset=utf-8' },
+          }),
           errorBody: '',
           url: targetGoogleUrl,
           modelUsed: effectiveModel,
         };
       }
 
-      const directErr = await directRes.text().catch(() => '');
-      if (isGeminiModelNotFound404(directRes.status, directErr)) {
+      if (isGeminiModelNotFound404(directRes.status, directText)) {
         markGeminiModelUnavailable(effectiveModel);
         if (isTextFallbackModel(effectiveModel)) {
           const nextModel = pickAvailableTextModel(effectiveModel, attempted);
@@ -262,16 +300,18 @@ export async function fetchGeminiGenerateContent(params: {
       }
 
       let directMsg = '';
-      try {
-        const parsedDirect = JSON.parse(directErr) as { error?: { message?: string } };
-        directMsg = parsedDirect?.error?.message || '';
-      } catch {
-        // ignore
+      const parsedDirect = tryParseJsonObject(directText) as { error?: { message?: string } } | null;
+      if (parsedDirect?.error?.message) {
+        directMsg = parsedDirect.error.message;
       }
       return {
-        response: directRes,
-        errorBody: directErr,
-        errorMessage: directMsg || directErr,
+        response: new Response(directText, {
+          status: directRes.status,
+          statusText: directRes.statusText,
+          headers: { 'Content-Type': directContentType || 'application/json' },
+        }),
+        errorBody: directText,
+        errorMessage: directMsg || directText,
         url: targetGoogleUrl,
         modelUsed: effectiveModel,
       };
@@ -291,6 +331,7 @@ export async function fetchGeminiGenerateContent(params: {
         response: new Response(JSON.stringify({ error: { message: deployHint } }), {
           status: 503,
           statusText: 'Service Unavailable',
+          headers: { 'Content-Type': 'application/json' },
         }),
         errorBody: deployHint,
         errorMessage: deployHint,
@@ -315,25 +356,48 @@ export async function fetchGeminiGenerateContent(params: {
     });
 
     const headerModelUsed = res.headers.get('X-Qalam-Gemini-Model') || effectiveModel;
+    const responseContentType = (res.headers.get('content-type') || '').toLowerCase();
+    const responseText = await res.text().catch(() => '');
+    const isHtml = isHtmlResponsePayload(responseContentType, responseText);
+
+    if (
+      res.status === 405 ||
+      isHtml ||
+      (res.status === 404 && !isGeminiModelNotFound404(404, responseText))
+    ) {
+      proxyRouteUnavailable = true;
+      console.warn(
+        `[${logPrefix}] Server route POST /api/gemini/generateContent returned ${
+          isHtml ? 'HTML instead of JSON' : `HTTP ${res.status}`
+        }; using direct fallback when client key is present.`
+      );
+      return await callDirectGoogle(res.status === 404 ? 404 : 405);
+    }
 
     if (res.ok) {
+      if (!tryParseJsonObject(responseText)) {
+        proxyRouteUnavailable = true;
+        console.warn(
+          `[${logPrefix}] Server route POST /api/gemini/generateContent returned invalid JSON; falling back cleanly.`
+        );
+        return await callDirectGoogle(405);
+      }
       return {
-        response: res,
+        response: new Response(responseText, {
+          status: res.status,
+          statusText: res.statusText,
+          headers: {
+            'Content-Type': responseContentType || 'application/json; charset=utf-8',
+            ...(headerModelUsed ? { 'X-Qalam-Gemini-Model': headerModelUsed } : {}),
+          },
+        }),
         errorBody: '',
         url: targetGoogleUrl,
         modelUsed: headerModelUsed,
       };
     }
 
-    if (res.status === 405) {
-      proxyRouteUnavailable = true;
-      console.warn(
-        `[${logPrefix}] Worker route POST /api/gemini/generateContent returned HTTP 405; using direct fallback when client key is present.`
-      );
-      return await callDirectGoogle(405);
-    }
-
-    const errorBody = await res.text().catch(() => '');
+    const errorBody = responseText;
 
     if (res.status === 404 && isGeminiModelNotFound404(404, errorBody)) {
       markGeminiModelUnavailable(effectiveModel);
@@ -350,13 +414,9 @@ export async function fetchGeminiGenerateContent(params: {
     }
 
     let errorMessage = '';
-    try {
-      const parsed = JSON.parse(errorBody) as { error?: { message?: string } };
-      if (parsed?.error?.message) {
-        errorMessage = parsed.error.message;
-      }
-    } catch {
-      // not JSON
+    const parsedErr = tryParseJsonObject(errorBody) as { error?: { message?: string } } | null;
+    if (parsedErr?.error?.message) {
+      errorMessage = parsedErr.error.message;
     }
 
     const detailMsg = errorMessage || errorBody || res.statusText;
@@ -365,7 +425,11 @@ export async function fetchGeminiGenerateContent(params: {
     );
 
     return {
-      response: res,
+      response: new Response(errorBody, {
+        status: res.status,
+        statusText: res.statusText,
+        headers: { 'Content-Type': responseContentType || 'application/json' },
+      }),
       errorBody,
       errorMessage,
       url: targetGoogleUrl,
@@ -381,7 +445,10 @@ export async function fetchGeminiGenerateContent(params: {
     const errorBody = err instanceof Error ? err.message : String(err);
     console.error(`[${logPrefix}] Network error contacting server Gemini proxy:`, errorBody);
     return {
-      response: new Response(JSON.stringify({ error: { message: errorBody } }), { status: 500 }),
+      response: new Response(JSON.stringify({ error: { message: errorBody } }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }),
       errorBody,
       errorMessage: errorBody,
       url: targetGoogleUrl,

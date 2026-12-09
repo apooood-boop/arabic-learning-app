@@ -20,6 +20,7 @@ import {
   Sun,
   Video,
   Volume2,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -30,9 +31,14 @@ import {
   ReaderPreferences,
   ReaderTheme,
   ReadingHistoryItem,
+  RewardShopItem,
   TranscriptSegment,
   VocabCard,
 } from '../types/arabic';
+import {
+  REWARD_READER_EXTRA_QUIZ_ID,
+  REWARDS_SHOP_CATALOG,
+} from '../data/rewardsCatalog';
 import {
   applySmartPartialTashkeel,
   countArabicWords,
@@ -75,6 +81,15 @@ interface LessonReaderProps {
   onEditLesson?: (lesson: Lesson) => void;
   unlockedFonts?: ArabicFontStyle[];
   unlockedThemes?: ReaderTheme[];
+  ownedRewardIds?: string[];
+  rewardBalance?: number;
+  onUnlockFeatureInPlace?: (itemId: string) => {
+    ok: boolean;
+    missingPoints?: number;
+    item?: RewardShopItem;
+    message?: string;
+  };
+  onOpenDailyMissions?: () => void;
   onOpenRewardsShop?: () => void;
 }
 
@@ -465,6 +480,9 @@ export function LessonReader({
   onEditLesson,
   unlockedFonts,
   unlockedThemes,
+  ownedRewardIds = [],
+  onUnlockFeatureInPlace,
+  onOpenDailyMissions,
   onOpenRewardsShop,
 }: LessonReaderProps) {
   const activeReadingTheme = normalizeReadingTheme(preferences.readingTheme);
@@ -488,7 +506,16 @@ export function LessonReader({
   const [quizError, setQuizError] = useState<string | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
   const [quizAttempt, setQuizAttempt] = useState(0);
+  const [quizUnlockNotice, setQuizUnlockNotice] = useState<{
+    ok: boolean;
+    text: string;
+    missingPoints?: number;
+  } | null>(null);
   const askedQuizQuestionsRef = useRef<string[]>([]);
+
+  const hasExtraQuizUnlocked = ownedRewardIds.includes(REWARD_READER_EXTRA_QUIZ_ID);
+  const extraQuizPrice =
+    REWARDS_SHOP_CATALOG.find((item) => item.id === REWARD_READER_EXTRA_QUIZ_ID)?.price ?? 25;
 
   // Subtle reading completion celebration (>25 words)
   const [isLessonCompleted, setIsLessonCompleted] = useState(false);
@@ -778,6 +805,7 @@ export function LessonReader({
     setQuizQuestions(null);
     setQuizSource(null);
     setQuizError(null);
+    setQuizUnlockNotice(null);
     setSelectedAnswers({});
     setQuizAttempt(0);
     askedQuizQuestionsRef.current = [];
@@ -1111,6 +1139,33 @@ export function LessonReader({
 
   const handleGenerateQuiz = async () => {
     const nextAttempt = quizAttempt + 1;
+    if (nextAttempt > 1 && !hasExtraQuizUnlocked) {
+      if (onUnlockFeatureInPlace) {
+        const res = onUnlockFeatureInPlace(REWARD_READER_EXTRA_QUIZ_ID);
+        if (!res.ok) {
+          const missing = Math.max(1, res.missingPoints ?? extraQuizPrice);
+          setQuizUnlockNotice({
+            ok: false,
+            missingPoints: missing,
+            text: `You need ${missing} more points — تحتاج ${missing} نقطة إضافية لفتح توليد الاختبارات الإضافية.`,
+          });
+          return;
+        }
+        setQuizUnlockNotice({
+          ok: true,
+          text:
+            res.message ||
+            'تم فتح توليد الاختبارات الإضافية وتفعيله! · Extra quizzes unlocked',
+        });
+      } else {
+        setQuizUnlockNotice({
+          ok: false,
+          missingPoints: extraQuizPrice,
+          text: `You need ${extraQuizPrice} more points`,
+        });
+        return;
+      }
+    }
     const previousQuestions = askedQuizQuestionsRef.current.slice(-18);
     setQuizLoading(true);
     setQuizError(null);
@@ -1956,27 +2011,83 @@ export function LessonReader({
                 })}
 
                 {quizCompleted && (
-                  <div className={`rounded-2xl border p-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between shadow-2xs ${themeStyles.quizCard}`}>
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <p className={`font-display text-lg font-bold ${themeStyles.quizSummaryTitle}`}>
-                        Score: {correctCount} / {quizQuestions.length} Correct
-                      </p>
-                      <p className={`text-xs ${themeStyles.hintText}`}>
-                        {correctCount === quizQuestions.length
-                          ? 'ممتاز! Excellent comprehension of the Arabic passage. Recorded to reading history.'
-                          : 'جيد جداً! Review the highlighted passage notes above and try again anytime.'}
-                        {quizSource === 'fallback' && ' (Study check generated offline)'}
-                      </p>
-                    </div>
+                  <div className="space-y-3">
+                    {quizUnlockNotice && (
+                      <div
+                        role="status"
+                        className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                          quizUnlockNotice.ok
+                            ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                            : 'border-[#E8C97A] bg-[#FEF9EC] text-[#6E4F0E]'
+                        }`}
+                      >
+                        <span className="font-semibold min-w-0 flex-1">{quizUnlockNotice.text}</span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {!quizUnlockNotice.ok && (onOpenDailyMissions || onOpenRewardsShop) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuizUnlockNotice(null);
+                                if (onOpenDailyMissions) {
+                                  onOpenDailyMissions();
+                                } else {
+                                  onOpenRewardsShop?.();
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[11px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] whitespace-nowrap cursor-pointer"
+                            >
+                              <Sparkles className="h-3 w-3" aria-hidden="true" />
+                              <span>اكسب نقاطاً · Earn Points</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setQuizUnlockNotice(null)}
+                            aria-label="Dismiss quiz notice"
+                            className="rounded p-1 hover:bg-black/5 cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={handleGenerateQuiz}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#3E522D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />
-                      <span>اختبار جديد · New Quiz</span>
-                    </button>
+                    <div className={`rounded-2xl border p-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between shadow-2xs ${themeStyles.quizCard}`}>
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <p className={`font-display text-lg font-bold ${themeStyles.quizSummaryTitle}`}>
+                          Score: {correctCount} / {quizQuestions.length} Correct
+                        </p>
+                        <p className={`text-xs ${themeStyles.hintText}`}>
+                          {correctCount === quizQuestions.length
+                            ? 'ممتاز! Excellent comprehension of the Arabic passage. Recorded to reading history.'
+                            : 'جيد جداً! Review the highlighted passage notes above and try again anytime.'}
+                          {quizSource === 'fallback' && ' (Study check generated offline)'}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleGenerateQuiz}
+                        disabled={quizLoading}
+                        className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                          hasExtraQuizUnlocked
+                            ? 'bg-[#2D3B22] text-white hover:bg-[#3E522D]'
+                            : 'border border-[#E8B948]/70 bg-[#FBF3DC] text-[#7A560B] hover:bg-[#F7E8BD]'
+                        }`}
+                      >
+                        {hasExtraQuizUnlocked ? (
+                          <RotateCcw className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                        )}
+                        <span>اختبار جديد · New Quiz</span>
+                        {!hasExtraQuizUnlocked && (
+                          <span className="rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                            {extraQuizPrice} pts · Unlock
+                          </span>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

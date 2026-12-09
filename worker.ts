@@ -515,6 +515,17 @@ export default {
       }
     }
 
+    if (url.pathname.startsWith('/api/')) {
+      return jsonResponse(
+        {
+          error: {
+            message: `API route ${request.method} ${url.pathname} is not available on Worker.`,
+          },
+        },
+        405
+      );
+    }
+
     if (env.ASSETS) {
       return env.ASSETS.fetch(request);
     }

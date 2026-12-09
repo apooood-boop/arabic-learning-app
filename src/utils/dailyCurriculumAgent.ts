@@ -202,16 +202,27 @@ async function requestCurriculumDraftsFromApi(params: {
       window.clearTimeout(timeoutId);
     }
 
-    if (response.ok) {
-      const data = (await response.json()) as {
+    const respContentType = (response.headers.get('content-type') || '').toLowerCase();
+    const rawRespText = await response.text().catch(() => '');
+    const isHtmlResp =
+      respContentType.includes('text/html') ||
+      /^\s*(?:<!doctype\b|<html\b)/i.test(rawRespText);
+
+    if (response.ok && !isHtmlResp && rawRespText.trim()) {
+      let data: {
         ok?: boolean;
         lessons?: Lesson[];
         source?: 'gemini' | 'curated-fallback';
         modelUsed?: string;
         notice?: string;
-      };
+      } | null = null;
+      try {
+        data = JSON.parse(rawRespText);
+      } catch {
+        data = null;
+      }
 
-      if (Array.isArray(data.lessons) && data.lessons.length > 0) {
+      if (data && Array.isArray(data.lessons) && data.lessons.length > 0) {
         const accepted: Lesson[] = [];
         const acceptedCounts: Record<ProficiencyLevel, number> = {
           beginner: 0,

@@ -4,10 +4,13 @@ import {
   Check,
   CheckCircle2,
   Coins,
+  GraduationCap,
+  Headphones,
   History,
   Lock,
   Palette,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Type,
   X,
@@ -21,6 +24,7 @@ import {
   REWARD_CATEGORY_META,
   REWARDS_SHOP_CATALOG,
 } from '../data/rewardsCatalog';
+import { getQalamRankInfo, QALAM_RANKS } from '../data/qalamRanks';
 import type {
   ArabicFontStyle,
   ReaderPreferences,
@@ -50,6 +54,12 @@ function getCategoryIcon(category: RewardCategory) {
       return Type;
     case 'reader_theme':
       return Palette;
+    case 'study_tools':
+      return SlidersHorizontal;
+    case 'audio_studio':
+      return Headphones;
+    case 'exam_tools':
+      return GraduationCap;
     case 'achievement_badge':
     default:
       return Award;
@@ -118,6 +128,11 @@ export function RewardsShopModal({
 
   const activeTheme = normalizeReadingTheme(preferences.readingTheme);
   const ownedSet = useMemo(() => new Set(wallet.ownedItemIds), [wallet.ownedItemIds]);
+  const rankInfo = useMemo(() => getQalamRankInfo(wallet.totalEarned), [wallet.totalEarned]);
+  const nonConsumableCount = useMemo(
+    () => REWARDS_SHOP_CATALOG.filter((item) => !item.consumable).length,
+    []
+  );
 
   const visibleCategories = useMemo(
     () =>
@@ -210,7 +225,7 @@ export function RewardsShopModal({
                 <div className="rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2 text-xs">
                   <span className="text-[#5A6552]">المملوكة · Owned: </span>
                   <span className="font-mono font-bold tabular-nums text-[#2D3B22]">
-                    {wallet.ownedItemIds.length}/{REWARDS_SHOP_CATALOG.length - 1}
+                    {wallet.ownedItemIds.length}/{nonConsumableCount}
                   </span>
                 </div>
               </div>
@@ -281,6 +296,105 @@ export function RewardsShopModal({
                 </div>
               </details>
             )}
+
+            {/* Qalam Ranks Card (Strictly derived from cumulative wallet.totalEarned) */}
+            <div className="rounded-2xl border border-[#E8C97A]/75 bg-gradient-to-br from-[#FFFDF5] via-[#FAFBF8] to-[#FBF3DC]/65 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#D4A338]/60 bg-gradient-to-br from-[#2D3B22] to-[#3B4D2B] text-[#FACC15] shadow-2xs">
+                    <Award className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-[#6B7861]">
+                      رتبتك في قلم · Qalam Rank
+                    </p>
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo text-base sm:text-lg font-bold text-[#2D3B22]">
+                        {rankInfo.currentRank.titleAr}
+                      </span>
+                      <span className="text-sm font-bold text-[#9A6F14]">
+                        · {rankInfo.currentRank.titleEn}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+                  <span className="rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 font-mono font-bold tabular-nums text-[#2D3B22]">
+                    {rankInfo.totalEarned} pts earned
+                  </span>
+                  <span className="text-[11px] font-medium text-[#5A6552]">
+                    الإنفاق لا يُنقص الرتبة · Never drops on spend
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  {rankInfo.nextRank ? (
+                    <>
+                      <span className="text-[#5A6552]">
+                        الرتبة القادمة · Next:{' '}
+                        <strong className="text-[#2D3B22]">
+                          {rankInfo.nextRank.titleAr} · {rankInfo.nextRank.titleEn}
+                        </strong>
+                      </span>
+                      <span className="font-mono font-bold tabular-nums text-[#9A6F14]">
+                        متبقي {rankInfo.pointsToNext} نقطة · {rankInfo.pointsToNext} pts left
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-bold text-[#244316]">
+                      بلغت أعلى رتب قلم · Maximum Qalam Rank Achieved!
+                    </span>
+                  )}
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Progress toward next Qalam Rank"
+                  aria-valuenow={rankInfo.progressPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-2 w-full overflow-hidden rounded-full bg-[#DCE5D3]"
+                >
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#3E522D] via-[#9A6F14] to-[#FACC15] transition-all duration-500"
+                    style={{ width: `${rankInfo.progressPct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
+                {QALAM_RANKS.map((tier) => {
+                  const isCurrent = tier.id === rankInfo.currentRank.id;
+                  const isReached = rankInfo.totalEarned >= tier.minPoints;
+                  return (
+                    <div
+                      key={tier.id}
+                      className={`rounded-xl border px-2.5 py-2 text-center transition-colors ${
+                        isCurrent
+                          ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] shadow-2xs'
+                          : isReached
+                            ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                            : 'border-[#DCE5D3] bg-white text-[#6B7861]'
+                      }`}
+                    >
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold leading-tight">
+                        {tier.titleAr}
+                      </p>
+                      <p className={`text-[10.5px] font-semibold ${isCurrent ? 'text-white' : ''}`}>
+                        {tier.titleEn}
+                      </p>
+                      <p className={`mt-0.5 font-mono text-[10px] tabular-nums ${isCurrent ? 'text-[#FEF08A]' : 'opacity-80'}`}>
+                        {tier.maxPoints === null
+                          ? `${tier.minPoints}+`
+                          : `${tier.minPoints}–${tier.maxPoints}`}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Category Filter Tabs */}
             <div
@@ -381,7 +495,11 @@ export function RewardsShopModal({
                           item.themeValue &&
                           activeTheme === item.themeValue) ||
                         (item.category === 'achievement_badge' &&
-                          wallet.equippedShopBadgeId === item.id);
+                          wallet.equippedShopBadgeId === item.id) ||
+                        ((item.category === 'audio_studio' ||
+                          item.category === 'exam_tools' ||
+                          item.category === 'study_tools') &&
+                          isOwned);
 
                       const canAfford = wallet.balance >= item.price;
                       const pointsMissing = Math.max(0, item.price - wallet.balance);

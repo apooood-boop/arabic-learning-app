@@ -171,119 +171,131 @@ export function WeeklyVocabChart({
   const actionsProgressPct = Math.min(100, Math.round((weeklyTotalActions / WEEKLY_ACTIONS_GOAL) * 100));
 
   const wrapperClass = embedded
-    ? 'w-full'
-    : 'mx-auto w-full max-w-lg rounded-2xl border border-[#DCE5D3] bg-white p-5 shadow-sm';
+    ? 'flex h-full w-full flex-col justify-between gap-4'
+    : 'mx-auto flex w-full max-w-lg flex-col justify-between gap-4 rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-xs';
 
   return (
     <div aria-label="Weekly vocabulary learning progress" className={wrapperClass}>
-      {/* Compact Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pb-3.5 border-b border-[#EEF2E9]">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8B948]/40">
-            <TrendingUp className="h-4 w-4" aria-hidden="true" />
+      <div className="space-y-4">
+        {/* Harmonized Header + Segmented Mode Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[#EEF2E9]">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8B948]/45">
+              <TrendingUp className="h-4.5 w-4.5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <h3 className="font-display text-sm sm:text-base font-bold text-[#1F2718] leading-snug">
+                Weekly Vocabulary Progress
+              </h3>
+              <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-semibold text-[#5A6552]">
+                التقدم الأسبوعي في المفردات
+              </p>
+            </div>
           </div>
-          <div className="min-w-0 flex-1">
-            <h3 className="font-display text-sm font-bold text-[#1F2718] leading-snug">
-              Weekly Vocabulary Progress
-            </h3>
-            <p dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] font-semibold text-[#5A6552]">
-              التقدم الأسبوعي في المفردات
-            </p>
+
+          <div
+            role="group"
+            aria-label="Chart metric mode"
+            className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/75 p-1 shrink-0"
+          >
+            <button
+              type="button"
+              aria-pressed={chartMode === 'daily'}
+              onClick={() => setChartMode('daily')}
+              className={`min-h-[34px] rounded-lg px-2.5 sm:px-3 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
+                chartMode === 'daily'
+                  ? 'bg-[#2D3B22] text-[#FACC15] font-bold shadow-2xs'
+                  : 'text-[#4A5543] hover:text-[#1F2718]'
+              }`}
+            >
+              النشاط · Activity
+            </button>
+            <button
+              type="button"
+              aria-pressed={chartMode === 'cumulative'}
+              onClick={() => setChartMode('cumulative')}
+              className={`min-h-[34px] rounded-lg px-2.5 sm:px-3 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
+                chartMode === 'cumulative'
+                  ? 'bg-[#2D3B22] text-[#FACC15] font-bold shadow-2xs'
+                  : 'text-[#4A5543] hover:text-[#1F2718]'
+              }`}
+            >
+              النمو · Growth
+            </button>
           </div>
         </div>
 
-        <div
-          role="group"
-          aria-label="Chart metric mode"
-          className="flex items-center gap-2 shrink-0 self-start sm:self-auto max-w-full rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] p-0.5"
-        >
-          <button
-            type="button"
-            aria-pressed={chartMode === 'daily'}
-            onClick={() => setChartMode('daily')}
-            className={`min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
-              chartMode === 'daily'
-                ? 'bg-[#2D3B22] text-white shadow-xs'
-                : 'text-[#4A5543] hover:text-[#1F2718]'
-            }`}
-          >
-            النشاط · Activity
-          </button>
-          <button
-            type="button"
-            aria-pressed={chartMode === 'cumulative'}
-            onClick={() => setChartMode('cumulative')}
-            className={`min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
-              chartMode === 'cumulative'
-                ? 'bg-[#2D3B22] text-white shadow-xs'
-                : 'text-[#4A5543] hover:text-[#1F2718]'
-            }`}
-          >
-            النمو · Growth
-          </button>
+        {/* Concise Weekly Goal Progress Bars */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#2D3B22] min-w-0 truncate">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#3E522D]" aria-hidden="true" />
+                <span className="truncate">Words this week</span>
+              </span>
+              <span className="font-mono font-bold tabular-nums text-[#2D3B22] shrink-0">
+                {weeklyWordsLearned}/{WEEKLY_WORDS_GOAL}
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={`Words learned this week: ${weeklyWordsLearned} of ${WEEKLY_WORDS_GOAL}`}
+              aria-valuenow={weeklyWordsLearned}
+              aria-valuemin={0}
+              aria-valuemax={WEEKLY_WORDS_GOAL}
+              className="h-2 w-full overflow-hidden rounded-full bg-[#DCE5D3]/60"
+            >
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#3E522D] to-[#24301B] transition-all duration-500 ease-out"
+                style={{ width: `${wordsProgressPct}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[#2D3B22] min-w-0 truncate">
+                <Flame className="h-3.5 w-3.5 shrink-0 text-[#D4A338]" aria-hidden="true" />
+                <span className="truncate">Actions this week</span>
+              </span>
+              <span className="font-mono font-bold tabular-nums text-[#9A6F14] shrink-0">
+                {weeklyTotalActions}/{WEEKLY_ACTIONS_GOAL}
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={`Study actions this week: ${weeklyTotalActions} of ${WEEKLY_ACTIONS_GOAL}`}
+              aria-valuenow={weeklyTotalActions}
+              aria-valuemin={0}
+              aria-valuemax={WEEKLY_ACTIONS_GOAL}
+              className="h-2 w-full overflow-hidden rounded-full bg-[#DCE5D3]/60"
+            >
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#E8B948] transition-all duration-500 ease-out"
+                style={{ width: `${actionsProgressPct}%` }}
+              />
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Concise Weekly Goal Progress Bars */}
-      <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[#2D3B22]">
-              <CheckCircle2 className="h-3.5 w-3.5 text-[#3E522D]" aria-hidden="true" />
-              <span>Words learned this week</span>
-            </span>
-            <span className="font-mono font-semibold tabular-nums text-[#2D3B22]">
-              {weeklyWordsLearned}/{WEEKLY_WORDS_GOAL}
-            </span>
-          </div>
-          <div
-            role="progressbar"
-            aria-label={`Words learned this week: ${weeklyWordsLearned} of ${WEEKLY_WORDS_GOAL}`}
-            aria-valuenow={weeklyWordsLearned}
-            aria-valuemin={0}
-            aria-valuemax={WEEKLY_WORDS_GOAL}
-            className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2E9]"
-          >
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#3E522D] to-[#24301B] transition-all duration-500 ease-out"
-              style={{ width: `${wordsProgressPct}%` }}
-            />
-          </div>
+      {/* Balanced Trend Chart */}
+      <div className="pt-3 border-t border-[#EEF2E9]">
+        <div className="mb-2 flex items-center justify-between text-[11px] text-[#6B7861]">
+          <span>
+            {chartMode === 'daily'
+              ? 'Daily learning actions (7 days)'
+              : 'Cumulative saved vocabulary'}
+          </span>
+          <span dir="rtl" lang="ar" className="font-arabic-cairo">
+            {chartMode === 'daily' ? 'منحنى النشاط اليومي' : 'تراكم المفردات'}
+          </span>
         </div>
-
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[#2D3B22]">
-              <Flame className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-              <span>Study actions this week</span>
-            </span>
-            <span className="font-mono font-semibold tabular-nums text-[#9A6F14]">
-              {weeklyTotalActions}/{WEEKLY_ACTIONS_GOAL}
-            </span>
-          </div>
-          <div
-            role="progressbar"
-            aria-label={`Study actions this week: ${weeklyTotalActions} of ${WEEKLY_ACTIONS_GOAL}`}
-            aria-valuenow={weeklyTotalActions}
-            aria-valuemin={0}
-            aria-valuemax={WEEKLY_ACTIONS_GOAL}
-            className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2E9]"
-          >
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#E8B948] transition-all duration-500 ease-out"
-              style={{ width: `${actionsProgressPct}%` }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Compact Non-Intrusive Sparkline Chart */}
-      <div className="mt-4 pt-3 border-t border-[#EEF2E9]">
-        <div className="h-[116px] w-full">
+        <div className="h-[144px] w-full">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
               data={chartData}
-              margin={{ top: 6, right: 8, left: -24, bottom: 0 }}
+              margin={{ top: 8, right: 8, left: -24, bottom: 0 }}
             >
               <defs>
                 <linearGradient id="oliveGoldLine" x1="0" y1="0" x2="1" y2="0">

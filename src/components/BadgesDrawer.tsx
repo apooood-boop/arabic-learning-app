@@ -18,6 +18,7 @@ import {
   getStreakMilestoneTargetsForDisplay,
 } from '../data/streakMilestones';
 import { REWARDS_SHOP_CATALOG } from '../data/rewardsCatalog';
+import { getQalamRankInfo } from '../data/qalamRanks';
 import type {
   StreakBadgeTier,
   StreakMilestoneDefinition,
@@ -42,6 +43,7 @@ export interface BadgesDrawerProps {
   ownedShopBadgeIds?: string[];
   equippedShopBadgeId?: string | null;
   rewardPoints?: number;
+  totalEarnedPoints?: number;
   onOpenRewardsShop?: () => void;
 }
 
@@ -167,6 +169,7 @@ export function BadgesDrawer({
   ownedShopBadgeIds = [],
   equippedShopBadgeId = null,
   rewardPoints = 0,
+  totalEarnedPoints = 0,
   onOpenRewardsShop,
 }: BadgesDrawerProps) {
   const [filterMode, setFilterMode] = useState<BadgeFilterMode>('all');
@@ -200,6 +203,11 @@ export function BadgesDrawer({
     }
     return map;
   }, [unlockedBadges]);
+
+  const qalamRankInfo = useMemo(
+    () => getQalamRankInfo(totalEarnedPoints),
+    [totalEarnedPoints]
+  );
 
   const allDisplayMilestones = useMemo<StreakMilestoneDefinition[]>(
     () => getStreakMilestoneTargetsForDisplay(effectiveStreakCount, unlockedBadges),
@@ -407,6 +415,45 @@ export function BadgesDrawer({
                   />
                 </div>
               </div>
+            </div>
+
+            {/* Qalam Rank Summary Banner */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#E8C97A]/70 bg-gradient-to-r from-[#FFFDF4] to-[#FBF3DC]/70 px-3.5 py-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#2D3B22] text-[#FACC15]">
+                  <Award className="h-4 w-4" aria-hidden="true" />
+                </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-1.5 text-xs sm:text-sm font-bold text-[#1F2718]">
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo text-[#2D3B22]">
+                        {qalamRankInfo.currentRank.titleAr}
+                      </span>
+                      <span className="text-[#9A6F14]">· {qalamRankInfo.currentRank.titleEn}</span>
+                      <span className="font-mono text-[11px] font-semibold text-[#5A6552] tabular-nums">
+                        ({qalamRankInfo.totalEarned} pts earned)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#5A6552]">
+                      {qalamRankInfo.nextRank
+                        ? `${qalamRankInfo.pointsToNext} pts left for ${qalamRankInfo.nextRank.titleAr} · ${qalamRankInfo.nextRank.titleEn}`
+                        : 'Top Qalam Rank reached · أعلى رتبة في قلم'}
+                    </p>
+                  </div>
+              </div>
+
+              {onOpenRewardsShop && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenRewardsShop();
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2D3B22] px-3 py-1.5 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="font-arabic-cairo">الرتب والمتجر · Ranks</span>
+                </button>
+              )}
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-[#EEF2E9] pt-3.5">

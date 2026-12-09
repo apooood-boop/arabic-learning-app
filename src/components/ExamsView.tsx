@@ -1,22 +1,38 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  Coins,
+  Compass,
   Flame,
   GraduationCap,
+  Lightbulb,
   Loader2,
+  Lock,
   NotebookPen,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Volume2,
+  X,
   XCircle,
 } from 'lucide-react';
+import {
+  REWARD_EXAM_CHALLENGE_MODE_ID,
+  REWARD_EXAM_CUSTOM_Q_COUNT_ID,
+  REWARD_EXAM_MISTAKE_REVIEW_ID,
+  REWARD_EXAM_MIX_MODE_ID,
+  REWARD_EXAM_SMART_HINTS_ID,
+  REWARDS_SHOP_CATALOG,
+} from '../data/rewardsCatalog';
 import {
   GeneratedExam,
   NoteContextTag,
   ProficiencyLevel,
+  RewardShopItem,
   SrsRating,
   VocabCard,
 } from '../types/arabic';
@@ -33,6 +49,13 @@ import { generateExamClient } from '../utils/geminiClient';
 import { ExamsSubState, sanitizeExamsSubState } from '../utils/navigationState';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
+export interface ExamAwardResult {
+  awardedPoints: number;
+  basePoints: number;
+  highScoreBonus: number;
+  challengeBonus: number;
+}
+
 interface ExamsViewProps {
   cards: VocabCard[];
   selectedLevel: ProficiencyLevel;
@@ -45,9 +68,29 @@ interface ExamsViewProps {
   onGoToLessons: () => void;
   notesCount?: number;
   onOpenNotes?: (context?: NoteContextTag) => void;
+  ownedRewardIds?: string[];
+  rewardBalance?: number;
+  onUnlockFeatureInPlace?: (itemId: string) => {
+    ok: boolean;
+    missingPoints?: number;
+    item?: RewardShopItem;
+    message?: string;
+  };
+  onOpenDailyMissions?: () => void;
+  onAwardExamPoints?: (params: {
+    examKey: string;
+    correctCount: number;
+    totalCount: number;
+    focus: ExamFocus;
+    isChallenge?: boolean;
+  }) => ExamAwardResult;
 }
 
 type ExamFocus = 'saved' | 'hard' | 'level';
+
+function getItemPrice(itemId: string, fallback: number): number {
+  return REWARDS_SHOP_CATALOG.find((item) => item.id === itemId)?.price ?? fallback;
+}
 
 function buildClientFallbackExam(
   cards: VocabCard[],
@@ -162,6 +205,10 @@ export function ExamsView({
   onGoToLessons,
   notesCount = 0,
   onOpenNotes,
+  ownedRewardIds = [],
+  onUnlockFeatureInPlace,
+  onOpenDailyMissions,
+  onAwardExamPoints,
 }: ExamsViewProps) {
   const hardCards = cards.filter((c) => c.srsRating === 'hard');
 
@@ -190,6 +237,40 @@ export function ExamsView({
   const [questionCount, setQuestionCount] = useState<5 | 8 | 10>(
     initialResolvedRef.current.questionCount
   );
+  const [isChallengeMode, setIsChallengeMode] = useState(false);
+
+  const [focusDropdownOpen, setFocusDropdownOpen] = useState(false);
+  const [levelDropdownOpen, setLevelDropdownOpen] = useState(false);
+  const [questionsDropdownOpen, setQuestionsDropdownOpen] = useState(false);
+  const dropdownsBarRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleDocumentClick = (e: MouseEvent) => {
+      if (dropdownsBarRef.current && !dropdownsBarRef.current.contains(e.target as Node)) {
+        setFocusDropdownOpen(false);
+        setLevelDropdownOpen(false);
+        setQuestionsDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleDocumentClick);
+    return () => document.removeEventListener('mousedown', handleDocumentClick);
+  }, []);
+
+  const focusLabel = useMemo(() => {
+    if (focus === 'saved') return `مفرداتي (${cards.length})`;
+    if (focus === 'hard') return `صعبة (${hardCards.length})`;
+    return 'دمج المستويات · Mix';
+  }, [focus, cards.length, hardCards.length]);
+
+  const levelLabel = useMemo(() => {
+    const info = LEVEL_LABELS[examLevel];
+    return `${info.ar} · ${info.en}`;
+  }, [examLevel]);
+
+  const questionsLabel = useMemo(() => {
+    if (isChallengeMode) return '12 سؤالاً · Challenge';
+    return `${questionCount} أسئلة · ${questionCount} Qs`;
+  }, [isChallengeMode, questionCount]);
 
   const [exam, setExam] = useState<GeneratedExam | null>(null);
   const [loading, setLoading] = useState(false);
@@ -197,8 +278,51 @@ export function ExamsView({
 
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
+  const [revealedHints, setRevealedHints] = useState<Record<string, boolean>>({});
   const [showSummary, setShowSummary] = useState(false);
   const [audioState, setAudioState] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [unlockFeedback, setUnlockFeedback] = useState<{
+    ok: boolean;
+    text: string;
+    missingPoints?: number;
+  } | null>(null);
+  const [examAttemptKey, setExamAttemptKey] = useState<string>(() => `exam-${Date.now()}`);
+  const [examAwardBreakdown, setExamAwardBreakdown] = useState<ExamAwardResult | null>(null);
+  const awardedExamKeysRef = useRef<Set<string>>(new Set());
+
+  const ownedSet = new Set(ownedRewardIds);
+  const hasSmartHints = ownedSet.has(REWARD_EXAM_SMART_HINTS_ID);
+  const hasMistakeReview = ownedSet.has(REWARD_EXAM_MISTAKE_REVIEW_ID);
+  const hasChallengeMode = ownedSet.has(REWARD_EXAM_CHALLENGE_MODE_ID);
+  const hasCustomQCount = ownedSet.has(REWARD_EXAM_CUSTOM_Q_COUNT_ID);
+  const hasMixMode = ownedSet.has(REWARD_EXAM_MIX_MODE_ID);
+
+  const smartHintsPrice = getItemPrice(REWARD_EXAM_SMART_HINTS_ID, 65);
+  const mistakeReviewPrice = getItemPrice(REWARD_EXAM_MISTAKE_REVIEW_ID, 80);
+  const challengeModePrice = getItemPrice(REWARD_EXAM_CHALLENGE_MODE_ID, 95);
+  const customQCountPrice = getItemPrice(REWARD_EXAM_CUSTOM_Q_COUNT_ID, 30);
+  const mixModePrice = getItemPrice(REWARD_EXAM_MIX_MODE_ID, 40);
+
+  const handleInPlaceUnlock = (itemId: string, onUnlocked?: () => void) => {
+    if (!onUnlockFeatureInPlace) return;
+    const res = onUnlockFeatureInPlace(itemId);
+    if (res.ok) {
+      setUnlockFeedback({
+        ok: true,
+        text:
+          res.message ||
+          `تم فتح "${res.item?.titleAr ?? ''}" وتفعيله! · Unlocked ${res.item?.titleEn ?? ''}`,
+      });
+      onUnlocked?.();
+    } else {
+      const missing = Math.max(1, res.missingPoints ?? 1);
+      setUnlockFeedback({
+        ok: false,
+        missingPoints: missing,
+        text: `You need ${missing} more points — تحتاج ${missing} نقطة إضافية لفتح هذه الميزة.`,
+      });
+    }
+  };
 
   const prevSelectedLevelPropRef = useRef<ProficiencyLevel>(selectedLevel);
   const lastEmittedRef = useRef<Required<ExamsSubState>>(initialResolvedRef.current);
@@ -215,6 +339,24 @@ export function ExamsView({
       setFocus('saved');
     }
   }, [focus, hardCards.length]);
+
+  useEffect(() => {
+    if (!hasChallengeMode && isChallengeMode) {
+      setIsChallengeMode(false);
+    }
+  }, [hasChallengeMode, isChallengeMode]);
+
+  useEffect(() => {
+    if (!hasMixMode && focus === 'level') {
+      setFocus('saved');
+    }
+  }, [hasMixMode, focus]);
+
+  useEffect(() => {
+    if (!hasCustomQCount && (questionCount === 5 || questionCount === 10)) {
+      setQuestionCount(8);
+    }
+  }, [hasCustomQCount, questionCount]);
 
   useEffect(() => {
     if (!persistedState) return;
@@ -246,15 +388,25 @@ export function ExamsView({
     }
   }, [examLevel, focus, onPersistedStateChange, questionCount]);
 
-  const handleGenerateExam = async (overrideFocus?: ExamFocus) => {
+  const handleGenerateExam = async (
+    overrideFocus?: ExamFocus,
+    overrideChallenge?: boolean
+  ) => {
     const activeFocus = overrideFocus ?? focus;
+    const activeChallenge =
+      hasChallengeMode && (overrideChallenge !== undefined ? overrideChallenge : isChallengeMode);
+    const activeCount = activeChallenge ? 12 : questionCount;
+
     stopArabicSpeech();
     setAudioState('idle');
     setLoading(true);
     setError(null);
     setSelectedAnswers({});
+    setRevealedHints({});
     setCurrentIdx(0);
     setShowSummary(false);
+    setExamAwardBreakdown(null);
+    setExamAttemptKey(`exam-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
 
     const candidateCards =
       activeFocus === 'hard' && hardCards.length > 0
@@ -263,7 +415,7 @@ export function ExamsView({
           ? cards.filter((c) => !c.level || c.level === examLevel)
           : cards;
     const wordsPayload = (candidateCards.length > 0 ? candidateCards : cards)
-      .slice(0, 14)
+      .slice(0, 16)
       .map((c) => ({
         id: c.id,
         wordWithTashkeel: c.wordWithTashkeel,
@@ -277,14 +429,14 @@ export function ExamsView({
       buildClientFallbackExam(
         candidateCards.length > 0 ? candidateCards : cards,
         examLevel,
-        questionCount
+        activeCount
       );
 
     try {
       const data = await generateExamClient({
         level: examLevel,
         focus: activeFocus,
-        count: questionCount,
+        count: activeCount,
         words: wordsPayload,
         fallbackBuilder,
       });
@@ -341,8 +493,8 @@ export function ExamsView({
     <section className="mx-auto max-w-4xl space-y-7 animate-fade-slide-up">
       {/* Studio Banner */}
       <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-2 max-w-2xl min-w-0 flex-1">
+        <div className="flex flex-col gap-4">
+          <div className="w-full min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
               <GraduationCap className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
               <span>Smart Assessment Studio</span>
@@ -370,8 +522,8 @@ export function ExamsView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {onOpenNotes && (
+          {onOpenNotes && (
+            <div className="w-full flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() =>
@@ -390,85 +542,411 @@ export function ExamsView({
                   </span>
                 )}
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Exam Builder Controls */}
-      <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-sm space-y-5">
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          {/* Focus Selector */}
-          <div className="space-y-2">
-            <span className="text-xs font-bold text-[#2D3B22]">Exam Focus</span>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { id: 'saved', label: `مفرداتي · Saved (${cards.length})` },
-                  { id: 'hard', label: `صعبة · Hard (${hardCards.length})` },
-                  { id: 'level', label: 'تنوع المستوى · Level Mix' },
-                ] as const
-              ).map((item) => (
+      {/* Exam Builder Controls: Unified Single-Row Dropdowns */}
+      <div className="relative rounded-2xl border border-[#DCE5D3] bg-white p-3.5 sm:p-4 shadow-sm space-y-3.5">
+        {/* Unified Dropdowns Bar */}
+        <div
+          ref={dropdownsBarRef}
+          className="flex flex-wrap items-center gap-2.5 sm:gap-3 relative z-30"
+        >
+          {/* 1. Exam Focus Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setLevelDropdownOpen(false);
+                setQuestionsDropdownOpen(false);
+                setFocusDropdownOpen((prev) => !prev);
+              }}
+              aria-expanded={focusDropdownOpen}
+              aria-haspopup="listbox"
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+                focusDropdownOpen
+                  ? 'border-[#3E522D] bg-[#EEF2E9] text-[#2D3B22] ring-2 ring-[#3E522D]/20'
+                  : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#1F2718] hover:border-[#3E522D]/60 hover:bg-[#EEF2E9]'
+              }`}
+            >
+              <span className="text-[11px] font-medium text-[#5A6552]">التركيز:</span>
+              <span className="font-bold text-[#2D3B22] font-arabic-cairo">{focusLabel}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-[#5A6552] transition-transform duration-150 ${
+                  focusDropdownOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {focusDropdownOpen && (
+              <div
+                role="listbox"
+                className="absolute left-0 top-full mt-1.5 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-[#DCE5D3] bg-white p-1.5 shadow-xl space-y-1 animate-popover-in"
+              >
+                <div className="px-2 py-1 text-[10.5px] font-bold text-[#5A6552] border-b border-[#EEF2E9]">
+                  تركيز الامتحان · Exam Focus
+                </div>
+
+                {/* Saved Words (Free) */}
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => setFocus(item.id)}
-                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    focus === item.id
-                      ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FEF08A]'
-                      : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#5A6552] hover:text-[#1F2718]'
+                  role="option"
+                  aria-selected={focus === 'saved'}
+                  onClick={() => {
+                    setFocus('saved');
+                    setFocusDropdownOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer text-left ${
+                    focus === 'saved'
+                      ? 'bg-[#EEF2E9] font-bold text-[#2D3B22]'
+                      : 'hover:bg-[#FAFBF8] text-[#3B4D2B]'
                   }`}
                 >
-                  {item.label}
+                  <span className="font-arabic-cairo truncate">مفرداتي · Saved ({cards.length})</span>
+                  {focus === 'saved' && <Check className="h-3.5 w-3.5 text-[#2D3B22] shrink-0" />}
                 </button>
-              ))}
-            </div>
+
+                {/* Hard Words (Free) */}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={focus === 'hard'}
+                  onClick={() => {
+                    setFocus('hard');
+                    setFocusDropdownOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer text-left ${
+                    focus === 'hard'
+                      ? 'bg-[#EEF2E9] font-bold text-[#2D3B22]'
+                      : 'hover:bg-[#FAFBF8] text-[#3B4D2B]'
+                  }`}
+                >
+                  <span className="font-arabic-cairo truncate">صعبة · Hard ({hardCards.length})</span>
+                  {focus === 'hard' && <Check className="h-3.5 w-3.5 text-[#2D3B22] shrink-0" />}
+                </button>
+
+                {/* Level Mix Mode (Gated by REWARD_EXAM_MIX_MODE_ID) */}
+                {hasMixMode ? (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={focus === 'level'}
+                    onClick={() => {
+                      setFocus('level');
+                      setFocusDropdownOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer text-left ${
+                      focus === 'level'
+                        ? 'bg-[#EEF2E9] font-bold text-[#2D3B22]'
+                        : 'hover:bg-[#FAFBF8] text-[#3B4D2B]'
+                    }`}
+                  >
+                    <span className="font-arabic-cairo truncate">دمج المستويات · Level Mix</span>
+                    {focus === 'level' && <Check className="h-3.5 w-3.5 text-[#2D3B22] shrink-0" />}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleInPlaceUnlock(REWARD_EXAM_MIX_MODE_ID, () => {
+                        setFocus('level');
+                        setFocusDropdownOpen(false);
+                      });
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#E8B948]/55 bg-[#FBF3DC]/70 px-2.5 py-1.5 text-xs font-semibold text-[#8A610C] hover:bg-[#FBF3DC] transition-colors cursor-pointer text-left"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <Lock className="h-3 w-3 shrink-0 text-[#9A6F14]" />
+                      <span className="font-arabic-cairo truncate">دمج المستويات · Mix</span>
+                    </span>
+                    <span className="font-mono text-[10.5px] font-bold shrink-0">
+                      {mixModePrice} pts · Unlock
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Proficiency Level */}
-          <div className="space-y-2">
-            <span className="text-xs font-bold text-[#2D3B22]">Difficulty Level</span>
-            <div className="flex flex-wrap gap-1.5">
-              {(['beginner', 'intermediate', 'advanced'] as ProficiencyLevel[]).map((lvl) => (
-                <button
-                  key={lvl}
-                  type="button"
-                  onClick={() => setExamLevel(lvl)}
-                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    examLevel === lvl
-                      ? 'border-[#D4A338] bg-[#FBF3DC] text-[#1F2718]'
-                      : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#5A6552] hover:text-[#1F2718]'
-                  }`}
-                >
-                  <span className="font-arabic-cairo">{LEVEL_LABELS[lvl].ar}</span> · {LEVEL_LABELS[lvl].en}
-                </button>
-              ))}
-            </div>
+          {/* 2. Difficulty Level Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setFocusDropdownOpen(false);
+                setQuestionsDropdownOpen(false);
+                setLevelDropdownOpen((prev) => !prev);
+              }}
+              aria-expanded={levelDropdownOpen}
+              aria-haspopup="listbox"
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+                levelDropdownOpen
+                  ? 'border-[#3E522D] bg-[#EEF2E9] text-[#2D3B22] ring-2 ring-[#3E522D]/20'
+                  : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#1F2718] hover:border-[#3E522D]/60 hover:bg-[#EEF2E9]'
+              }`}
+            >
+              <span className="text-[11px] font-medium text-[#5A6552]">المستوى:</span>
+              <span className="font-bold text-[#2D3B22] font-arabic-cairo">{levelLabel}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-[#5A6552] transition-transform duration-150 ${
+                  levelDropdownOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {levelDropdownOpen && (
+              <div
+                role="listbox"
+                className="absolute left-0 top-full mt-1.5 z-40 w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-[#DCE5D3] bg-white p-1.5 shadow-xl space-y-1 animate-popover-in"
+              >
+                <div className="px-2 py-1 text-[10.5px] font-bold text-[#5A6552] border-b border-[#EEF2E9]">
+                  مستوى الصعوبة · Difficulty Level
+                </div>
+
+                {(['beginner', 'intermediate', 'advanced'] as ProficiencyLevel[]).map((lvl) => {
+                  const info = LEVEL_LABELS[lvl];
+                  const isSelected = examLevel === lvl;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      onClick={() => {
+                        setExamLevel(lvl);
+                        setLevelDropdownOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer text-left ${
+                        isSelected
+                          ? 'bg-[#EEF2E9] font-bold text-[#2D3B22]'
+                          : 'hover:bg-[#FAFBF8] text-[#3B4D2B]'
+                      }`}
+                    >
+                      <span className="font-arabic-cairo">
+                        {info.ar} · {info.en}
+                      </span>
+                      {isSelected && <Check className="h-3.5 w-3.5 text-[#2D3B22] shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {/* Question Count */}
-          <div className="space-y-2">
-            <span className="text-xs font-bold text-[#2D3B22]">Questions</span>
-            <div className="flex flex-wrap items-center gap-2">
-              {([5, 8, 10] as const).map((cnt) => (
+          {/* 3. Question Count & Challenge Mode Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setFocusDropdownOpen(false);
+                setLevelDropdownOpen(false);
+                setQuestionsDropdownOpen((prev) => !prev);
+              }}
+              aria-expanded={questionsDropdownOpen}
+              aria-haspopup="listbox"
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+                questionsDropdownOpen
+                  ? 'border-[#3E522D] bg-[#EEF2E9] text-[#2D3B22] ring-2 ring-[#3E522D]/20'
+                  : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#1F2718] hover:border-[#3E522D]/60 hover:bg-[#EEF2E9]'
+              }`}
+            >
+              <span className="text-[11px] font-medium text-[#5A6552]">الأسئلة:</span>
+              <span className="font-bold text-[#2D3B22] font-mono tabular-nums">{questionsLabel}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-[#5A6552] transition-transform duration-150 ${
+                  questionsDropdownOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {questionsDropdownOpen && (
+              <div
+                role="listbox"
+                className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1.5 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-[#DCE5D3] bg-white p-1.5 shadow-xl space-y-1 animate-popover-in"
+              >
+                <div className="px-2 py-1 text-[10.5px] font-bold text-[#5A6552] border-b border-[#EEF2E9]">
+                  طول الامتحان · Exam Length
+                </div>
+
+                {/* 8 Questions (Free baseline) */}
                 <button
-                  key={cnt}
                   type="button"
-                  onClick={() => setQuestionCount(cnt)}
-                  className={`rounded-xl border px-3.5 py-1.5 font-mono text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                    questionCount === cnt
-                      ? 'border-[#2D3B22] bg-[#2D3B22] text-white'
-                      : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#5A6552] hover:text-[#1F2718]'
+                  role="option"
+                  aria-selected={!isChallengeMode && questionCount === 8}
+                  onClick={() => {
+                    setIsChallengeMode(false);
+                    setQuestionCount(8);
+                    setQuestionsDropdownOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer text-left ${
+                    !isChallengeMode && questionCount === 8
+                      ? 'bg-[#EEF2E9] font-bold text-[#2D3B22]'
+                      : 'hover:bg-[#FAFBF8] text-[#3B4D2B]'
                   }`}
                 >
-                  {cnt} أسئلة · {cnt} Qs
+                  <span>8 أسئلة · 8 Qs (مجاني)</span>
+                  {!isChallengeMode && questionCount === 8 && (
+                    <Check className="h-3.5 w-3.5 text-[#2D3B22] shrink-0" />
+                  )}
                 </button>
-              ))}
-            </div>
+
+                {/* 5 Questions */}
+                {hasCustomQCount ? (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={!isChallengeMode && questionCount === 5}
+                    onClick={() => {
+                      setIsChallengeMode(false);
+                      setQuestionCount(5);
+                      setQuestionsDropdownOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer text-left ${
+                      !isChallengeMode && questionCount === 5
+                        ? 'bg-[#EEF2E9] font-bold text-[#2D3B22]'
+                        : 'hover:bg-[#FAFBF8] text-[#3B4D2B]'
+                    }`}
+                  >
+                    <span>5 أسئلة · 5 Qs</span>
+                    {!isChallengeMode && questionCount === 5 && (
+                      <Check className="h-3.5 w-3.5 text-[#2D3B22] shrink-0" />
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleInPlaceUnlock(REWARD_EXAM_CUSTOM_Q_COUNT_ID, () => {
+                        setIsChallengeMode(false);
+                        setQuestionCount(5);
+                        setQuestionsDropdownOpen(false);
+                      });
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#E8B948]/55 bg-[#FBF3DC]/70 px-2.5 py-1.5 text-xs font-semibold text-[#8A610C] hover:bg-[#FBF3DC] transition-colors cursor-pointer text-left"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <Lock className="h-3 w-3 shrink-0 text-[#9A6F14]" />
+                      <span>5 أسئلة · 5 Qs</span>
+                    </span>
+                    <span className="font-mono text-[10.5px] font-bold shrink-0">
+                      {customQCountPrice} pts · Unlock
+                    </span>
+                  </button>
+                )}
+
+                {/* 10 Questions */}
+                {hasCustomQCount ? (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={!isChallengeMode && questionCount === 10}
+                    onClick={() => {
+                      setIsChallengeMode(false);
+                      setQuestionCount(10);
+                      setQuestionsDropdownOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer text-left ${
+                      !isChallengeMode && questionCount === 10
+                        ? 'bg-[#EEF2E9] font-bold text-[#2D3B22]'
+                        : 'hover:bg-[#FAFBF8] text-[#3B4D2B]'
+                    }`}
+                  >
+                    <span>10 أسئلة · 10 Qs</span>
+                    {!isChallengeMode && questionCount === 10 && (
+                      <Check className="h-3.5 w-3.5 text-[#2D3B22] shrink-0" />
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleInPlaceUnlock(REWARD_EXAM_CUSTOM_Q_COUNT_ID, () => {
+                        setIsChallengeMode(false);
+                        setQuestionCount(10);
+                        setQuestionsDropdownOpen(false);
+                      });
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#E8B948]/55 bg-[#FBF3DC]/70 px-2.5 py-1.5 text-xs font-semibold text-[#8A610C] hover:bg-[#FBF3DC] transition-colors cursor-pointer text-left"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <Lock className="h-3 w-3 shrink-0 text-[#9A6F14]" />
+                      <span>10 أسئلة · 10 Qs</span>
+                    </span>
+                    <span className="font-mono text-[10.5px] font-bold shrink-0">
+                      {customQCountPrice} pts · Unlock
+                    </span>
+                  </button>
+                )}
+
+                <div className="border-t border-[#EEF2E9] my-1" />
+
+                {/* 12 Questions (Challenge Mode) */}
+                {hasChallengeMode ? (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={isChallengeMode}
+                    onClick={() => {
+                      setIsChallengeMode(true);
+                      setQuestionsDropdownOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer text-left ${
+                      isChallengeMode
+                        ? 'bg-[#2D3B22] font-bold text-[#FACC15]'
+                        : 'hover:bg-[#FBF3DC] text-[#8A610C] font-semibold'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#D4A338]" />
+                      <span>12 سؤالاً · Challenge (+10 pts)</span>
+                    </span>
+                    {isChallengeMode && <Check className="h-3.5 w-3.5 text-[#FACC15] shrink-0" />}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleInPlaceUnlock(REWARD_EXAM_CHALLENGE_MODE_ID, () => {
+                        setIsChallengeMode(true);
+                        setQuestionsDropdownOpen(false);
+                      });
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#E8B948]/55 bg-[#FBF3DC]/70 px-2.5 py-1.5 text-xs font-semibold text-[#8A610C] hover:bg-[#FBF3DC] transition-colors cursor-pointer text-left"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <Lock className="h-3 w-3 shrink-0 text-[#9A6F14]" />
+                      <span>12 سؤالاً · Challenge</span>
+                    </span>
+                    <span className="font-mono text-[10.5px] font-bold shrink-0">
+                      {challengeModePrice} pts · Unlock
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
+
+          {/* Active Mode Badges */}
+          {isChallengeMode && (
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A338]/60 bg-[#FBF3DC] px-2.5 py-1.5 text-xs font-bold text-[#8A610C] shadow-2xs">
+              <Sparkles className="h-3.5 w-3.5 text-[#B4831D]" aria-hidden="true" />
+              <span>نمط التحدي مفعّل (+10 نقاط)</span>
+            </span>
+          )}
+
+          {focus === 'level' && (
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#3E522D]/40 bg-[#EEF2E9] px-2.5 py-1.5 text-xs font-bold text-[#2D3B22] shadow-2xs">
+              <span>دمج المستويات شامل</span>
+            </span>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EEF2E9] pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EEF2E9] pt-3">
           <p className="text-xs text-[#5A6552] min-w-0 flex-1">
             {cards.length > 0
               ? `Incorporating words like ${cards
@@ -498,6 +976,50 @@ export function ExamsView({
           </button>
         </div>
 
+        {unlockFeedback && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+              unlockFeedback.ok
+                ? 'border-[#CFE0C3] bg-[#EEF2E9] text-[#2D3B22] font-semibold'
+                : 'border-[#E8B948] bg-[#FBF3DC] text-[#7A540E] font-medium'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              {unlockFeedback.ok ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#3E522D]" aria-hidden="true" />
+              ) : (
+                <Lock className="h-4 w-4 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+              )}
+              <span>{unlockFeedback.text}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {!unlockFeedback.ok && onOpenDailyMissions && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnlockFeedback(null);
+                    onOpenDailyMissions();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[11px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] cursor-pointer whitespace-nowrap"
+                >
+                  <Compass className="h-3 w-3" aria-hidden="true" />
+                  <span>المهام اليومية · Earn Points</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setUnlockFeedback(null)}
+                aria-label="Dismiss notice"
+                className="p-1 rounded-md hover:bg-black/5 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {error && (
           <p className="rounded-xl border border-orange-200 bg-[#FEF2E8] px-3.5 py-2 text-xs text-amber-950">
             {error}
@@ -516,7 +1038,7 @@ export function ExamsView({
               Ready to Test Your Retention
             </h2>
             <p className="text-sm text-[#5A6552] max-w-md mx-auto">
-              Click <span className="font-semibold text-[#2D3B22]">Start AI Exam</span> above to test contextual meaning, sentence completion, and usage of your saved Arabic vocabulary.
+              Click <span className="font-semibold text-[#2D3B22]">Start Exam</span> above to test contextual meaning, sentence completion, and usage of your saved Arabic vocabulary.
             </p>
           </div>
           {cards.length === 0 && (
@@ -531,52 +1053,197 @@ export function ExamsView({
         </div>
       )}
 
-      {exam && showSummary && (
-        <div className="rounded-2xl border border-[#DCE5D3] bg-white p-8 text-center shadow-sm space-y-6 animate-game-pop">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FBF3DC] text-[#9A6F14]">
-            <Award className="h-6 w-6 text-[#D4A338]" aria-hidden="true" />
-          </div>
-          <div className="space-y-1">
-            <p dir="rtl" lang="ar" className="font-arabic-cairo text-2xl font-bold text-[#2D3B22]">
-              نتيجة الامتحان
-            </p>
-            <h2 className="font-display text-2xl font-bold text-[#1F2718]">{exam.titleEn}</h2>
-            <p className="text-sm text-[#5A6552]">
-              You scored <strong className="font-mono text-[#1F2718]">{correctCount}</strong> out of{' '}
-              <strong className="font-mono text-[#1F2718]">{exam.questions.length}</strong> (
-              <strong className="font-mono text-[#2D3B22]">
-                {Math.round((correctCount / Math.max(1, exam.questions.length)) * 100)}%
-              </strong>
-              ).
-            </p>
-          </div>
+      {exam && showSummary && (() => {
+        const missedQuestions = exam.questions.filter(
+          (q) => selectedAnswers[q.id] !== q.correctIndex
+        );
+        const pct = Math.round((correctCount / Math.max(1, exam.questions.length)) * 100);
 
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedAnswers({});
-                setCurrentIdx(0);
-                setShowSummary(false);
-              }}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4.5 py-2.5 text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] cursor-pointer"
-            >
-              <RotateCcw className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
-              <span>إعادة الامتحان · Retake</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleGenerateExam()}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] cursor-pointer"
-            >
-              <RefreshCw className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
-              <span>امتحان جديد · New Exam</span>
-            </button>
-          </div>
-        </div>
-      )}
+        return (
+          <div className="space-y-5 animate-game-pop">
+            <div className="rounded-2xl border border-[#DCE5D3] bg-white p-6 sm:p-8 text-center shadow-sm space-y-5">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FBF3DC] text-[#9A6F14]">
+                <Award className="h-6 w-6 text-[#D4A338]" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <p dir="rtl" lang="ar" className="font-arabic-cairo text-2xl font-bold text-[#2D3B22]">
+                  نتيجة الامتحان
+                </p>
+                <h2 className="font-display text-2xl font-bold text-[#1F2718]">{exam.titleEn}</h2>
+                <p className="text-sm text-[#5A6552]">
+                  You scored <strong className="font-mono text-[#1F2718]">{correctCount}</strong> out of{' '}
+                  <strong className="font-mono text-[#1F2718]">{exam.questions.length}</strong> (
+                  <strong className="font-mono text-[#2D3B22]">{pct}%</strong>).
+                </p>
+              </div>
 
-      {exam && !showSummary && currentQuestion && (
+              {examAwardBreakdown && examAwardBreakdown.awardedPoints > 0 && (
+                <div className="mx-auto max-w-md rounded-2xl border border-[#E8B948]/65 bg-gradient-to-r from-[#FFFDF4] via-[#FBF3DC] to-[#EEF2E9] px-4 py-3 text-xs space-y-1">
+                  <div className="flex items-center justify-center gap-1.5 font-bold text-[#1F2718]">
+                    <Coins className="h-4 w-4 text-[#9A6F14]" aria-hidden="true" />
+                    <span className="font-mono tabular-nums text-sm text-[#8A610C]">
+                      +{examAwardBreakdown.awardedPoints} pts
+                    </span>
+                    <span className="font-arabic-cairo text-[#2D3B22]">
+                      نقاط مكتسبة تلقائياً · Points Earned
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#5A6552]">
+                    إتمام الامتحان +{examAwardBreakdown.basePoints}
+                    {examAwardBreakdown.highScoreBonus > 0
+                      ? ` · تفوق (≥80%) +${examAwardBreakdown.highScoreBonus}`
+                      : ''}
+                    {examAwardBreakdown.challengeBonus > 0
+                      ? ` · تحدي متقدم +${examAwardBreakdown.challengeBonus}`
+                      : ''}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedAnswers({});
+                    setRevealedHints({});
+                    setCurrentIdx(0);
+                    setShowSummary(false);
+                    setExamAwardBreakdown(null);
+                    setExamAttemptKey(
+                      `exam-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+                    );
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4.5 py-2.5 text-sm font-semibold text-[#1F2718] hover:bg-[#EEF2E9] cursor-pointer"
+                >
+                  <RotateCcw className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
+                  <span>إعادة الامتحان · Retake</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleGenerateExam()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E522D] cursor-pointer"
+                >
+                  <RefreshCw className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
+                  <span>امتحان جديد · New Exam</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Mistake Review Section (In-Place Unlockable) */}
+            {missedQuestions.length > 0 && (
+              <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EEF2E9] pb-3">
+                  <div className="space-y-0.5">
+                    <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-base font-bold text-[#2D3B22]">
+                      شرح مفصل للأخطاء · Mistake Review
+                    </h3>
+                    <p className="text-xs text-[#5A6552]">
+                      {missedQuestions.length}{' '}
+                      {missedQuestions.length === 1 ? 'missed question' : 'missed questions'} to reinforce
+                    </p>
+                  </div>
+
+                  {!hasMistakeReview && (
+                    <button
+                      type="button"
+                      onClick={() => handleInPlaceUnlock(REWARD_EXAM_MISTAKE_REVIEW_ID)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8B948] bg-[#FBF3DC] px-3.5 py-2 text-xs font-bold text-[#8A610C] hover:brightness-95 transition-all whitespace-nowrap cursor-pointer"
+                    >
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="font-mono tabular-nums">{mistakeReviewPrice}</span>
+                      <span>Unlock</span>
+                    </button>
+                  )}
+                </div>
+
+                {!hasMistakeReview ? (
+                  <div className="rounded-xl border border-dashed border-[#DCE5D3] bg-[#FAFBF8] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#5A6552]">
+                    <p className="leading-relaxed">
+                      افتح مراجعة الأخطاء لعرض إجابتك مقابل الإجابة الصحيحة والشرح والاستماع لكل كلمة أخطأت فيها.
+                      <span className="block text-[11px] text-[#6B7861] mt-0.5">
+                        Unlock Mistake Review directly here to study detailed Arabic/English explanations for missed items.
+                      </span>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {missedQuestions.map((mq, mIdx) => {
+                      const pickedIdx = selectedAnswers[mq.id];
+                      const pickedText =
+                        typeof pickedIdx === 'number' ? mq.options[pickedIdx] : '—';
+                      const correctText = mq.options[mq.correctIndex] ?? '';
+                      return (
+                        <div
+                          key={`mistake-${mq.id}-${mIdx}`}
+                          className="rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-xl font-bold text-[#1F2718]">
+                              {applySmartPartialTashkeel(mq.targetWordAr || mq.promptAr)}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleListen(
+                                  mq.contextSentenceAr || mq.targetWordAr,
+                                  mq.contextSentenceAr ? 'example' : 'word'
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1 text-xs font-semibold text-[#2D3B22] hover:border-[#2D3B22] cursor-pointer"
+                            >
+                              <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                              <span>استمع · Listen</span>
+                            </button>
+                          </div>
+
+                          <div className="grid gap-2 sm:grid-cols-2 text-xs">
+                            <div className="rounded-lg border border-orange-200 bg-[#FEF2E8] px-3 py-2 text-[#9A3412]">
+                              <span className="block text-[10px] font-bold uppercase opacity-75">
+                                إجابتك · Your Answer
+                              </span>
+                              <span className="font-semibold">{pickedText}</span>
+                            </div>
+                            <div className="rounded-lg border border-[#C6D9B7] bg-[#EEF5E8] px-3 py-2 text-[#244316]">
+                              <span className="block text-[10px] font-bold uppercase opacity-75">
+                                الصحيح · Correct
+                              </span>
+                              <span className="font-semibold">{correctText}</span>
+                            </div>
+                          </div>
+
+                          <div className="text-xs text-[#3F4A37] space-y-0.5 pt-1 border-t border-[#EEF2E9]">
+                            <p className="font-medium text-[#1F2718]">{mq.explanationEn}</p>
+                            {mq.explanationAr && (
+                              <p dir="rtl" lang="ar" className="font-arabic-cairo text-[#2D3B22]">
+                                {mq.explanationAr}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {exam && !showSummary && currentQuestion && (() => {
+        const matchedCard = currentQuestion.targetCardId
+          ? cards.find((c) => c.id === currentQuestion.targetCardId)
+          : cards.find(
+              (c) =>
+                stripTashkeel(c.wordWithTashkeel) === stripTashkeel(currentQuestion.targetWordAr)
+            );
+        const hintShown = hasSmartHints && Boolean(revealedHints[currentQuestion.id]);
+        const isCurrentAnswered = selectedAnswers[currentQuestion.id] !== undefined;
+        const firstLetterAr = stripTashkeel(currentQuestion.targetWordAr || '').trim().charAt(0);
+        const correctOptText = currentQuestion.options[currentQuestion.correctIndex] ?? '';
+        const hintFirstCharEn = correctOptText.trim().charAt(0);
+
+        return (
         <div className="rounded-2xl border border-[#DCE5D3] bg-white p-6 sm:p-8 shadow-sm space-y-6 animate-fade-slide-up">
           {/* Exam Top Progress */}
           <div className="space-y-2">
@@ -615,6 +1282,46 @@ export function ExamsView({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {!isCurrentAnswered && (
+                  hasSmartHints ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRevealedHints((prev) => ({
+                          ...prev,
+                          [currentQuestion.id]: !prev[currentQuestion.id],
+                        }))
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
+                        hintShown
+                          ? 'border-[#D4A338] bg-[#FBF3DC] text-[#7A540E]'
+                          : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#D4A338]'
+                      }`}
+                    >
+                      <Lightbulb className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                      <span>تلميح · Hint</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleInPlaceUnlock(REWARD_EXAM_SMART_HINTS_ID, () =>
+                          setRevealedHints((prev) => ({
+                            ...prev,
+                            [currentQuestion.id]: true,
+                          }))
+                        )
+                      }
+                      title="Unlock Smart Hints directly here"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#E8B948]/70 bg-[#FBF3DC]/85 px-2.5 py-1.5 text-xs font-bold text-[#8A610C] hover:bg-[#FBF3DC] transition-colors whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="font-mono tabular-nums">{smartHintsPrice}</span>
+                      <span>Unlock Hint</span>
+                    </button>
+                  )
+                )}
+
                 <button
                   type="button"
                   onClick={() =>
@@ -649,6 +1356,25 @@ export function ExamsView({
                 )}
               </div>
             </div>
+
+            {hintShown && !isCurrentAnswered && (
+              <div className="rounded-xl border border-[#E8C97A] bg-[#FEF9EC] px-3.5 py-2.5 text-xs text-[#5E4410] space-y-1 animate-fade-slide-up">
+                <div className="flex flex-wrap items-center gap-2 font-bold text-[#7A540E]">
+                  <Lightbulb className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>تلميح ذكي · Smart Hint</span>
+                </div>
+                <p className="leading-relaxed">
+                  {matchedCard?.root
+                    ? `الجذر: ${matchedCard.root}`
+                    : firstLetterAr
+                      ? `الحرف الأول: «${firstLetterAr}»`
+                      : ''}
+                  {matchedCard?.partOfSpeech ? ` · Type: ${matchedCard.partOfSpeech}` : ''}
+                  {matchedCard?.transliteration ? ` · (${matchedCard.transliteration})` : ''}
+                  {hintFirstCharEn ? ` · Starts with "${hintFirstCharEn}..."` : ''}
+                </p>
+              </div>
+            )}
 
             <p
               dir="rtl"
@@ -744,6 +1470,17 @@ export function ExamsView({
                   stopArabicSpeech();
                   setAudioState('idle');
                   if (currentIdx + 1 >= exam.questions.length) {
+                    if (onAwardExamPoints && !awardedExamKeysRef.current.has(examAttemptKey)) {
+                      awardedExamKeysRef.current.add(examAttemptKey);
+                      const breakdown = onAwardExamPoints({
+                        examKey: examAttemptKey,
+                        correctCount,
+                        totalCount: exam.questions.length,
+                        focus,
+                        isChallenge: exam.questions.length >= 12 || focus === 'hard',
+                      });
+                      setExamAwardBreakdown(breakdown);
+                    }
                     setShowSummary(true);
                   } else {
                     setCurrentIdx((i) => i + 1);
@@ -766,7 +1503,8 @@ export function ExamsView({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
     </section>
   );
 }

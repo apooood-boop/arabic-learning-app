@@ -342,7 +342,7 @@ Return strict JSON with:
   }
 });
 
-app.post('/api/lesson/quiz', async (req, res) => {
+const handleLessonQuizRequest = async (req: express.Request, res: express.Response) => {
   const { lessonId, titleEn, level, textAr, attemptNumber, previousQuestions } = req.body as {
     lessonId?: string;
     titleEn?: string;
@@ -507,7 +507,10 @@ Rules:
     };
     return res.json(payload);
   }
-});
+};
+
+app.post('/api/lesson/quiz', handleLessonQuizRequest);
+app.post('/api/lesson-quiz', handleLessonQuizRequest);
 
 function extractYouTubeVideoId(url?: string): string | null {
   if (!url || !url.trim()) return null;
@@ -3127,6 +3130,409 @@ app.post('/api/admin/update-role', async (req, res) => {
       error: err instanceof Error ? err.message : 'Failed to update profile role.',
     });
   }
+});
+
+app.get('/api/admin/user-balances', async (req, res) => {
+  const cfg = getServerSupabaseConfig();
+  if (!cfg) {
+    return res.status(501).json({
+      ok: false,
+      notConfigured: true,
+      error: 'SUPABASE_SERVICE_ROLE_KEY is not configured on the server.',
+    });
+  }
+
+  const verifiedActor = await verifySupabaseBearerUser(cfg, req.headers.authorization);
+  if (!verifiedActor) {
+    return res.status(401).json({ ok: false, error: 'Authentication required.' });
+  }
+
+  const actorProfile = await fetchProfileRowAsService(cfg, {
+    id: verifiedActor.id,
+    email: verifiedActor.email,
+  });
+  const actorIsAdmin =
+    isServerPrimaryOwnerEmail(verifiedActor.email) || actorProfile?.role === 'admin';
+  if (!actorIsAdmin) {
+    return res.status(403).json({ ok: false, error: 'Admin privileges required.' });
+  }
+
+  const serviceHeaders = {
+    apikey: cfg.serviceKey,
+    Authorization: `Bearer ${cfg.serviceKey}`,
+  };
+
+  try {
+    const balancesByUserId: Record<string, number> = {};
+    const claimedIdsByUserId = new Map<string, Set<string>>();
+
+    const progressResp = await fetch(
+      `${cfg.supabaseUrl}/rest/v1/user_progress?select=user_id,rewards_wallet`,
+      { headers: serviceHeaders }
+    );
+    if (progressResp.ok) {
+      const progressRows = (await progressResp.json().catch(() => null)) as Array<{
+        user_id?: string;
+        rewards_wallet?: {
+          balance?: number;
+          claimedAdminGrantIds?: string[];
+        } | null;
+      }> | null;
+      if (Array.isArray(progressRows)) {
+        for (const row of progressRows) {
+          const uid = String(row.user_id || '').trim();
+          if (!uid) continue;
+          const bal = Number(row.rewards_wallet?.balance ?? 0);
+          balancesByUserId[uid] = Number.isFinite(bal) ? Math.max(0, Math.floor(bal)) : 0;
+          if (Array.isArray(row.rewards_wallet?.claimedAdminGrantIds)) {
+            claimedIdsByUserId.set(
+              uid,
+              new Set(row.rewards_wallet!.claimedAdminGrantIds.map((id) => String(id)))
+            );
+          }
+        }
+      }
+    }
+
+    const grantsResp = await fetch(
+      `${cfg.supabaseUrl}/rest/v1/admin_point_grants?select=id,target_user_id,target_email,points,claimed_at&claimed_at=is.null`,
+      { headers: serviceHeaders }
+    );
+    const unclaimedByEmail: Record<string, number> = {};
+    if (grantsResp.ok) {
+      const grantRows = (await grantsResp.json().catch(() => null)) as Array<{
+        id?: string;
+        target_user_id?: string;
+        target_email?: string;
+        points?: number;
+        claimed_at?: number | null;
+      }> | null;
+      if (Array.isArray(grantRows)) {
+        for (const grant of grantRows) {
+          if (grant.claimed_at !== null && grant.claimed_at !== undefined) continue;
+          const grantId = String(grant.id || '').trim();
+          const uid = String(grant.target_user_id || '').trim();
+          const email = String(grant.target_email || '').trim().toLowerCase();
+          const pts = Math.max(0, Math.floor(Number(grant.points) || 0));
+          if (pts <= 0) continue;
+          if (uid && claimedIdsByUserId.get(uid)?.has(grantId)) continue;
+          if (uid) {
+            balancesByUserId[uid] = (balancesByUserId[uid] ?? 0) + pts;
+          }
+          if (email) {
+            unclaimedByEmail[email] = (unclaimedByEmail[email] ?? 0) + pts;
+          }
+        }
+      }
+    }
+
+    return res.json({ ok: true, balancesByUserId, unclaimedByEmail });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to fetch user balances.',
+    });
+  }
+});
+
+app.post('/api/admin/grant-points', async (req, res) => {
+  const cfg = getServerSupabaseConfig();
+  if (!cfg) {
+    return res.status(501).json({
+      ok: false,
+      notConfigured: true,
+      error: 'SUPABASE_SERVICE_ROLE_KEY is not configured on the server.',
+    });
+  }
+
+  const verifiedActor = await verifySupabaseBearerUser(cfg, req.headers.authorization);
+  if (!verifiedActor) {
+    return res.status(401).json({ ok: false, error: 'Authentication required.' });
+  }
+
+  const actorProfile = await fetchProfileRowAsService(cfg, {
+    id: verifiedActor.id,
+    email: verifiedActor.email,
+  });
+  const actorIsAdmin =
+    isServerPrimaryOwnerEmail(verifiedActor.email) || actorProfile?.role === 'admin';
+  if (!actorIsAdmin) {
+    return res.status(403).json({ ok: false, error: 'Admin privileges required.' });
+  }
+
+  const body = (req.body || {}) as {
+    targetUserId?: unknown;
+    targetEmail?: unknown;
+    points?: unknown;
+    reason?: unknown;
+  };
+
+  const cleanTargetId = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
+  const cleanTargetEmail =
+    typeof body.targetEmail === 'string' ? body.targetEmail.trim().toLowerCase() : '';
+  if (!cleanTargetId && !cleanTargetEmail) {
+    return res.status(400).json({ ok: false, error: 'Target user ID or email is required.' });
+  }
+
+  const parsedPoints = typeof body.points === 'number' ? body.points : Number(body.points);
+  if (!Number.isInteger(parsedPoints) || parsedPoints < 1 || parsedPoints > 10000) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Points must be a positive integer between 1 and 10,000.',
+    });
+  }
+
+  const cleanReason =
+    typeof body.reason === 'string' ? body.reason.trim().slice(0, 160) || null : null;
+
+  try {
+    const targetProfile = await fetchProfileRowAsService(cfg, {
+      id: cleanTargetId || undefined,
+      email: cleanTargetEmail || undefined,
+    });
+    if (!targetProfile) {
+      return res.status(404).json({
+        ok: false,
+        error: 'Target user profile was not found in Supabase profiles table.',
+      });
+    }
+
+    const now = Date.now();
+    const grantId = `grant_${now}_${Math.random().toString(36).slice(2, 8)}`;
+    const serviceHeaders = {
+      'Content-Type': 'application/json',
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+      Prefer: 'return=representation',
+    };
+
+    const insertResp = await fetch(`${cfg.supabaseUrl}/rest/v1/admin_point_grants`, {
+      method: 'POST',
+      headers: serviceHeaders,
+      body: JSON.stringify({
+        id: grantId,
+        target_user_id: targetProfile.id,
+        target_email: targetProfile.email,
+        granted_by_id: actorProfile?.id || verifiedActor.id,
+        granted_by_email: verifiedActor.email,
+        points: parsedPoints,
+        reason: cleanReason,
+        balance_type: 'spendable',
+        claimed_at: null,
+        created_at: now,
+      }),
+    });
+
+    const insertedJson = (await insertResp.json().catch(() => null)) as
+      | Array<Record<string, unknown>>
+      | { message?: string; code?: string }
+      | null;
+
+    if (!insertResp.ok) {
+      const msg =
+        insertedJson && typeof insertedJson === 'object' && 'message' in insertedJson
+          ? String(insertedJson.message)
+          : `Failed to store admin point grant (${insertResp.status}).`;
+      return res.status(insertResp.status).json({ ok: false, error: msg });
+    }
+
+    // Compute target user's up-to-date spendable balance (never modifies totalEarned)
+    let spendableBalance = parsedPoints;
+    const progressResp = await fetch(
+      `${cfg.supabaseUrl}/rest/v1/user_progress?select=rewards_wallet&user_id=eq.${encodeURIComponent(
+        targetProfile.id
+      )}&limit=1`,
+      { headers: serviceHeaders }
+    );
+    let claimedIds = new Set<string>();
+    let baseBalance = 0;
+    if (progressResp.ok) {
+      const pRows = (await progressResp.json().catch(() => null)) as Array<{
+        rewards_wallet?: { balance?: number; claimedAdminGrantIds?: string[] } | null;
+      }> | null;
+      if (Array.isArray(pRows) && pRows[0]?.rewards_wallet) {
+        const bal = Number(pRows[0].rewards_wallet.balance ?? 0);
+        baseBalance = Number.isFinite(bal) ? Math.max(0, Math.floor(bal)) : 0;
+        if (Array.isArray(pRows[0].rewards_wallet.claimedAdminGrantIds)) {
+          claimedIds = new Set(pRows[0].rewards_wallet.claimedAdminGrantIds.map(String));
+        }
+      }
+    }
+
+    const unclaimedResp = await fetch(
+      `${cfg.supabaseUrl}/rest/v1/admin_point_grants?select=id,points&target_user_id=eq.${encodeURIComponent(
+        targetProfile.id
+      )}&claimed_at=is.null`,
+      { headers: serviceHeaders }
+    );
+    if (unclaimedResp.ok) {
+      const gRows = (await unclaimedResp.json().catch(() => null)) as Array<{
+        id?: string;
+        points?: number;
+      }> | null;
+      if (Array.isArray(gRows)) {
+        const unclaimedSum = gRows.reduce((sum, g) => {
+          const gid = String(g.id || '');
+          if (claimedIds.has(gid)) return sum;
+          return sum + Math.max(0, Math.floor(Number(g.points) || 0));
+        }, 0);
+        spendableBalance = baseBalance + unclaimedSum;
+      } else {
+        spendableBalance = baseBalance + parsedPoints;
+      }
+    } else {
+      spendableBalance = baseBalance + parsedPoints;
+    }
+
+    return res.json({
+      ok: true,
+      grant: {
+        id: grantId,
+        targetUserId: targetProfile.id,
+        targetEmail: targetProfile.email,
+        grantedById: actorProfile?.id || verifiedActor.id,
+        grantedByEmail: verifiedActor.email,
+        points: parsedPoints,
+        reason: cleanReason || undefined,
+        balanceType: 'spendable',
+        claimedAt: null,
+        createdAt: now,
+      },
+      spendableBalance,
+    });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to grant spendable points.',
+    });
+  }
+});
+
+app.get('/api/wallet/pending-grants', async (req, res) => {
+  const cfg = getServerSupabaseConfig();
+  if (!cfg) {
+    return res.status(501).json({ ok: false, notConfigured: true, grants: [] });
+  }
+
+  const verifiedUser = await verifySupabaseBearerUser(cfg, req.headers.authorization);
+  if (!verifiedUser) {
+    return res.status(401).json({ ok: false, error: 'Authentication required.' });
+  }
+
+  try {
+    const profile = await fetchProfileRowAsService(cfg, {
+      id: verifiedUser.id,
+      email: verifiedUser.email,
+    });
+    const serviceHeaders = {
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+    };
+
+    const orFilters = [
+      `target_user_id.eq.${verifiedUser.id}`,
+      `target_email.eq.${verifiedUser.email}`,
+    ];
+    if (profile?.id && profile.id !== verifiedUser.id) {
+      orFilters.push(`target_user_id.eq.${profile.id}`);
+    }
+
+    const url = `${cfg.supabaseUrl}/rest/v1/admin_point_grants?select=id,target_user_id,target_email,granted_by_id,granted_by_email,points,reason,balance_type,claimed_at,created_at&claimed_at=is.null&or=(${encodeURIComponent(
+      orFilters.join(',')
+    )})&order=created_at.asc`;
+    const resp = await fetch(url, { headers: serviceHeaders });
+    if (!resp.ok) {
+      return res.json({ ok: true, grants: [] });
+    }
+    const rows = (await resp.json().catch(() => null)) as Array<Record<string, unknown>> | null;
+    const grants = Array.isArray(rows)
+      ? rows.map((row) => ({
+          id: String(row.id || ''),
+          targetUserId: String(row.target_user_id || ''),
+          targetEmail: String(row.target_email || ''),
+          grantedById: row.granted_by_id ? String(row.granted_by_id) : undefined,
+          grantedByEmail: String(row.granted_by_email || ''),
+          points: Math.max(0, Math.floor(Number(row.points) || 0)),
+          reason: typeof row.reason === 'string' && row.reason.trim() ? row.reason.trim() : undefined,
+          balanceType: 'spendable' as const,
+          claimedAt: row.claimed_at ? Number(row.claimed_at) : null,
+          createdAt: Number(row.created_at) || Date.now(),
+        }))
+      : [];
+
+    return res.json({ ok: true, grants });
+  } catch {
+    return res.json({ ok: true, grants: [] });
+  }
+});
+
+app.post('/api/wallet/claim-grants', async (req, res) => {
+  const cfg = getServerSupabaseConfig();
+  if (!cfg) {
+    return res.status(501).json({ ok: false, notConfigured: true });
+  }
+
+  const verifiedUser = await verifySupabaseBearerUser(cfg, req.headers.authorization);
+  if (!verifiedUser) {
+    return res.status(401).json({ ok: false, error: 'Authentication required.' });
+  }
+
+  const rawIds = Array.isArray((req.body as { grantIds?: unknown })?.grantIds)
+    ? ((req.body as { grantIds: unknown[] }).grantIds)
+    : [];
+  const grantIds = Array.from(
+    new Set(
+      rawIds
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter((id) => /^[a-zA-Z0-9_-]{4,80}$/.test(id))
+    )
+  ).slice(0, 50);
+
+  if (grantIds.length === 0) {
+    return res.json({ ok: true, claimedCount: 0 });
+  }
+
+  try {
+    const profile = await fetchProfileRowAsService(cfg, {
+      id: verifiedUser.id,
+      email: verifiedUser.email,
+    });
+    const serviceHeaders = {
+      'Content-Type': 'application/json',
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+    };
+
+    const orFilters = [
+      `target_user_id.eq.${verifiedUser.id}`,
+      `target_email.eq.${verifiedUser.email}`,
+    ];
+    if (profile?.id && profile.id !== verifiedUser.id) {
+      orFilters.push(`target_user_id.eq.${profile.id}`);
+    }
+
+    const resp = await fetch(
+      `${cfg.supabaseUrl}/rest/v1/admin_point_grants?id=in.(${grantIds
+        .map((id) => encodeURIComponent(id))
+        .join(',')})&claimed_at=is.null&or=(${encodeURIComponent(orFilters.join(','))})`,
+      {
+        method: 'PATCH',
+        headers: serviceHeaders,
+        body: JSON.stringify({ claimed_at: Date.now() }),
+      }
+    );
+
+    return res.json({ ok: resp.ok });
+  } catch {
+    return res.status(502).json({ ok: false, error: 'Failed to claim grants.' });
+  }
+});
+
+app.use('/api', (req, res) => {
+  res.status(404).json({
+    ok: false,
+    error: { message: `API route ${req.method} ${req.originalUrl} not found.` },
+  });
 });
 
 async function startServer() {

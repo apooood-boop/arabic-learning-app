@@ -29,6 +29,7 @@ export interface AdminManagedAccount {
   role: UserRole;
   isPrimaryOwner: boolean;
   createdAt: number;
+  spendableBalance?: number;
 }
 
 export interface SentencePair {
@@ -278,7 +279,10 @@ export type RewardCategory =
   | 'streak_protection'
   | 'reader_font'
   | 'reader_theme'
-  | 'achievement_badge';
+  | 'achievement_badge'
+  | 'audio_studio'
+  | 'exam_tools'
+  | 'study_tools';
 
 export interface RewardShopItem {
   id: string;
@@ -315,7 +319,14 @@ export type PointEarningActionType =
   | 'daily_mission'
   | 'streak_milestone'
   | 'quick_study'
-  | 'opening_balance';
+  | 'audio_practice'
+  | 'exam_completed'
+  | 'welcome_gift'
+  | 'daily_login_bonus'
+  | 'referral_bonus'
+  | 'feature_unlock'
+  | 'opening_balance'
+  | 'admin_grant';
 
 export interface PointEarningEntry {
   id: string;
@@ -326,11 +337,32 @@ export interface PointEarningEntry {
   timestamp: number;
 }
 
+export interface AdminPointGrantRecord {
+  id: string;
+  targetUserId: string;
+  targetEmail: string;
+  grantedById?: string;
+  grantedByEmail: string;
+  points: number;
+  reason?: string;
+  balanceType: 'spendable';
+  claimedAt?: number | null;
+  createdAt: number;
+}
+
 export interface RewardsWalletState {
   balance: number;
   totalEarned: number;
   openingBalanceGranted: boolean;
   openingBalanceAmount: number;
+  welcomeGiftClaimed?: boolean;
+  lastDailyLoginClaimTs?: number;
+  dailyLoginStreakDays?: number;
+  referralCode?: string;
+  invitedUserIds?: string[];
+  claimedReferralBonusUserIds?: string[];
+  claimedAdminGrantIds?: string[];
+  referredByCode?: string;
   ownedItemIds: string[];
   equippedShopBadgeId: string | null;
   rewardedGoalDates: string[];
@@ -338,6 +370,8 @@ export interface RewardsWalletState {
   rewardedLessonIds: string[];
   rewardedMilestones: number[];
   rewardedMissionKeys?: string[];
+  rewardedAudioKeys?: string[];
+  rewardedExamKeys?: string[];
   recentEarnings?: PointEarningEntry[];
 }
 

@@ -6,14 +6,20 @@ import {
   EyeOff,
   Flame,
   Loader2,
+  Lock,
   Pencil,
   Sparkles,
   Volume2,
   X,
 } from 'lucide-react';
+import {
+  REWARD_VOCAB_MORE_EXAMPLES_ID,
+  REWARDS_SHOP_CATALOG,
+} from '../data/rewardsCatalog';
 import { enrichWordMeta, getLexiconSpeechText } from '../data/fallbackLexicon';
 import {
   PracticeStatus,
+  RewardShopItem,
   SentencePair,
   SrsRating,
   VocabCard,
@@ -36,6 +42,14 @@ interface VocabQuickPracticeModalProps {
   onUpdateStatus: (id: string, status: PracticeStatus) => void;
   onRateSrs?: (id: string, rating: SrsRating) => void;
   onEditCard?: (card: VocabCard) => void;
+  ownedRewardIds?: string[];
+  onUnlockFeatureInPlace?: (itemId: string) => {
+    ok: boolean;
+    missingPoints?: number;
+    item?: RewardShopItem;
+    message?: string;
+  };
+  onOpenDailyMissions?: () => void;
   onClose: () => void;
 }
 
@@ -46,12 +60,19 @@ export function VocabQuickPracticeModal({
   onUpdateStatus,
   onRateSrs,
   onEditCard,
+  ownedRewardIds = [],
+  onUnlockFeatureInPlace,
+  onOpenDailyMissions,
   onClose,
 }: VocabQuickPracticeModalProps) {
   const [showMeaning, setShowMeaning] = useState(false);
   const [generatedSentences, setGeneratedSentences] = useState<SentencePair[]>([]);
   const [isGeneratingSentences, setIsGeneratingSentences] = useState(false);
   const [sentenceNotice, setSentenceNotice] = useState<string | null>(null);
+  const [sentenceUnlockNotice, setSentenceUnlockNotice] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
   const [audioTarget, setAudioTarget] = useState<string | null>(null);
   const [audioPhase, setAudioPhase] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [isSpeakingEn, setIsSpeakingEn] = useState(false);
@@ -89,62 +110,99 @@ export function VocabQuickPracticeModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleClose]);
 
-  const handleGenerateVariedSentences = useCallback(async () => {
-    if (isGeneratingSentences) return;
-    setIsGeneratingSentences(true);
-    setSentenceNotice(null);
-    const seq = ++reqSeqRef.current;
+  const hasMoreExamplesUnlocked = ownedRewardIds.includes(REWARD_VOCAB_MORE_EXAMPLES_ID);
+  const moreExamplesPrice =
+    REWARDS_SHOP_CATALOG.find((item) => item.id === REWARD_VOCAB_MORE_EXAMPLES_ID)?.price ?? 25;
 
-    try {
-      const existingPool = [...(card.examples || []), ...generatedSentences];
-      const res = await fetchMoreWordExamplesClient({
-        word: card.wordWithTashkeel || card.word,
-        englishMeaning: card.englishMeaning,
-        partOfSpeech: card.partOfSpeech,
-        level: card.level ?? 'intermediate',
-        existingExamples: existingPool,
-        count: 3,
-        concisePractice: true,
-      });
-
-      if (!mountedRef.current || reqSeqRef.current !== seq) return;
-
-      if (res.examples.length > 0) {
-        setGeneratedSentences((prev) => [...res.examples, ...prev].slice(0, 6));
-      } else {
-        setSentenceNotice(
-          'تم عرض الجمل المتاحة حالياً — يمكنك إعادة المحاولة لتوليد أمثلة إضافية.'
-        );
+  const handleGenerateVariedSentences = useCallback(
+    async (options?: { isInitialFreeLoad?: boolean }) => {
+      if (isGeneratingSentences) return;
+      const existingCount = (card.examples?.length ?? 0) + generatedSentences.length;
+      if (!options?.isInitialFreeLoad && existingCount > 0 && !hasMoreExamplesUnlocked) {
+        if (onUnlockFeatureInPlace) {
+          const res = onUnlockFeatureInPlace(REWARD_VOCAB_MORE_EXAMPLES_ID);
+          if (!res.ok) {
+            const missing = Math.max(1, res.missingPoints ?? moreExamplesPrice);
+            setSentenceUnlockNotice({
+              ok: false,
+              text: `You need ${missing} more points — تحتاج ${missing} نقطة إضافية لفتح توليد أمثلة إضافية.`,
+            });
+            return;
+          }
+          setSentenceUnlockNotice({
+            ok: true,
+            text:
+              res.message ||
+              'تم فتح أمثلة وسياقات إضافية للبطاقات وتفعيلها! · Extra examples unlocked',
+          });
+        } else {
+          setSentenceUnlockNotice({
+            ok: false,
+            text: `You need ${moreExamplesPrice} more points`,
+          });
+          return;
+        }
       }
 
-      if (res.notice && res.source === 'fallback') {
-        setSentenceNotice(res.notice);
-      }
-    } catch {
-      if (!mountedRef.current || reqSeqRef.current !== seq) return;
-      setSentenceNotice('تعذر توليد جمل جديدة حالياً. حاول مرة أخرى بعد قليل.');
-    } finally {
-      if (mountedRef.current && reqSeqRef.current === seq) {
-        setIsGeneratingSentences(false);
-      }
-    }
-  }, [
-    card.englishMeaning,
-    card.examples,
-    card.level,
-    card.partOfSpeech,
-    card.word,
-    card.wordWithTashkeel,
-    generatedSentences,
-    isGeneratingSentences,
-  ]);
+      setIsGeneratingSentences(true);
+      setSentenceNotice(null);
+      const seq = ++reqSeqRef.current;
 
-  // If the card has no examples yet, automatically load concise varied-context practice sentences
+      try {
+        const existingPool = [...(card.examples || []), ...generatedSentences];
+        const res = await fetchMoreWordExamplesClient({
+          word: card.wordWithTashkeel || card.word,
+          englishMeaning: card.englishMeaning,
+          partOfSpeech: card.partOfSpeech,
+          level: card.level ?? 'intermediate',
+          existingExamples: existingPool,
+          count: 3,
+          concisePractice: true,
+        });
+
+        if (!mountedRef.current || reqSeqRef.current !== seq) return;
+
+        if (res.examples.length > 0) {
+          setGeneratedSentences((prev) => [...res.examples, ...prev].slice(0, 6));
+        } else {
+          setSentenceNotice(
+            'تم عرض الجمل المتاحة حالياً — يمكنك إعادة المحاولة لتوليد أمثلة إضافية.'
+          );
+        }
+
+        if (res.notice && res.source === 'fallback') {
+          setSentenceNotice(res.notice);
+        }
+      } catch {
+        if (!mountedRef.current || reqSeqRef.current !== seq) return;
+        setSentenceNotice('تعذر توليد جمل جديدة حالياً. حاول مرة أخرى بعد قليل.');
+      } finally {
+        if (mountedRef.current && reqSeqRef.current === seq) {
+          setIsGeneratingSentences(false);
+        }
+      }
+    },
+    [
+      card.englishMeaning,
+      card.examples,
+      card.level,
+      card.partOfSpeech,
+      card.word,
+      card.wordWithTashkeel,
+      generatedSentences,
+      hasMoreExamplesUnlocked,
+      isGeneratingSentences,
+      moreExamplesPrice,
+      onUnlockFeatureInPlace,
+    ]
+  );
+
+  // If the card has no examples yet, automatically load concise varied-context practice sentences (always free baseline)
   const autoRequestedCardRef = useRef<string | null>(null);
   useEffect(() => {
     if (card.examples.length === 0 && autoRequestedCardRef.current !== card.id) {
       autoRequestedCardRef.current = card.id;
-      void handleGenerateVariedSentences();
+      void handleGenerateVariedSentences({ isInitialFreeLoad: true });
     }
   }, [card.examples.length, card.id, handleGenerateVariedSentences]);
 
@@ -291,21 +349,21 @@ export function VocabQuickPracticeModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="shrink-0 bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-4 sm:px-5 py-3.5 sm:py-4 text-white flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FAFBF8] border border-[#DCE5D3]/60 shadow-xs">
+        <div className="shrink-0 bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-4 sm:px-5 py-3 sm:py-4 text-white flex items-start justify-between gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-[#FAFBF8] border border-[#DCE5D3]/60 shadow-xs mt-0.5">
               <SrsMasteryRing card={card} size="sm" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1 space-y-0.5">
               <h2
                 id="quick-practice-modal-title"
-                className="font-display text-base sm:text-lg font-bold tracking-tight flex flex-wrap items-center gap-2"
+                className="font-display text-sm sm:text-lg font-bold tracking-tight flex flex-wrap items-center gap-x-2 gap-y-0.5 leading-snug"
               >
                 <span className="font-arabic-cairo text-[#FEF08A]">تدرّب على الكلمة</span>
                 <span className="text-white/40" aria-hidden="true">·</span>
-                <span>Practice Card</span>
+                <span className="whitespace-nowrap">Practice Card</span>
               </h2>
-              <p className="text-[11px] text-[#DCE5D3]">
+              <p className="text-[11px] text-[#DCE5D3] leading-snug">
                 اختبر التذكر، استمع للنطق والجمل، ثم قيّم استيعابك للعودة إلى القائمة
               </p>
             </div>
@@ -321,7 +379,7 @@ export function VocabQuickPracticeModal({
                 }}
                 title="تعديل البطاقة"
                 aria-label={`Edit ${card.wordWithTashkeel}`}
-                className="inline-flex h-9 items-center gap-1 rounded-xl border border-white/20 bg-white/10 px-2.5 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
+                className="inline-flex h-8 sm:h-9 items-center gap-1 rounded-xl border border-white/20 bg-white/10 px-2 sm:px-2.5 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
               >
                 <Pencil className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
                 <span className="hidden sm:inline font-arabic-cairo">تعديل · Edit</span>
@@ -331,7 +389,7 @@ export function VocabQuickPracticeModal({
               type="button"
               onClick={handleClose}
               aria-label="Close practice card and return to list"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[#DCE5D3] hover:bg-white/10 hover:text-white transition-colors cursor-pointer touch-manipulation"
+              className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl text-[#DCE5D3] hover:bg-white/10 hover:text-white transition-colors cursor-pointer touch-manipulation"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -341,8 +399,8 @@ export function VocabQuickPracticeModal({
         {/* Scrollable Practice Content */}
         <div className="flex-1 min-h-0 p-4 sm:p-5 space-y-4 overflow-y-auto overscroll-contain">
           {/* Status & Meta Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
               <VocabStatusBadge status={card.status} srsRating={card.srsRating} />
               {wordType && (
                 <span className="rounded-md border border-[#DCE5D3] bg-white px-2 py-0.5 font-arabic-cairo text-[11px] font-semibold text-[#2D3B22]">
@@ -371,11 +429,13 @@ export function VocabQuickPracticeModal({
             </div>
 
             {onChangeSpeechRate && (
-              <SpeechSpeedControl
-                rate={speechRate}
-                onChange={onChangeSpeechRate}
-                variant="compact"
-              />
+              <div className="shrink-0 self-start sm:self-auto">
+                <SpeechSpeedControl
+                  rate={speechRate}
+                  onChange={onChangeSpeechRate}
+                  variant="compact"
+                />
+              </div>
             )}
           </div>
 
@@ -520,12 +580,24 @@ export function VocabQuickPracticeModal({
                 type="button"
                 onClick={() => void handleGenerateVariedSentences()}
                 disabled={isGeneratingSentences}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#D4A338] bg-[#FBF3DC] px-3 py-1.5 text-xs font-bold text-[#2D3B22] hover:bg-[#F7E8BD] disabled:opacity-60 transition-colors cursor-pointer shrink-0 touch-manipulation"
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold disabled:opacity-60 transition-colors cursor-pointer shrink-0 touch-manipulation ${
+                  practiceSentences.length === 0 || hasMoreExamplesUnlocked
+                    ? 'border-[#D4A338] bg-[#FBF3DC] text-[#2D3B22] hover:bg-[#F7E8BD]'
+                    : 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A560B] hover:bg-[#FBF3DC]'
+                }`}
               >
                 {isGeneratingSentences ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
                     <span className="font-arabic-cairo">توليد... · Loading</span>
+                  </>
+                ) : practiceSentences.length > 0 && !hasMoreExamplesUnlocked ? (
+                  <>
+                    <Lock className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                    <span className="font-arabic-cairo">توليد جمل · More</span>
+                    <span className="rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                      {moreExamplesPrice} pts · Unlock
+                    </span>
                   </>
                 ) : (
                   <>
@@ -535,6 +607,42 @@ export function VocabQuickPracticeModal({
                 )}
               </button>
             </div>
+
+            {sentenceUnlockNotice && (
+              <div
+                role="status"
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] font-semibold ${
+                  sentenceUnlockNotice.ok
+                    ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                    : 'border-[#E8C97A] bg-[#FEF9EC] text-[#6E4F0E]'
+                }`}
+              >
+                <span className="min-w-0 flex-1">{sentenceUnlockNotice.text}</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {!sentenceUnlockNotice.ok && onOpenDailyMissions && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleClose();
+                        onOpenDailyMissions();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#2D3B22] px-2 py-1 text-[10px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] cursor-pointer"
+                    >
+                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                      <span>اكسب نقاطاً · Earn</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSentenceUnlockNotice(null)}
+                    aria-label="Dismiss notice"
+                    className="rounded p-0.5 hover:bg-black/5 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {sentenceNotice && (
               <p className="rounded-xl border border-[#E5CE8F] bg-[#FBF3DC]/60 px-3 py-1.5 text-[11px] font-medium text-[#7A5B10]">

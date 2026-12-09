@@ -112,7 +112,7 @@ export function VocabSortDropdown({
         <div
           role="listbox"
           aria-label="Sort vocabulary cards"
-          className="animate-popover-in absolute left-0 sm:right-0 sm:left-auto top-11 z-30 w-72 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl space-y-1"
+          className="animate-popover-in absolute left-0 sm:right-0 sm:left-auto top-11 z-40 w-72 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl space-y-1"
         >
           <div className="px-2.5 py-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6552]">

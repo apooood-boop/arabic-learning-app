@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   Bell,
   BellOff,
   BookOpen,
@@ -37,6 +38,7 @@ import {
   MISSION_QUICK_STUDY_POINTS,
   MISSION_READ_2_LESSONS_POINTS,
 } from '../data/rewardsCatalog';
+import { getQalamRankInfo, type QalamRankDefinition } from '../data/qalamRanks';
 import { getUserInitials, isAdminUser, isPrimaryOwnerEmail } from '../utils/auth';
 import { computeWordsToday, GOAL_PRESETS } from './DailyGoalCard';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -71,9 +73,16 @@ interface NavbarProps {
   isViewingLesson?: boolean;
   onExitLesson?: () => void;
   rewardPoints?: number;
+  totalEarnedPoints?: number;
+  qalamRank?: QalamRankDefinition;
   recentPointEarnings?: PointEarningEntry[];
   rewardedMissionKeys?: string[];
   streakFreezeCharges?: number;
+  canClaimDailyBonus?: boolean;
+  dailyBonusPoints?: number;
+  dailyLoginStreakDays?: number;
+  dailyBonusHoursRemaining?: number;
+  onClaimDailyBonus?: () => void;
   onOpenRewardsShop?: () => void;
   onOpenDailyMissions?: () => void;
   onStartQuickStudy?: () => void;
@@ -100,9 +109,16 @@ export function Navbar({
   todayLog,
   todayKey,
   rewardPoints = 0,
+  totalEarnedPoints,
+  qalamRank,
   recentPointEarnings = [],
   rewardedMissionKeys = [],
   streakFreezeCharges = 0,
+  canClaimDailyBonus = false,
+  dailyBonusPoints = 5,
+  dailyLoginStreakDays = 1,
+  dailyBonusHoursRemaining = 0,
+  onClaimDailyBonus,
   onOpenRewardsShop,
   onOpenDailyMissions,
   eveningReminderMuted = false,
@@ -132,6 +148,10 @@ export function Navbar({
   const goalPct = Math.round(goalRatio * 100);
   const goalRemaining = Math.max(0, safeGoal - wordsToday);
   const isGoalReached = wordsToday >= safeGoal;
+  const resolvedRank = useMemo(
+    () => qalamRank ?? getQalamRankInfo(totalEarnedPoints ?? rewardPoints).currentRank,
+    [qalamRank, totalEarnedPoints, rewardPoints]
+  );
 
   useEffect(() => {
     const handleOnline = () => {
@@ -277,9 +297,9 @@ export function Navbar({
         className="sticky top-0 z-40 pt-[env(safe-area-inset-top)] border-b border-[#3E522D]/80 bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] text-[#FAFBF8] shadow-[0_4px_20px_-6px_rgba(36,48,27,0.45)]"
       >
         {/* Single-Row Sticky Header: Utility Controls (Left) + Brand Logo (Right) */}
-        <div className="mx-auto flex min-h-[3.75rem] sm:min-h-[4rem] max-w-full flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1.5 sm:gap-3 px-3 sm:px-5 lg:px-8 py-1.5">
-          {/* Left Zone: Account Menu + "الهدف اليومي" + "الإدارة" + PWA + Connection */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
+        <div className="mx-auto flex min-h-[3.75rem] sm:min-h-[4rem] max-w-full flex-wrap md:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1.5 sm:gap-3 px-3 sm:px-5 lg:px-8 py-1.5">
+          {/* Left Zone: Account Menu + "الهدف اليومي" + Points + Rank + "الإدارة" + PWA + Connection */}
+          <div className="flex flex-wrap md:flex-nowrap items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
             {/* Account Menu */}
             <div className="relative flex items-center shrink-0" ref={menuRef}>
               <button
@@ -648,6 +668,23 @@ export function Navbar({
                   </span>
                 </button>
 
+                {/* Daily Login Streak Claim Button in Top Bar */}
+                {canClaimDailyBonus && onClaimDailyBonus && (
+                  <button
+                    type="button"
+                    onClick={onClaimDailyBonus}
+                    title={`مكافأة الدخول المتتالي (اليوم ${dailyLoginStreakDays}): +${dailyBonusPoints} نقطة · Claim daily bonus`}
+                    aria-label={`استلام مكافأة الدخول المتتالي: +${dailyBonusPoints} نقطة`}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#FACC15] bg-gradient-to-r from-[#D4A338] via-[#E8B948] to-[#D4A338] px-2 sm:px-2.5 py-1.5 text-xs font-bold text-[#1F2718] shadow-md hover:brightness-105 active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer animate-pulse"
+                  >
+                    <span className="text-xs">🎁</span>
+                    <span className="font-arabic-cairo">مكافأة اليوم</span>
+                    <span className="font-mono text-[11px] font-extrabold tabular-nums">
+                      +{dailyBonusPoints}
+                    </span>
+                  </button>
+                )}
+
                 {pointsPopoverOpen && (() => {
                   const rewardedMissionSet = new Set(rewardedMissionKeys);
                   const lessonsReadToday = Math.max(
@@ -749,6 +786,38 @@ export function Navbar({
                             <span className="ml-1 text-[11px] font-semibold text-[#9A6F14]">pts</span>
                           </div>
                         </div>
+                      </div>
+
+                      {/* Daily Login Streak Status & Claim inside Popover */}
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E8B948]/55 bg-gradient-to-br from-[#FBF3DC] to-[#F5E7BC] px-3 py-2 text-[11px]">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 font-bold text-[#2D3B22]">
+                            <span className="text-xs">🎁</span>
+                            <span className="font-arabic-cairo">مكافأة الدخول · اليوم {dailyLoginStreakDays}</span>
+                          </div>
+                          <p className="text-[10px] text-[#7A560B] truncate">
+                            {canClaimDailyBonus
+                              ? `متاحة للاستلام (+${dailyBonusPoints} نقطة)`
+                              : dailyBonusHoursRemaining > 0
+                              ? `المكافأة القادمة بعد ${dailyBonusHoursRemaining} س`
+                              : 'تم استلام مكافأة اليوم'}
+                          </p>
+                        </div>
+                        {canClaimDailyBonus && onClaimDailyBonus ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClaimDailyBonus();
+                            }}
+                            className="shrink-0 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[10.5px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors cursor-pointer"
+                          >
+                            استلام · +{dailyBonusPoints}
+                          </button>
+                        ) : (
+                          <span className="shrink-0 rounded-md border border-[#B5D4A4] bg-white/70 px-2 py-0.5 text-[9.5px] font-bold text-[#2F6B2E]">
+                            تم الاستلام ✓
+                          </span>
+                        )}
                       </div>
 
                       {/* Streak Freeze Status */}
@@ -870,6 +939,29 @@ export function Navbar({
                 })()}
               </div>
             )}
+
+            {/* Compact Qalam Rank Pill (visible cleanly on desktop & mobile) */}
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                setGoalPopoverOpen(false);
+                setPointsPopoverOpen(false);
+                onOpenRewardsShop?.();
+              }}
+              title={`رتبة قلم: ${resolvedRank.titleAr} · ${resolvedRank.titleEn}`}
+              aria-label={`رتبة قلم الحالية: ${resolvedRank.titleAr} · ${resolvedRank.titleEn}`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#FACC15]/45 bg-[#16200F]/90 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-[#FEF08A] hover:border-[#FEF08A] hover:bg-[#233018] shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+            >
+              <Award className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
+              <span dir="rtl" lang="ar" className="font-arabic-cairo leading-none">
+                {resolvedRank.titleAr}
+              </span>
+              <span className="text-[#DCE5D3] opacity-75" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-semibold leading-none text-[#FEF08A]">{resolvedRank.titleEn}</span>
+            </button>
 
             {isAdminUser(currentUser) && onOpenUserManagement && (
               <button

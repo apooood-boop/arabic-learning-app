@@ -51,6 +51,7 @@ import {
   SPEECH_RATE_STORAGE_KEY,
   type SpeechSpeedValue,
 } from './components/SpeechSpeedControl';
+import { SplashOverlay } from './components/SplashOverlay';
 import { StreakConfettiCanvas } from './components/StreakConfettiCanvas';
 import { UserManagementModal } from './components/UserManagementModal';
 import { VocabularyView } from './components/VocabularyView';
@@ -62,14 +63,22 @@ import {
 } from './components/WordContextMenu';
 import { buildResilientWordAnalysis, lookupFallbackWord } from './data/fallbackLexicon';
 import { SAMPLE_LESSONS } from './data/lessons';
+import { ReferralShareCard } from './components/ReferralShareCard';
 import {
   appendPointEarningEntries,
+  AUDIO_MASTERY_BONUS_POINTS,
+  AUDIO_PRACTICE_POINTS,
+  canClaimDailyLoginBonus,
   computeOpeningBalanceFromProgress,
   DAILY_GOAL_POINTS,
   DEFAULT_REWARDS_WALLET,
   DEFAULT_STREAK_FREEZE_STATE,
+  EXAM_CHALLENGE_BONUS_POINTS,
+  EXAM_COMPLETED_POINTS,
+  EXAM_HIGH_SCORE_BONUS_POINTS,
   FREE_BASELINE_FONT,
   FREE_BASELINE_THEME,
+  getDailyLoginPointsForStreak,
   getShopItemForFont,
   getShopItemForTheme,
   LEARNED_WORD_POINTS,
@@ -80,8 +89,12 @@ import {
   MISSION_QUICK_STUDY_POINTS,
   MISSION_READ_2_LESSONS_POINTS,
   QUICK_STUDY_SESSION_POINTS,
+  REFERRAL_BONUS_POINTS,
+  REWARD_VOCAB_MORE_EXAMPLES_ID,
   REWARDS_SHOP_CATALOG,
+  WELCOME_GIFT_POINTS,
 } from './data/rewardsCatalog';
+import { getQalamRankInfo, type QalamRankDefinition } from './data/qalamRanks';
 import {
   getMilestoneForTarget,
   parseLocalDateKeyToTs,
@@ -91,6 +104,7 @@ import {
 import { useLocalStorage } from './hooks/useLocalStorage';
 import {
   ActiveTab,
+  AdminPointGrantRecord,
   ArabicFontStyle,
   AuthUser,
   Lesson,
@@ -113,7 +127,9 @@ import {
   WordAnalysis,
 } from './types/arabic';
 import {
+  ADMIN_GRANT_UPDATED_EVENT,
   canEditLessons,
+  consumeLocalPendingAdminGrants,
   getActiveUser,
   isAdminUser,
   logoutUser,
@@ -144,10 +160,12 @@ import {
   deleteVocabCardFromCloud,
   deleteVocabCardsFromCloud,
   fetchLessonsFromCloudDetailed,
+  fetchPendingAdminPointGrantsFromCloud,
   fetchStudyNotesFromCloud,
   fetchUserProgressFromCloud,
   fetchVocabCardsFromCloud,
   isPrivilegedLessonRole,
+  markAdminPointGrantsClaimedInCloud,
   resolveLessonPublicFlag,
   upsertLessonToCloudWithResult,
   upsertStudyNotesToCloud,
@@ -661,6 +679,10 @@ export default function App() {
   const [isRewardsShopOpen, setIsRewardsShopOpen] = useState(false);
   const [isDailyMissionsOpen, setIsDailyMissionsOpen] = useState(false);
   const [isUserManagementOpen, setIsUserManagementOpen] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const handleSplashComplete = useCallback(() => {
+    setShowSplash(false);
+  }, []);
   const [notesContext, setNotesContext] = useState<NoteContextTag | null>(null);
   const [apiNotice, setApiNotice] = useState<string | null>(null);
   const [audioToast, setAudioToast] = useState<string | null>(null);
@@ -669,7 +691,9 @@ export default function App() {
     points: number;
     labelAr: string;
     labelEn: string;
+    badgeText?: string;
   } | null>(null);
+  const [rankUpToast, setRankUpToast] = useState<QalamRankDefinition | null>(null);
   const [freezeNoticeDismissedDate, setFreezeNoticeDismissedDate] = useState<string | null>(null);
   const [isAfter8Pm, setIsAfter8Pm] = useState<boolean>(() => new Date().getHours() >= 20);
   const [vocabDeleteError, setVocabDeleteError] = useState<string | null>(null);
@@ -1244,6 +1268,132 @@ export default function App() {
               readingTheme: nextTheme,
             });
           }
+          if (cloudProgress.rewardsWallet) {
+            const cw = cloudProgress.rewardsWallet;
+            setRewardsWallet((localWallet) => {
+              if (!localWallet.openingBalanceGranted && cw.openingBalanceGranted) {
+                return {
+                  ...DEFAULT_REWARDS_WALLET,
+                  ...cw,
+                  ownedItemIds: Array.isArray(cw.ownedItemIds) ? cw.ownedItemIds : [],
+                  claimedAdminGrantIds: Array.isArray(cw.claimedAdminGrantIds)
+                    ? cw.claimedAdminGrantIds
+                    : [],
+                  recentEarnings: Array.isArray(cw.recentEarnings) ? cw.recentEarnings : [],
+                };
+              }
+              const mergedOwnedIds = Array.from(
+                new Set([
+                  ...(localWallet.ownedItemIds ?? []),
+                  ...(Array.isArray(cw.ownedItemIds) ? cw.ownedItemIds : []),
+                ])
+              );
+              const mergedClaimedGrants = Array.from(
+                new Set([
+                  ...(localWallet.claimedAdminGrantIds ?? []),
+                  ...(Array.isArray(cw.claimedAdminGrantIds) ? cw.claimedAdminGrantIds : []),
+                ])
+              );
+              const mergedRewardedLearned = Array.from(
+                new Set([
+                  ...(localWallet.rewardedLearnedCardIds ?? []),
+                  ...(Array.isArray(cw.rewardedLearnedCardIds) ? cw.rewardedLearnedCardIds : []),
+                ])
+              );
+              const mergedRewardedLessons = Array.from(
+                new Set([
+                  ...(localWallet.rewardedLessonIds ?? []),
+                  ...(Array.isArray(cw.rewardedLessonIds) ? cw.rewardedLessonIds : []),
+                ])
+              );
+              const mergedRewardedMilestones = Array.from(
+                new Set([
+                  ...(localWallet.rewardedMilestones ?? []),
+                  ...(Array.isArray(cw.rewardedMilestones) ? cw.rewardedMilestones : []),
+                ])
+              );
+              const mergedRewardedExams = Array.from(
+                new Set([
+                  ...(localWallet.rewardedExamKeys ?? []),
+                  ...(Array.isArray(cw.rewardedExamKeys) ? cw.rewardedExamKeys : []),
+                ])
+              );
+              const mergedRewardedAudio = Array.from(
+                new Set([
+                  ...(localWallet.rewardedAudioKeys ?? []),
+                  ...(Array.isArray(cw.rewardedAudioKeys) ? cw.rewardedAudioKeys : []),
+                ])
+              );
+              const mergedRewardedMissions = Array.from(
+                new Set([
+                  ...(localWallet.rewardedMissionKeys ?? []),
+                  ...(Array.isArray(cw.rewardedMissionKeys) ? cw.rewardedMissionKeys : []),
+                ])
+              );
+              const mergedRewardedGoalDates = Array.from(
+                new Set([
+                  ...(localWallet.rewardedGoalDates ?? []),
+                  ...(Array.isArray(cw.rewardedGoalDates) ? cw.rewardedGoalDates : []),
+                ])
+              );
+              const nextTotalEarned = Math.max(
+                Number(localWallet.totalEarned) || 0,
+                Number(cw.totalEarned) || 0
+              );
+              const localHasMoreUnlocks = mergedOwnedIds.length > (cw.ownedItemIds?.length ?? 0);
+              const nextBalance = localHasMoreUnlocks
+                ? localWallet.balance
+                : Math.max(Number(localWallet.balance) || 0, Number(cw.balance) || 0);
+              const mergedEarningsMap = new Map<string, PointEarningEntry>();
+              for (const entry of [
+                ...(localWallet.recentEarnings ?? []),
+                ...(Array.isArray(cw.recentEarnings) ? cw.recentEarnings : []),
+              ]) {
+                if (entry?.id && !mergedEarningsMap.has(entry.id)) {
+                  mergedEarningsMap.set(entry.id, entry);
+                }
+              }
+              const mergedEarnings = Array.from(mergedEarningsMap.values())
+                .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+                .slice(0, 30);
+
+              return {
+                ...DEFAULT_REWARDS_WALLET,
+                ...cw,
+                ...localWallet,
+                balance: nextBalance,
+                totalEarned: nextTotalEarned,
+                openingBalanceGranted: Boolean(
+                  localWallet.openingBalanceGranted || cw.openingBalanceGranted
+                ),
+                openingBalanceAmount: Math.max(
+                  Number(localWallet.openingBalanceAmount) || 0,
+                  Number(cw.openingBalanceAmount) || 0
+                ),
+                welcomeGiftClaimed: Boolean(
+                  localWallet.welcomeGiftClaimed || cw.welcomeGiftClaimed
+                ),
+                lastDailyLoginClaimTs: Math.max(
+                  Number(localWallet.lastDailyLoginClaimTs) || 0,
+                  Number(cw.lastDailyLoginClaimTs) || 0
+                ) || undefined,
+                dailyLoginStreakDays: Math.max(
+                  Number(localWallet.dailyLoginStreakDays) || 0,
+                  Number(cw.dailyLoginStreakDays) || 0
+                ) || undefined,
+                ownedItemIds: mergedOwnedIds,
+                claimedAdminGrantIds: mergedClaimedGrants,
+                rewardedGoalDates: mergedRewardedGoalDates,
+                rewardedLearnedCardIds: mergedRewardedLearned,
+                rewardedLessonIds: mergedRewardedLessons,
+                rewardedMilestones: mergedRewardedMilestones,
+                rewardedExamKeys: mergedRewardedExams,
+                rewardedAudioKeys: mergedRewardedAudio,
+                rewardedMissionKeys: mergedRewardedMissions,
+                recentEarnings: mergedEarnings,
+              };
+            });
+          }
         } else {
           void upsertUserProgressToCloud(userId, {
             selectedLevel,
@@ -1252,6 +1402,7 @@ export default function App() {
             dailyLogs,
             dailyWordGoal,
             readerPreferences: preferences,
+            rewardsWallet,
           });
         }
       } catch (err) {
@@ -1344,7 +1495,7 @@ export default function App() {
     }
   }, [studyNotes, currentUser?.id]);
 
-  // Cloud auto-sync when learning progress changes
+  // Cloud auto-sync when learning progress or rewards wallet changes
   useEffect(() => {
     if (!currentUser || currentUser.isGuest || !isSupabaseConfigured()) return;
     const timer = window.setTimeout(() => {
@@ -1355,6 +1506,7 @@ export default function App() {
         dailyLogs,
         dailyWordGoal,
         readerPreferences: preferences,
+        rewardsWallet,
       });
     }, 1200);
     return () => window.clearTimeout(timer);
@@ -1365,6 +1517,7 @@ export default function App() {
     dailyLogs,
     dailyWordGoal,
     preferences,
+    rewardsWallet,
     currentUser?.id,
   ]);
 
@@ -1817,19 +1970,210 @@ export default function App() {
     setStreakFreezeState,
   ]);
 
+  const qalamRankInfo = useMemo(
+    () => getQalamRankInfo(rewardsWallet.totalEarned),
+    [rewardsWallet.totalEarned]
+  );
+
+  const prevRankTrackingRef = useRef<{
+    scope: string;
+    rankId: QalamRankDefinition['id'];
+    settled: boolean;
+  }>({
+    scope: sessionScope,
+    rankId: qalamRankInfo.currentRank.id,
+    settled: false,
+  });
+
+  useEffect(() => {
+    const tracker = prevRankTrackingRef.current;
+    if (tracker.scope !== sessionScope || !rewardsWallet.openingBalanceGranted) {
+      prevRankTrackingRef.current = {
+        scope: sessionScope,
+        rankId: qalamRankInfo.currentRank.id,
+        settled: Boolean(currentUser && rewardsWallet.openingBalanceGranted),
+      };
+      return;
+    }
+
+    if (!tracker.settled) {
+      prevRankTrackingRef.current = {
+        scope: sessionScope,
+        rankId: qalamRankInfo.currentRank.id,
+        settled: true,
+      };
+      return;
+    }
+
+    if (tracker.rankId !== qalamRankInfo.currentRank.id) {
+      const prevRank = getQalamRankInfo(0);
+      void prevRank;
+      if (qalamRankInfo.currentRank.minPoints > 0) {
+        setRankUpToast(qalamRankInfo.currentRank);
+      }
+      prevRankTrackingRef.current = {
+        scope: sessionScope,
+        rankId: qalamRankInfo.currentRank.id,
+        settled: true,
+      };
+    }
+  }, [currentUser, qalamRankInfo.currentRank, rewardsWallet.openingBalanceGranted, sessionScope]);
+
+  useEffect(() => {
+    if (!rankUpToast) return;
+    const timer = window.setTimeout(() => setRankUpToast(null), 5200);
+    return () => window.clearTimeout(timer);
+  }, [rankUpToast]);
+
   const showPointsEarnedToast = useCallback(
-    (points: number, labelAr: string, labelEn: string) => {
+    (points: number, labelAr: string, labelEn: string, badgeText?: string) => {
       if (points <= 0) return;
-      setPointsToast({ points, labelAr, labelEn });
+      setPointsToast({ points, labelAr, labelEn, badgeText });
     },
     []
   );
 
   useEffect(() => {
     if (!pointsToast) return;
-    const timer = window.setTimeout(() => setPointsToast(null), 4200);
+    const timer = window.setTimeout(() => setPointsToast(null), 4800);
     return () => window.clearTimeout(timer);
   }, [pointsToast]);
+
+  const claimingAdminGrantIdsRef = useRef<Set<string>>(new Set());
+  const claimedAdminGrantIdsRef = useRef<Set<string>>(
+    new Set(rewardsWallet.claimedAdminGrantIds ?? [])
+  );
+  useEffect(() => {
+    claimedAdminGrantIdsRef.current = new Set(rewardsWallet.claimedAdminGrantIds ?? []);
+  }, [rewardsWallet.claimedAdminGrantIds]);
+
+  useEffect(() => {
+    claimingAdminGrantIdsRef.current.clear();
+  }, [currentUser?.id]);
+
+  const processPendingAdminGrants = useCallback(async () => {
+    if (!currentUser || currentUser.isGuest) return;
+
+    const localPending = consumeLocalPendingAdminGrants(currentUser);
+    const cloudPending = isSupabaseConfigured()
+      ? await fetchPendingAdminPointGrantsFromCloud(currentUser)
+      : [];
+
+    const dedupedById = new Map<string, AdminPointGrantRecord>();
+    for (const grant of [...localPending, ...cloudPending]) {
+      if (!grant || !grant.id || Number(grant.points) <= 0) continue;
+      if (
+        claimedAdminGrantIdsRef.current.has(grant.id) ||
+        claimingAdminGrantIdsRef.current.has(grant.id)
+      ) {
+        continue;
+      }
+      dedupedById.set(grant.id, grant);
+    }
+
+    const freshGrants = Array.from(dedupedById.values());
+    if (freshGrants.length === 0) return;
+
+    for (const g of freshGrants) {
+      claimingAdminGrantIdsRef.current.add(g.id);
+      claimedAdminGrantIdsRef.current.add(g.id);
+    }
+
+    const freshIds = freshGrants.map((g) => g.id);
+    const totalGranted = freshGrants.reduce(
+      (sum, g) => sum + Math.max(0, Math.floor(Number(g.points) || 0)),
+      0
+    );
+    const reasonText =
+      freshGrants
+        .map((g) => g.reason?.trim())
+        .filter((r): r is string => Boolean(r))
+        .slice(-1)[0] || '';
+
+    setRewardsWallet((prev) => {
+      const existingClaimed = new Set(prev.claimedAdminGrantIds ?? []);
+      const applicable = freshGrants.filter((g) => !existingClaimed.has(g.id));
+      if (applicable.length === 0) return prev;
+
+      const grantSum = applicable.reduce(
+        (sum, g) => sum + Math.max(0, Math.floor(Number(g.points) || 0)),
+        0
+      );
+      const newEntries: PointEarningEntry[] = applicable.map((g) => ({
+        id: `admin_grant_${g.id}`,
+        type: 'admin_grant',
+        points: Math.max(0, Math.floor(Number(g.points) || 0)),
+        labelAr: g.reason
+          ? `منحة نقاط من الإدارة (${g.reason})`
+          : 'منحة نقاط قابلة للإنفاق من الإدارة',
+        labelEn: g.reason
+          ? `Admin Bonus (${g.reason}) · Spendable only`
+          : 'Admin Spendable Points Bonus',
+        timestamp: g.createdAt || Date.now(),
+      }));
+
+      return {
+        ...prev,
+        // Strictly add ONLY to spendable balance; never modify totalEarned / Qalam Ranks
+        balance: prev.balance + grantSum,
+        claimedAdminGrantIds: [...existingClaimed, ...applicable.map((g) => g.id)].slice(-200),
+        recentEarnings: appendPointEarningEntries(prev.recentEarnings ?? [], newEntries),
+      };
+    });
+
+    if (isSupabaseConfigured()) {
+      void markAdminPointGrantsClaimedInCloud(currentUser, freshIds);
+    }
+
+    showPointsEarnedToast(
+      totalGranted,
+      reasonText
+        ? `منحتك الإدارة +${totalGranted} نقطة في رصيدك القابل للإنفاق (${reasonText})`
+        : `منحتك الإدارة +${totalGranted} نقطة في رصيدك القابل للإنفاق`,
+      reasonText
+        ? `Admin granted +${totalGranted} spendable points (${reasonText})`
+        : `Admin granted +${totalGranted} bonus spendable points`,
+      'رصيد قابل للإنفاق · Spendable pts'
+    );
+  }, [currentUser, setRewardsWallet, showPointsEarnedToast]);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.isGuest) return;
+    void processPendingAdminGrants();
+
+    const handleFocus = () => {
+      void processPendingAdminGrants();
+    };
+    const handleAdminGrantEvent = (ev: Event) => {
+      const customEv = ev as CustomEvent<{ targetUserId?: string; targetEmail?: string }>;
+      const detail = customEv.detail;
+      if (
+        !detail ||
+        detail.targetUserId === currentUser.id ||
+        (detail.targetEmail &&
+          detail.targetEmail.toLowerCase() === currentUser.email.toLowerCase())
+      ) {
+        void processPendingAdminGrants();
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener(ADMIN_GRANT_UPDATED_EVENT, handleAdminGrantEvent as EventListener);
+    const intervalId = window.setInterval(() => {
+      if (isSupabaseConfigured()) {
+        void processPendingAdminGrants();
+      }
+    }, 45_000);
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener(
+        ADMIN_GRANT_UPDATED_EVENT,
+        handleAdminGrantEvent as EventListener
+      );
+      window.clearInterval(intervalId);
+    };
+  }, [currentUser, processPendingAdminGrants]);
 
   const streakMilestoneInfo = useMemo(() => {
     let prevTarget = 0;
@@ -2139,6 +2483,241 @@ export default function App() {
     preferences.fontStyle,
     preferences.readingTheme,
     setRewardsWallet,
+  ]);
+
+  // Feature 1: Automatic Welcome Gift (+50 pts) for new users upon first sign-in / registration
+  useEffect(() => {
+    if (!currentUser) return;
+    if (rewardsWallet.welcomeGiftClaimed) return;
+
+    const now = Date.now();
+    setRewardsWallet((prev) => {
+      if (prev.welcomeGiftClaimed) return prev;
+      const entry: PointEarningEntry = {
+        id: `welcome_gift_${now}`,
+        type: 'welcome_gift',
+        points: WELCOME_GIFT_POINTS,
+        labelAr: 'هدية ترحيبية: 50 نقطة لفتح ميزات جديدة',
+        labelEn: 'Welcome Gift · +50 points',
+        timestamp: now,
+      };
+      return {
+        ...prev,
+        balance: prev.balance + WELCOME_GIFT_POINTS,
+        totalEarned: prev.totalEarned + WELCOME_GIFT_POINTS,
+        welcomeGiftClaimed: true,
+        recentEarnings: appendPointEarningEntries(prev.recentEarnings, [entry]),
+      };
+    });
+
+    showPointsEarnedToast(
+      WELCOME_GIFT_POINTS,
+      'أهلًا بك في قلم! حصلت على 50 نقطة هدية ترحيبية لفتح ميزات جديدة',
+      'Welcome! +50 welcome points to unlock new features'
+    );
+  }, [
+    currentUser,
+    rewardsWallet.welcomeGiftClaimed,
+    setRewardsWallet,
+    showPointsEarnedToast,
+  ]);
+
+  // Feature 3: Catch ?ref= referral query param and record referral bonus
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined') return;
+      const params = new URLSearchParams(window.location.search);
+      const refCode = params.get('ref')?.trim().toUpperCase();
+      if (refCode) {
+        localStorage.setItem('qalam_pending_ref_code', refCode);
+      }
+    } catch {
+      // safe fallback
+    }
+  }, []);
+
+  const userReferralCode = useMemo(() => {
+    if (!currentUser) return 'QALAM7';
+    return (
+      currentUser.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase() || 'QALAM7'
+    );
+  }, [currentUser]);
+
+  // If new user registered with a pending referral code, record it in the ledger
+  useEffect(() => {
+    if (!currentUser || currentUser.isGuest) return;
+    try {
+      const pendingRef = localStorage.getItem('qalam_pending_ref_code')?.trim().toUpperCase();
+      if (!pendingRef || pendingRef === userReferralCode) return;
+
+      const rawLedger = localStorage.getItem('qalam_referral_ledger_v1');
+      const ledger: Record<string, string[]> = rawLedger ? JSON.parse(rawLedger) : {};
+      const existing = ledger[pendingRef] || [];
+      if (!existing.includes(currentUser.id)) {
+        ledger[pendingRef] = [...existing, currentUser.id];
+        localStorage.setItem('qalam_referral_ledger_v1', JSON.stringify(ledger));
+      }
+      localStorage.removeItem('qalam_pending_ref_code');
+    } catch {
+      // safe fallback
+    }
+  }, [currentUser, userReferralCode]);
+
+  // Award referrer +50 pts when friends register using their code
+  useEffect(() => {
+    if (!currentUser) return;
+    try {
+      const rawLedger = localStorage.getItem('qalam_referral_ledger_v1');
+      const ledger: Record<string, string[]> = rawLedger ? JSON.parse(rawLedger) : {};
+      const friendsForMyCode = ledger[userReferralCode] || [];
+      const alreadyClaimed = new Set(rewardsWallet.claimedReferralBonusUserIds ?? []);
+      const newlyClaimable = friendsForMyCode.filter(
+        (friendId) => !alreadyClaimed.has(friendId) && friendId !== currentUser.id
+      );
+
+      if (newlyClaimable.length === 0) return;
+
+      const bonusToAdd = newlyClaimable.length * REFERRAL_BONUS_POINTS;
+      const now = Date.now();
+      const entries: PointEarningEntry[] = newlyClaimable.map((friendId, idx) => ({
+        id: `ref_bonus_${friendId}_${now}_${idx}`,
+        type: 'referral_bonus',
+        points: REFERRAL_BONUS_POINTS,
+        labelAr: 'مكافأة دعوة صديق جديد: +50 نقطة',
+        labelEn: 'Referral Bonus: +50 points',
+        timestamp: now + idx,
+      }));
+
+      setRewardsWallet((prev) => ({
+        ...prev,
+        balance: prev.balance + bonusToAdd,
+        totalEarned: prev.totalEarned + bonusToAdd,
+        invitedUserIds: Array.from(
+          new Set([...(prev.invitedUserIds ?? []), ...friendsForMyCode])
+        ),
+        claimedReferralBonusUserIds: Array.from(
+          new Set([...(prev.claimedReferralBonusUserIds ?? []), ...newlyClaimable])
+        ),
+        recentEarnings: appendPointEarningEntries(prev.recentEarnings, entries),
+      }));
+
+      showPointsEarnedToast(
+        bonusToAdd,
+        `مكافأة دعوة صديق جديد: +${bonusToAdd} نقطة!`,
+        `Referral Reward: +${bonusToAdd} points!`
+      );
+    } catch {
+      // safe fallback
+    }
+  }, [
+    currentUser,
+    userReferralCode,
+    rewardsWallet.claimedReferralBonusUserIds,
+    setRewardsWallet,
+    showPointsEarnedToast,
+  ]);
+
+  const handleSimulateReferral = useCallback(() => {
+    if (!currentUser) return;
+    const dummyFriendId = `friend_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      const rawLedger = localStorage.getItem('qalam_referral_ledger_v1');
+      const ledger: Record<string, string[]> = rawLedger ? JSON.parse(rawLedger) : {};
+      const existing = ledger[userReferralCode] || [];
+      ledger[userReferralCode] = [...existing, dummyFriendId];
+      localStorage.setItem('qalam_referral_ledger_v1', JSON.stringify(ledger));
+    } catch {
+      // fallback
+    }
+    const now = Date.now();
+    const entry: PointEarningEntry = {
+      id: `ref_bonus_${dummyFriendId}_${now}`,
+      type: 'referral_bonus',
+      points: REFERRAL_BONUS_POINTS,
+      labelAr: 'مكافأة دعوة صديق جديد: +50 نقطة',
+      labelEn: 'Referral Bonus: +50 points',
+      timestamp: now,
+    };
+    setRewardsWallet((prev) => ({
+      ...prev,
+      balance: prev.balance + REFERRAL_BONUS_POINTS,
+      totalEarned: prev.totalEarned + REFERRAL_BONUS_POINTS,
+      invitedUserIds: [...(prev.invitedUserIds ?? []), dummyFriendId],
+      claimedReferralBonusUserIds: [
+        ...(prev.claimedReferralBonusUserIds ?? []),
+        dummyFriendId,
+      ],
+      recentEarnings: appendPointEarningEntries(prev.recentEarnings, [entry]),
+    }));
+    showPointsEarnedToast(
+      REFERRAL_BONUS_POINTS,
+      'تم تسجيل صديق جديد بنجاح! +50 نقطة مكافأة',
+      'New friend registered via your link! +50 points bonus'
+    );
+  }, [currentUser, userReferralCode, setRewardsWallet, showPointsEarnedToast]);
+
+  // Feature 2: Daily Login Streak Status & Claim Callback (5 to 15 pts max, 24h cooldown)
+  const dailyLoginBonusStatus = useMemo(() => {
+    return canClaimDailyLoginBonus(
+      rewardsWallet.lastDailyLoginClaimTs,
+      rewardsWallet.dailyLoginStreakDays
+    );
+  }, [rewardsWallet.lastDailyLoginClaimTs, rewardsWallet.dailyLoginStreakDays]);
+
+  const handleClaimDailyLoginBonus = useCallback(() => {
+    const status = canClaimDailyLoginBonus(
+      rewardsWallet.lastDailyLoginClaimTs,
+      rewardsWallet.dailyLoginStreakDays
+    );
+    if (!status.canClaim) {
+      showPointsEarnedToast(
+        0,
+        `تم استلام مكافأة اليوم · المكافأة القادمة بعد ${status.hoursRemaining} ساعة`,
+        `Already claimed today · Next reward in ${status.hoursRemaining}h`
+      );
+      return;
+    }
+
+    const now = Date.now();
+    const awardedPoints = status.pointsToAward;
+    const newStreak = status.nextStreak;
+
+    setRewardsWallet((prev) => {
+      const freshStatus = canClaimDailyLoginBonus(
+        prev.lastDailyLoginClaimTs,
+        prev.dailyLoginStreakDays
+      );
+      if (!freshStatus.canClaim) return prev;
+
+      const entry: PointEarningEntry = {
+        id: `daily_login_${now}`,
+        type: 'daily_login_bonus',
+        points: freshStatus.pointsToAward,
+        labelAr: `مكافأة دخول متتالي (اليوم ${freshStatus.nextStreak}): +${freshStatus.pointsToAward} نقطة`,
+        labelEn: `Daily Login Streak (Day ${freshStatus.nextStreak}) · +${freshStatus.pointsToAward} pts`,
+        timestamp: now,
+      };
+
+      return {
+        ...prev,
+        balance: prev.balance + freshStatus.pointsToAward,
+        totalEarned: prev.totalEarned + freshStatus.pointsToAward,
+        lastDailyLoginClaimTs: now,
+        dailyLoginStreakDays: freshStatus.nextStreak,
+        recentEarnings: appendPointEarningEntries(prev.recentEarnings, [entry]),
+      };
+    });
+
+    showPointsEarnedToast(
+      awardedPoints,
+      `مكافأة الدخول المتتالي (اليوم ${newStreak}): +${awardedPoints} نقطة!`,
+      `Daily Login Streak (Day ${newStreak}): +${awardedPoints} points!`
+    );
+  }, [
+    rewardsWallet.lastDailyLoginClaimTs,
+    rewardsWallet.dailyLoginStreakDays,
+    setRewardsWallet,
+    showPointsEarnedToast,
   ]);
 
   // One-time backfill of recentEarnings for existing wallets upgraded from earlier builds
@@ -2666,6 +3245,178 @@ export default function App() {
       setStreakFreezeState,
       handleApplyRewardItem,
     ]
+  );
+
+  const handleUnlockRewardInPlace = useCallback(
+    (
+      itemId: string
+    ): {
+      ok: boolean;
+      missingPoints?: number;
+      item?: RewardShopItem;
+      message?: string;
+    } => {
+      const item = REWARDS_SHOP_CATALOG.find((entry) => entry.id === itemId);
+      if (!item) {
+        return { ok: false, message: 'Feature not found in Rewards catalog.' };
+      }
+      if (rewardsWallet.ownedItemIds.includes(item.id)) {
+        return {
+          ok: true,
+          item,
+          message: `تم فتح "${item.titleAr}" مسبقاً · Unlocked ${item.titleEn}`,
+        };
+      }
+      if (rewardsWallet.balance < item.price) {
+        const missingPoints = Math.max(1, item.price - rewardsWallet.balance);
+        return {
+          ok: false,
+          missingPoints,
+          item,
+          message: `You need ${missingPoints} more points`,
+        };
+      }
+      setRewardsWallet((prev) => {
+        if (prev.balance < item.price || prev.ownedItemIds.includes(item.id)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          balance: prev.balance - item.price,
+          ownedItemIds: [...prev.ownedItemIds, item.id],
+        };
+      });
+      return {
+        ok: true,
+        item,
+        message: `تم فتح "${item.titleAr}" وتفعيله! · Unlocked ${item.titleEn}`,
+      };
+    },
+    [rewardsWallet.balance, rewardsWallet.ownedItemIds, setRewardsWallet]
+  );
+
+  const rewardedAudioKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    rewardedAudioKeysRef.current = new Set(rewardsWallet.rewardedAudioKeys ?? []);
+  }, [rewardsWallet.rewardedAudioKeys]);
+
+  const handleAwardAudioPoints = useCallback(
+    ({
+      attemptKey,
+      labelAr,
+      labelEn,
+      scorePercent,
+    }: {
+      attemptKey: string;
+      labelAr: string;
+      labelEn: string;
+      scorePercent?: number;
+    }): number => {
+      const cleanKey = attemptKey.trim();
+      if (!cleanKey || rewardedAudioKeysRef.current.has(cleanKey)) {
+        return 0;
+      }
+      rewardedAudioKeysRef.current.add(cleanKey);
+      const earned =
+        AUDIO_PRACTICE_POINTS +
+        (typeof scorePercent === 'number' && scorePercent >= 85 ? AUDIO_MASTERY_BONUS_POINTS : 0);
+
+      setRewardsWallet((prev) => {
+        const prevKeys = prev.rewardedAudioKeys ?? [];
+        if (prevKeys.includes(cleanKey)) return prev;
+        return {
+          ...prev,
+          balance: prev.balance + earned,
+          totalEarned: prev.totalEarned + earned,
+          rewardedAudioKeys: [...prevKeys, cleanKey].slice(-150),
+          recentEarnings: appendPointEarningEntries(prev.recentEarnings, [
+            {
+              id: `audio-${cleanKey}-${Date.now()}`,
+              type: 'audio_practice',
+              labelAr,
+              labelEn,
+              points: earned,
+              timestamp: Date.now(),
+            },
+          ]),
+        };
+      });
+      showPointsEarnedToast(earned, labelAr, labelEn);
+      return earned;
+    },
+    [setRewardsWallet, showPointsEarnedToast]
+  );
+
+  const rewardedExamKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    rewardedExamKeysRef.current = new Set(rewardsWallet.rewardedExamKeys ?? []);
+  }, [rewardsWallet.rewardedExamKeys]);
+
+  const handleAwardExamPoints = useCallback(
+    ({
+      examKey,
+      correctCount,
+      totalCount,
+      isChallenge,
+    }: {
+      examKey: string;
+      correctCount: number;
+      totalCount: number;
+      focus: any;
+      isChallenge?: boolean;
+    }): { awardedPoints: number; basePoints: number; highScoreBonus: number; challengeBonus: number } => {
+      const cleanKey = examKey.trim();
+      const accuracyPercent = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+      const challengeMode = Boolean(isChallenge);
+      if (!cleanKey || rewardedExamKeysRef.current.has(cleanKey)) {
+        return { awardedPoints: 0, basePoints: 0, highScoreBonus: 0, challengeBonus: 0 };
+      }
+      rewardedExamKeysRef.current.add(cleanKey);
+      const basePoints = EXAM_COMPLETED_POINTS;
+      const highScoreBonus = accuracyPercent >= 80 ? EXAM_HIGH_SCORE_BONUS_POINTS : 0;
+      const challengeBonus = challengeMode ? EXAM_CHALLENGE_BONUS_POINTS : 0;
+      const totalPoints = basePoints + highScoreBonus + challengeBonus;
+
+      const labelAr = challengeMode
+        ? 'إتمام امتحان التحدي المتقدم'
+        : accuracyPercent >= 80
+          ? 'إتمام امتحان بنتيجة مميزة'
+          : 'إتمام الامتحان بنجاح';
+      const labelEn = challengeMode
+        ? 'Challenge Exam Completed'
+        : accuracyPercent >= 80
+          ? 'High-Score Exam Completed'
+          : 'Exam Completed';
+
+      setRewardsWallet((prev) => {
+        const prevKeys = prev.rewardedExamKeys ?? [];
+        if (prevKeys.includes(cleanKey)) return prev;
+        return {
+          ...prev,
+          balance: prev.balance + totalPoints,
+          totalEarned: prev.totalEarned + totalPoints,
+          rewardedExamKeys: [...prevKeys, cleanKey].slice(-100),
+          recentEarnings: appendPointEarningEntries(prev.recentEarnings, [
+            {
+              id: `exam-${cleanKey}-${Date.now()}`,
+              type: 'exam_completed',
+              labelAr,
+              labelEn,
+              points: totalPoints,
+              timestamp: Date.now(),
+            },
+          ]),
+        };
+      });
+      showPointsEarnedToast(totalPoints, labelAr, labelEn);
+      return {
+        awardedPoints: totalPoints,
+        basePoints,
+        highScoreBonus,
+        challengeBonus,
+      };
+    },
+    [setRewardsWallet, showPointsEarnedToast]
   );
 
   const handleQuickStudyComplete = useCallback(() => {
@@ -3643,6 +4394,20 @@ export default function App() {
 
   const handleFetchMoreExamples = async () => {
     if (!wordSelection || extraExamplesLoading) return;
+    let justUnlockedNotice: string | null = null;
+    if (!rewardsWallet.ownedItemIds.includes(REWARD_VOCAB_MORE_EXAMPLES_ID)) {
+      const unlockRes = handleUnlockRewardInPlace(REWARD_VOCAB_MORE_EXAMPLES_ID);
+      if (!unlockRes.ok) {
+        const missing = Math.max(1, unlockRes.missingPoints ?? 1);
+        setExtraExamplesNotice(
+          `You need ${missing} more points — تحتاج ${missing} نقطة إضافية لفتح ميزة الأمثلة الإضافية.`
+        );
+        return;
+      }
+      justUnlockedNotice =
+        unlockRes.message || 'تم فتح ميزة الأمثلة الإضافية وتفعيلها! · Unlocked Extra Examples';
+    }
+
     const capturedSelection = wordSelection;
     const targetLevel: ProficiencyLevel =
       capturedSelection.lessonLevel ?? activeLesson?.level ?? selectedLevel;
@@ -3653,7 +4418,7 @@ export default function App() {
     );
 
     setExtraExamplesLoading(true);
-    setExtraExamplesNotice(null);
+    setExtraExamplesNotice(justUnlockedNotice);
 
     try {
       let baseline =
@@ -4465,6 +5230,7 @@ export default function App() {
         }
       }}
     >
+      {showSplash && <SplashOverlay onComplete={handleSplashComplete} />}
       <Navbar
         activeTab={activeTab}
         activeNavSection={activeNavSection}
@@ -4500,9 +5266,16 @@ export default function App() {
         todayKey={todayKey}
         isViewingLesson={isViewingLesson}
         rewardPoints={rewardsWallet.balance}
+        totalEarnedPoints={rewardsWallet.totalEarned}
+        qalamRank={qalamRankInfo.currentRank}
         recentPointEarnings={rewardsWallet.recentEarnings ?? []}
         rewardedMissionKeys={rewardsWallet.rewardedMissionKeys ?? []}
         streakFreezeCharges={streakFreezeState.charges}
+        canClaimDailyBonus={dailyLoginBonusStatus.canClaim}
+        dailyBonusPoints={dailyLoginBonusStatus.pointsToAward}
+        dailyLoginStreakDays={dailyLoginBonusStatus.nextStreak}
+        dailyBonusHoursRemaining={dailyLoginBonusStatus.hoursRemaining}
+        onClaimDailyBonus={handleClaimDailyLoginBonus}
         onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
         onOpenDailyMissions={() => setIsDailyMissionsOpen(true)}
         onStartQuickStudy={() => {
@@ -4677,6 +5450,10 @@ export default function App() {
                 onEditLesson={(lessonToEdit) => setEditingLesson(lessonToEdit)}
                 unlockedFonts={unlockedFonts}
                 unlockedThemes={unlockedThemes}
+                ownedRewardIds={rewardsWallet.ownedItemIds}
+                rewardBalance={rewardsWallet.balance}
+                onUnlockFeatureInPlace={handleUnlockRewardInPlace}
+                onOpenDailyMissions={() => setIsDailyMissionsOpen(true)}
                 onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
               />
             ) : activeNavSection === 'levels' ? (
@@ -5127,128 +5904,79 @@ export default function App() {
                       </button>
                     </div>
 
-                    {/* Clear Live Statistics Grid Inside the Olive Hero Card */}
-                    <div
-                      aria-label="Key learning statistics"
-                      className="mx-auto max-w-3xl grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 rounded-xl border border-white/15 bg-[#16200F]/35 px-3 py-3 sm:px-4 sm:py-3.5 text-left"
-                    >
-                      <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                        <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#FACC15]">
-                          <AnimatedStatNumber value={learnedCount} />
-                        </p>
-                        <p className="text-[11px] font-medium leading-snug text-[#DCE5D3]">
-                          Words Learned
-                        </p>
-                      </div>
+                    {/* Clean Daily Login Bonus & Badges Strip Inside Hero (No Duplicated Stat Counters) */}
+                    <div className="mx-auto max-w-3xl border-t border-white/15 pt-4 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+                      {streakConfettiKey > 0 && (
+                        <StreakConfettiCanvas triggerKey={streakConfettiKey} palette="dark" />
+                      )}
 
-                      <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                        <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-white">
-                          <AnimatedStatNumber value={allLessons.length} />
-                        </p>
-                        <p className="text-[11px] font-medium leading-snug text-[#DCE5D3]">
-                          Lessons Available
-                        </p>
-                      </div>
-
-                      <div
-                        className={`relative min-w-0 overflow-hidden rounded-lg border px-3 py-2.5 flex flex-col justify-between transition-all ${
-                          activeMilestoneUnlock
-                            ? 'animate-streak-unlock border-[#FACC15]/80 bg-gradient-to-br from-[#FACC15]/15 via-white/[0.06] to-[#D4A338]/10'
-                            : isDailyGoalReached
-                            ? 'animate-daily-goal-streak-glow border-[#E8B948]/55 bg-white/[0.05]'
-                            : 'border-white/10 bg-white/[0.03]'
+                      <button
+                        type="button"
+                        onClick={handleClaimDailyLoginBonus}
+                        title={
+                          dailyLoginBonusStatus.canClaim
+                            ? `مكافأة الدخول المتتالي (اليوم ${dailyLoginBonusStatus.nextStreak}): +${dailyLoginBonusStatus.pointsToAward} نقطة`
+                            : `تم استلام مكافأة اليوم · المكافأة القادمة بعد ${dailyLoginBonusStatus.hoursRemaining} ساعة`
+                        }
+                        className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap cursor-pointer shadow-xs ${
+                          dailyLoginBonusStatus.canClaim
+                            ? 'border border-[#FACC15] bg-gradient-to-r from-[#D4A338] to-[#FACC15] text-[#1F2718] hover:brightness-105 active:scale-[0.98]'
+                            : 'border border-white/15 bg-white/[0.06] text-[#DCE5D3] hover:bg-white/[0.12]'
                         }`}
                       >
-                        {activeMilestoneUnlock && (
-                          <div className="streak-shimmer-overlay" aria-hidden="true" />
-                        )}
-                        {streakConfettiKey > 0 && (
-                          <StreakConfettiCanvas triggerKey={streakConfettiKey} palette="dark" />
-                        )}
-                        <div className="relative">
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-[#E8B948]">
-                              <AnimatedStatNumber value={effectiveStreakCount} />
-                            </p>
-                            {activeMilestoneUnlock ? (
-                              <span className="animate-streak-badge-pop inline-flex items-center gap-1 rounded-md border border-[#FACC15]/60 bg-[#FACC15]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#FEF08A]">
-                                <Sparkles className="h-2.5 w-2.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
-                                <span>Unlocked</span>
-                                <button
-                                  type="button"
-                                  onClick={dismissMilestoneUnlock}
-                                  aria-label="Acknowledge milestone reward"
-                                  className="ml-0.5 rounded p-0.5 text-[#FEF08A]/85 hover:bg-white/15 hover:text-white cursor-pointer"
-                                >
-                                  <X className="h-2.5 w-2.5" aria-hidden="true" />
-                                </button>
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setIsBadgesOpen(true)}
-                                title={`View streak badges (${unlockedBadges.length} unlocked)`}
-                                className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold text-[#FEF08A] hover:border-[#FACC15]/60 hover:bg-white/[0.12] transition-colors cursor-pointer"
-                              >
-                                <Award className="h-3 w-3 shrink-0 text-[#FACC15]" aria-hidden="true" />
-                                <span className="truncate max-w-[96px]">
-                                  {streakMilestoneInfo.latestEarned
-                                    ? streakMilestoneInfo.latestEarned.rewardEn
-                                    : `Badges (${unlockedBadges.length})`}
-                                </span>
-                              </button>
-                            )}
-                          </div>
-                          <p className="text-[11px] font-medium leading-snug text-[#DCE5D3]">
-                            Day Streak
-                          </p>
-                          {activeMilestoneUnlock && (
-                            <button
-                              type="button"
-                              onClick={() => setIsBadgesOpen(true)}
-                              className="mt-1 text-left text-[10px] font-bold leading-snug text-[#FACC15] hover:underline cursor-pointer"
-                            >
-                              {activeMilestoneUnlock.rewardEn} Unlocked! · View Badges
-                            </button>
-                          )}
-                        </div>
-                        <div className="relative mt-2 pt-1.5 border-t border-white/10 space-y-1">
-                          <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 text-[10px] leading-tight">
-                            <span
-                              className="font-semibold text-[#FEF08A]"
-                              title={`${streakMilestoneInfo.rewardEn} · ${streakMilestoneInfo.rewardAr} (${streakMilestoneInfo.target} days)`}
-                            >
-                              Next: {streakMilestoneInfo.rewardEn}
-                            </span>
-                            <span className="font-mono tabular-nums text-[#DCE5D3]">
-                              {streakMilestoneInfo.daysLeft}{' '}
-                              {streakMilestoneInfo.daysLeft === 1 ? 'day' : 'days'} left
-                            </span>
-                          </div>
-                          <div
-                            role="progressbar"
-                            aria-label={`Next streak milestone: ${streakMilestoneInfo.rewardEn} at ${streakMilestoneInfo.target} days, ${streakMilestoneInfo.daysLeft} days left`}
-                            aria-valuenow={effectiveStreakCount}
-                            aria-valuemin={0}
-                            aria-valuemax={streakMilestoneInfo.target}
-                            className="h-1 w-full overflow-hidden rounded-full bg-white/10"
-                          >
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#FACC15] transition-all duration-500 ease-out"
-                              style={{ width: `${streakMilestoneInfo.progressPct}%` }}
-                            />
-                          </div>
-                        </div>
-                      </div>
+                        <span>{dailyLoginBonusStatus.canClaim ? '🎁' : '✓'}</span>
+                        <span className="font-arabic-cairo">
+                          {dailyLoginBonusStatus.canClaim
+                            ? `استلام مكافأة الدخول (اليوم ${dailyLoginBonusStatus.nextStreak})`
+                            : `مكافأة اليوم (${rewardsWallet.dailyLoginStreakDays || 1})`}
+                        </span>
+                        <span
+                          className={`font-mono text-[11px] font-extrabold tabular-nums ${
+                            dailyLoginBonusStatus.canClaim ? 'text-[#1F2718]' : 'text-[#FACC15]'
+                          }`}
+                        >
+                          {dailyLoginBonusStatus.canClaim
+                            ? `+${dailyLoginBonusStatus.pointsToAward} pts`
+                            : `${dailyLoginBonusStatus.hoursRemaining}h left`}
+                        </span>
+                      </button>
 
-                      <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                        <p className="font-mono text-lg sm:text-xl font-bold tabular-nums text-white">
-                          <AnimatedStatNumber value={completedLessonsCount} />
-                        </p>
-                        <p className="text-[11px] font-medium leading-snug text-[#DCE5D3]">
-                          Completed Lessons
-                        </p>
-                      </div>
+                      {activeMilestoneUnlock ? (
+                        <div className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#FACC15]/70 bg-[#FACC15]/15 px-3 py-1.5 text-xs font-bold text-[#FEF08A]">
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                          <button
+                            type="button"
+                            onClick={() => setIsBadgesOpen(true)}
+                            className="hover:underline cursor-pointer"
+                          >
+                            {activeMilestoneUnlock.rewardEn} Unlocked! · View Badges
+                          </button>
+                          <button
+                            type="button"
+                            onClick={dismissMilestoneUnlock}
+                            aria-label="Acknowledge milestone reward"
+                            className="rounded p-0.5 text-[#FEF08A]/85 hover:bg-white/15 hover:text-white cursor-pointer"
+                          >
+                            <X className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setIsBadgesOpen(true)}
+                          title={`View streak badges (${unlockedBadges.length} unlocked)`}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-[#FEF08A] hover:border-[#FACC15]/60 hover:bg-white/[0.12] transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          <Award className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                          <span className="font-arabic-cairo">الشارات</span>
+                          <span className="text-[#DCE5D3]">·</span>
+                          <span className="truncate max-w-[140px]">
+                            {streakMilestoneInfo.latestEarned
+                              ? streakMilestoneInfo.latestEarned.rewardEn
+                              : `Badges (${unlockedBadges.length})`}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </section>
@@ -5257,71 +5985,28 @@ export default function App() {
                 <section
                   id="home-learning-overview"
                   aria-label="Learning statistics and weekly progress"
-                  className="scroll-mt-20 animate-fade-slide-up animate-delay-150 rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-sm space-y-6"
+                  className="scroll-mt-20 animate-fade-slide-up animate-delay-150 space-y-5"
                 >
-                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-[#EEF2E9] pb-4">
-                    <div className="flex items-start gap-3 min-w-0 flex-1">
-                      <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2E9] text-[#2D3B22] border border-[#DCE5D3]">
-                        <GraduationCap className="h-5 w-5 text-[#3E522D]" aria-hidden="true" />
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                          <h2 className="font-display text-lg sm:text-xl font-bold text-[#1F2718] leading-snug">
-                            Learning Overview &amp; Weekly Progress
-                          </h2>
-                          <span
-                            dir="rtl"
-                            lang="ar"
-                            className="font-arabic-cairo text-sm font-bold text-[#3B4D2B] leading-snug"
-                          >
-                            ملخص التعلم والإحصاءات
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#5A6552] leading-relaxed">
-                          Your daily streak, vocabulary mastery, reading progress, and 7-day activity trend in one view.
-                        </p>
+                  {/* Clean Unboxed Section Heading */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <GraduationCap className="h-5 w-5 shrink-0 text-[#3E522D]" aria-hidden="true" />
+                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                        <h2 className="font-display text-lg sm:text-xl font-bold text-[#1F2718] leading-snug">
+                          Learning Overview
+                        </h2>
+                        <span
+                          dir="rtl"
+                          lang="ar"
+                          className="font-arabic-cairo text-sm font-bold text-[#3B4D2B]"
+                        >
+                          ملخص التعلّم والإحصاءات
+                        </span>
                       </div>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setIsQuickStudyOpen(true)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#3B4D2B] bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <Zap className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
-                        <span className="font-arabic-cairo">دراسة سريعة</span>
-                        <span className="text-[11px] font-semibold text-[#DCE5D3]">· Quick Study</span>
-                        {quickStudyDueCount > 0 && (
-                          <span className="font-mono tabular-nums text-[#FAFBF8]">
-                            ({Math.min(5, quickStudyDueCount)})
-                          </span>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleOpenDifficultPractice}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#D4A338] to-[#E8B948] px-4 py-2 text-xs font-bold text-[#1F2718] hover:brightness-105 shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <SparklesIconFallback />
-                        <span className="font-arabic-cairo">بطاقات التدريب</span>
-                        <span className="text-[11px] font-semibold">· Practice</span>
-                        {difficultCount > 0 && (
-                          <span className="font-mono tabular-nums">({difficultCount})</span>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setIsRewardsShopOpen(true)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8B948]/65 bg-[#FBF3DC] px-3.5 py-2 text-xs font-bold text-[#8A610C] hover:brightness-95 shadow-2xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <Coins className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
-                        <span className="font-arabic-cairo">المكافآت</span>
-                        <span className="font-mono tabular-nums">({rewardsWallet.balance})</span>
-                      </button>
-                    </div>
+                    <p className="text-xs text-[#5A6552]">
+                      {levelInfo.en} · <span dir="rtl" lang="ar" className="font-arabic-cairo">{levelInfo.ar}</span>
+                    </p>
                   </div>
 
                   {/* Automatic Streak Freeze Notice Banner */}
@@ -5367,161 +6052,103 @@ export default function App() {
                       </div>
                     )}
 
-                  {/* Unified Layout: Left Compact Stat Cards Grid + Right Weekly Chart */}
-                  <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
-                    <div className="xl:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      {/* 1. Daily Streak */}
-                      <div
-                        id="home-streak-card"
-                        className={`relative min-w-0 overflow-hidden rounded-2xl border p-4 flex flex-col justify-between gap-2.5 transition-all ${
-                          activeMilestoneUnlock
-                            ? 'animate-streak-unlock border-[#E8B948] bg-gradient-to-br from-[#FFFDF4] via-[#FAFBF8] to-[#FBF3DC]/70 shadow-sm'
-                            : isDailyGoalReached
-                            ? 'animate-daily-goal-streak-glow border-[#E8B948]/85 bg-gradient-to-br from-[#FFFDF7] via-[#FAFBF8] to-[#FBF3DC]/45'
-                            : 'border-[#DCE5D3] bg-[#FAFBF8] hover:border-[#3E522D]/50'
-                        }`}
-                      >
-                        {activeMilestoneUnlock && (
-                          <div className="streak-shimmer-overlay" aria-hidden="true" />
-                        )}
-                        {streakConfettiKey > 0 && (
-                          <StreakConfettiCanvas triggerKey={streakConfettiKey} palette="light" />
-                        )}
-                        <div className="relative flex items-start justify-between gap-2.5">
-                          <div className="min-w-0">
-                            <p className="text-xs font-medium text-[#5A6552]">Daily Streak</p>
-                            <div className="mt-1 flex items-baseline gap-1">
-                              <span className="font-mono text-2xl font-bold tabular-nums text-[#1F2718]">
-                                {effectiveStreakCount}
-                              </span>
-                              <span className="text-[11px] font-medium text-[#5A6552]">
-                                {effectiveStreakCount === 1 ? 'day' : 'days'}
-                              </span>
-                            </div>
-                            <p
-                              className={`mt-0.5 text-[11px] font-semibold leading-snug ${
-                                studiedToday ? 'text-[#9A6F14]' : 'text-[#6B7861]'
-                              }`}
-                            >
-                              {studiedToday ? 'Active today' : 'Read to extend'}
-                            </p>
-                            {!activeMilestoneUnlock && streakMilestoneInfo.latestEarned && (
-                              <p className="mt-1 inline-flex items-center gap-1 rounded-md border border-[#E8B948]/45 bg-[#FBF3DC]/75 px-1.5 py-0.5 text-[10px] font-semibold text-[#7A540C]">
-                                <Award className="h-3 w-3 shrink-0 text-[#B4831D]" aria-hidden="true" />
-                                <span>{streakMilestoneInfo.latestEarned.rewardEn}</span>
-                              </p>
-                            )}
+                  {/* 4 Symmetrical Balanced Summary Cards Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {/* 1. Daily Streak */}
+                    <div
+                      id="home-streak-card"
+                      className={`relative min-w-0 overflow-hidden rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-3.5 transition-all bg-white shadow-xs ${
+                        activeMilestoneUnlock
+                          ? 'animate-streak-unlock border-[#E8B948] bg-gradient-to-br from-[#FFFDF4] via-white to-[#FBF3DC]/70'
+                          : isDailyGoalReached
+                          ? 'animate-daily-goal-streak-glow border-[#E8B948]/85 bg-gradient-to-br from-[#FFFDF7] via-white to-[#FBF3DC]/45'
+                          : 'border-[#DCE5D3] hover:border-[#3E522D]/50'
+                      }`}
+                    >
+                      {activeMilestoneUnlock && (
+                        <div className="streak-shimmer-overlay" aria-hidden="true" />
+                      )}
+                      {streakConfettiKey > 0 && (
+                        <StreakConfettiCanvas triggerKey={streakConfettiKey} palette="light" />
+                      )}
+                      <div className="relative flex items-start justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-[#5A6552]">
+                            Daily Streak{' '}
+                            <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] text-[#6B7861]">
+                              · السلسلة
+                            </span>
+                          </p>
+                          <div className="mt-1 flex items-baseline gap-1.5">
+                            <span className="font-mono text-2xl font-bold tabular-nums text-[#1F2718]">
+                              <AnimatedStatNumber value={effectiveStreakCount} />
+                            </span>
+                            <span className="text-[11px] font-medium text-[#5A6552]">
+                              {effectiveStreakCount === 1 ? 'day' : 'days'}
+                            </span>
                           </div>
-                          <div
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
-                              activeMilestoneUnlock
-                                ? 'animate-streak-badge-pop bg-gradient-to-br from-[#FACC15] to-[#D4A338] text-[#1F2718] border-[#B4831D]/40 shadow-xs'
-                                : studiedToday
-                                ? 'bg-[#FBF3DC] text-[#9A6F14] border-[#E8B948]/50'
-                                : 'bg-[#EEF2E9] text-[#5A6552] border-[#DCE5D3]'
+                          <p
+                            className={`mt-0.5 text-[11px] font-semibold leading-snug ${
+                              studiedToday ? 'text-[#9A6F14]' : 'text-[#6B7861]'
                             }`}
-                            aria-hidden="true"
                           >
-                            {activeMilestoneUnlock ? (
-                              <Award className="h-4.5 w-4.5" />
-                            ) : (
-                              <Flame className="h-4.5 w-4.5" />
-                            )}
-                          </div>
+                            {studiedToday ? 'Active today · نشط اليوم' : 'Read to extend · اقرأ اليوم'}
+                          </p>
                         </div>
-
-                        {activeMilestoneUnlock && (
-                          <div
-                            role="status"
-                            aria-live="polite"
-                            className="relative flex items-start justify-between gap-2 rounded-xl border border-[#E8B948]/70 bg-[#FBF3DC] px-2.5 py-2 text-[#1F2718]"
-                          >
-                            <div className="flex items-start gap-1.5 min-w-0">
-                              <Sparkles
-                                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B4831D]"
-                                aria-hidden="true"
-                              />
-                              <div className="min-w-0">
-                                <p className="text-[10px] font-bold uppercase tracking-wide text-[#9A6F14]">
-                                  Milestone Unlocked!
-                                </p>
-                                <p className="text-[11px] font-bold leading-snug text-[#1F2718]">
-                                  {activeMilestoneUnlock.rewardEn}{' '}
-                                  <span dir="rtl" lang="ar" className="font-arabic-cairo text-[#3B4D2B]">
-                                    · {activeMilestoneUnlock.rewardAr}
-                                  </span>
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={dismissMilestoneUnlock}
-                              aria-label="Dismiss milestone unlock notice"
-                              className="shrink-0 rounded-md p-0.5 text-[#7A540C] hover:bg-[#E8B948]/25 hover:text-[#1F2718] cursor-pointer"
-                            >
-                              <X className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
-                        )}
-
-                        <div className="relative pt-2 border-t border-[#EEF2E9] space-y-2">
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] leading-tight">
-                              <span
-                                className="font-semibold text-[#3B4D2B]"
-                                title={`${streakMilestoneInfo.rewardEn} · ${streakMilestoneInfo.rewardAr} (${streakMilestoneInfo.target} days)`}
-                              >
-                                Next: {streakMilestoneInfo.rewardEn}{' '}
-                                <span className="font-mono text-[#5A6552]">
-                                  ({streakMilestoneInfo.target}d)
-                                </span>
-                              </span>
-                              <span className="font-mono font-semibold tabular-nums text-[#9A6F14]">
-                                {streakMilestoneInfo.daysLeft}{' '}
-                                {streakMilestoneInfo.daysLeft === 1 ? 'day' : 'days'} left
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2E9]" aria-hidden="true">
-                              <div
-                                className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#3E522D] transition-all duration-500 ease-out"
-                                style={{ width: `${streakMilestoneInfo.progressPct}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
-                            <span className="inline-flex items-center gap-1 font-medium text-[#5A6552]">
-                              <ShieldCheck className="h-3.5 w-3.5 text-[#3E522D]" aria-hidden="true" />
-                              <span>تجميد · Freeze</span>
-                            </span>
-                            <span className="font-mono font-bold tabular-nums text-[#2D3B22]">
-                              {streakFreezeState.charges}/{MAX_STREAK_FREEZE_CHARGES}
-                            </span>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => setIsBadgesOpen(true)}
-                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#2D3B22] hover:bg-[#FBF3DC] hover:border-[#D4A338]/70 transition-colors whitespace-nowrap cursor-pointer"
-                          >
-                            <Award className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
-                            <span className="font-arabic-cairo">الأوسمة</span>
-                            <span className="text-[10px] font-semibold text-[#5A6552]">
-                              · Badges ({unlockedBadges.length + ownedShopBadgeIds.length})
-                            </span>
-                          </button>
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                            activeMilestoneUnlock
+                              ? 'animate-streak-badge-pop bg-gradient-to-br from-[#FACC15] to-[#D4A338] text-[#1F2718] border-[#B4831D]/40 shadow-xs'
+                              : studiedToday
+                              ? 'bg-[#FBF3DC] text-[#9A6F14] border-[#E8B948]/50'
+                              : 'bg-[#EEF2E9] text-[#5A6552] border-[#DCE5D3]'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {activeMilestoneUnlock ? (
+                            <Award className="h-4.5 w-4.5" />
+                          ) : (
+                            <Flame className="h-4.5 w-4.5" />
+                          )}
                         </div>
                       </div>
 
-                      {/* 2. Learned Words */}
-                      <div className="min-w-0 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 flex items-start justify-between gap-2.5 transition-all hover:border-[#3E522D]/50">
+                      <div className="relative pt-3 border-t border-[#EEF2E9] space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] leading-tight">
+                          <span
+                            className="truncate font-medium text-[#5A6552]"
+                            title={`${streakMilestoneInfo.rewardEn} · ${streakMilestoneInfo.rewardAr} (${streakMilestoneInfo.target} days)`}
+                          >
+                            Next: <strong className="text-[#2D3B22]">{streakMilestoneInfo.rewardEn}</strong>
+                          </span>
+                          <span className="font-mono font-semibold tabular-nums text-[#9A6F14] shrink-0">
+                            {streakMilestoneInfo.daysLeft}d · Freeze {streakFreezeState.charges}/{MAX_STREAK_FREEZE_CHARGES}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2E9]" aria-hidden="true">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#3E522D] transition-all duration-500 ease-out"
+                            style={{ width: `${streakMilestoneInfo.progressPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 2. Words Learned */}
+                    <div className="min-w-0 rounded-2xl border border-[#DCE5D3] bg-white p-4 sm:p-5 flex flex-col justify-between gap-3.5 shadow-xs transition-all hover:border-[#3E522D]/50">
+                      <div className="flex items-start justify-between gap-2.5">
                         <div className="min-w-0">
-                          <p className="text-xs font-medium text-[#5A6552]">Words Learned</p>
+                          <p className="text-xs font-medium text-[#5A6552]">
+                            Words Learned{' '}
+                            <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] text-[#6B7861]">
+                              · المتقنة
+                            </span>
+                          </p>
                           <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#2D3B22]">
-                            {learnedCount}
+                            <AnimatedStatNumber value={learnedCount} />
                           </p>
                           <p className="mt-0.5 text-[11px] font-medium text-[#6B7861] font-mono tabular-nums">
-                            of {vocabCards.length} saved
+                            of {vocabCards.length} saved cards
                           </p>
                         </div>
                         <div
@@ -5531,48 +6158,92 @@ export default function App() {
                           <Layers className="h-4.5 w-4.5" />
                         </div>
                       </div>
-
-                      {/* 3. Needs Review / Quick Study Card */}
-                      <div className="min-w-0 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 flex flex-col justify-between gap-2.5 transition-all hover:border-[#D4A338]/70">
-                        <div className="flex items-start justify-between gap-2.5">
-                          <div className="min-w-0">
-                            <p className="text-xs font-medium text-[#5A6552]">Needs Review</p>
-                            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#9A6F14]">
-                              {reviewCount}
-                            </p>
-                            <p className="mt-0.5 text-[11px] font-medium text-[#6B7861] leading-snug">
-                              {quickStudyDueCount > 0
-                                ? `${quickStudyDueCount} due for SRS`
-                                : 'All caught up'}
-                            </p>
-                          </div>
-                          <div
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8B948]/50"
-                            aria-hidden="true"
-                          >
-                            <Award className="h-4.5 w-4.5" />
-                          </div>
+                      <div className="pt-3 border-t border-[#EEF2E9] space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] leading-tight text-[#5A6552]">
+                          <span className="font-arabic-cairo">نسبة الإتقان · Mastery</span>
+                          <span className="font-mono font-bold tabular-nums text-[#2D3B22]">
+                            {vocabCards.length > 0 ? Math.round((learnedCount / vocabCards.length) * 100) : 0}%
+                          </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setIsQuickStudyOpen(true)}
-                          className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-[#DCE5D3] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#2D3B22] hover:bg-[#FBF3DC] hover:border-[#D4A338]/70 transition-colors whitespace-nowrap cursor-pointer"
-                        >
-                          <Zap className="h-3 w-3 shrink-0 text-[#D4A338]" aria-hidden="true" />
-                          <span className="font-arabic-cairo">دراسة سريعة</span>
-                          <span className="text-[10px] font-semibold text-[#5A6552]">· Quick Study</span>
-                        </button>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2E9]" aria-hidden="true">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#3E522D] to-[#24301B] transition-all duration-500 ease-out"
+                            style={{
+                              width: `${
+                                vocabCards.length > 0 ? Math.round((learnedCount / vocabCards.length) * 100) : 0
+                              }%`,
+                            }}
+                          />
+                        </div>
                       </div>
+                    </div>
 
-                      {/* 4. Lessons & Active Track */}
-                      <div className="min-w-0 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 flex items-start justify-between gap-2.5 transition-all hover:border-[#3E522D]/50">
+                    {/* 3. Needs Review */}
+                    <div className="min-w-0 rounded-2xl border border-[#DCE5D3] bg-white p-4 sm:p-5 flex flex-col justify-between gap-3.5 shadow-xs transition-all hover:border-[#D4A338]/70">
+                      <div className="flex items-start justify-between gap-2.5">
                         <div className="min-w-0">
-                          <p className="text-xs font-medium text-[#5A6552]">Lessons Completed</p>
+                          <p className="text-xs font-medium text-[#5A6552]">
+                            Needs Review{' '}
+                            <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] text-[#6B7861]">
+                              · للمراجعة
+                            </span>
+                          </p>
+                          <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#9A6F14]">
+                            <AnimatedStatNumber value={reviewCount} />
+                          </p>
+                          <p className="mt-0.5 text-[11px] font-medium text-[#6B7861] leading-snug">
+                            {quickStudyDueCount > 0
+                              ? `${quickStudyDueCount} due for SRS`
+                              : 'All caught up · جاهز'}
+                          </p>
+                        </div>
+                        <div
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FBF3DC] text-[#9A6F14] border border-[#E8B948]/50"
+                          aria-hidden="true"
+                        >
+                          <Award className="h-4.5 w-4.5" />
+                        </div>
+                      </div>
+                      <div className="pt-3 border-t border-[#EEF2E9] space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] leading-tight text-[#5A6552]">
+                          <span className="font-arabic-cairo">قائمة المراجعة</span>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectTab('vocabulary')}
+                            className="inline-flex items-center gap-1 font-semibold text-[#2D3B22] hover:text-[#9A6F14] hover:underline cursor-pointer"
+                          >
+                            <span>Open Cards</span>
+                            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2E9]" aria-hidden="true">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#D4A338] to-[#E8B948] transition-all duration-500 ease-out"
+                            style={{
+                              width: `${
+                                vocabCards.length > 0 ? Math.round((reviewCount / vocabCards.length) * 100) : 0
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 4. Lessons Completed */}
+                    <div className="min-w-0 rounded-2xl border border-[#DCE5D3] bg-white p-4 sm:p-5 flex flex-col justify-between gap-3.5 shadow-xs transition-all hover:border-[#3E522D]/50">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-[#5A6552]">
+                            Lessons Completed{' '}
+                            <span dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] text-[#6B7861]">
+                              · الدروس
+                            </span>
+                          </p>
                           <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#1F2718]">
-                            {completedLessonsCount}
+                            <AnimatedStatNumber value={completedLessonsCount} />
                           </p>
                           <p className="mt-0.5 text-[11px] font-semibold text-[#3B4D2B] leading-snug">
-                            {levelInfo.en} · <span dir="rtl" lang="ar">{levelInfo.ar}</span>
+                            {levelInfo.en} · <span dir="rtl" lang="ar" className="font-arabic-cairo">{levelInfo.ar}</span>
                           </p>
                         </div>
                         <div
@@ -5582,25 +6253,55 @@ export default function App() {
                           <BookOpen className="h-4.5 w-4.5" />
                         </div>
                       </div>
+                      <div className="pt-3 border-t border-[#EEF2E9] space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] leading-tight text-[#5A6552]">
+                          <span className="font-arabic-cairo">التقدم بالمنهج</span>
+                          <span className="font-mono font-bold tabular-nums text-[#1F2718]">
+                            {completedLessonsCount} / {allLessons.length}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2E9]" aria-hidden="true">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#3E522D] to-[#24301B] transition-all duration-500 ease-out"
+                            style={{
+                              width: `${
+                                allLessons.length > 0 ? Math.round((completedLessonsCount / allLessons.length) * 100) : 0
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
                     </div>
+                  </div>
 
-                    <div className="xl:col-span-7 min-w-0 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-4 sm:p-5">
+                  {/* Two Independent Equal-Height Statistical Cards */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+                    {/* Card 1: Weekly Vocabulary Progress */}
+                    <div className="h-full rounded-2xl border border-[#DCE5D3] bg-white p-5 sm:p-6 shadow-xs">
                       <WeeklyVocabChart
                         vocabCards={vocabCards}
                         dailyLogs={dailyLogs}
                         embedded
                       />
                     </div>
+
+                    {/* Card 2: 7-Day Study Activity Calendar (standalone white card, no outer double border) */}
+                    <ActivityCalendar7Days
+                      vocabCards={vocabCards}
+                      dailyLogs={dailyLogs}
+                      readingHistory={readingHistory}
+                      streakFreezeProtectedDates={streakFreezeState.protectedDates}
+                      onQuickStudy={() => setIsQuickStudyOpen(true)}
+                      onGoToLessons={handleSelectLevelsNav}
+                    />
                   </div>
 
-                  {/* Unified 7-Day Words + Reading Activity Calendar */}
-                  <ActivityCalendar7Days
-                    vocabCards={vocabCards}
-                    dailyLogs={dailyLogs}
-                    readingHistory={readingHistory}
-                    streakFreezeProtectedDates={streakFreezeState.protectedDates}
-                    onQuickStudy={() => setIsQuickStudyOpen(true)}
-                    onGoToLessons={handleSelectLevelsNav}
+                  {/* Referral Link & Sharing Card */}
+                  <ReferralShareCard
+                    currentUser={currentUser}
+                    referralCode={userReferralCode}
+                    invitedCount={rewardsWallet.invitedUserIds?.length ?? 0}
+                    onSimulateInvite={handleSimulateReferral}
                   />
                 </section>
               </div>
@@ -5685,6 +6386,10 @@ export default function App() {
               onRecordReview={() => recordStudyActivity('reviewed')}
               notesCount={studyNotes.length}
               onOpenNotes={(ctx) => handleOpenNotes(ctx)}
+              ownedRewardIds={rewardsWallet.ownedItemIds}
+              rewardBalance={rewardsWallet.balance}
+              onUnlockFeatureInPlace={handleUnlockRewardInPlace}
+              onOpenDailyMissions={() => setIsDailyMissionsOpen(true)}
             />
           </div>
         )}
@@ -5702,6 +6407,11 @@ export default function App() {
             onGoToLessons={handleSelectLevelsNav}
             notesCount={studyNotes.length}
             onOpenNotes={(ctx) => handleOpenNotes(ctx)}
+            ownedRewardIds={rewardsWallet.ownedItemIds}
+            rewardBalance={rewardsWallet.balance}
+            onUnlockFeatureInPlace={handleUnlockRewardInPlace}
+            onOpenDailyMissions={() => setIsDailyMissionsOpen(true)}
+            onAwardExamPoints={handleAwardExamPoints}
           />
         )}
 
@@ -5716,6 +6426,11 @@ export default function App() {
             onPersistedStateChange={handleListeningSubStateChange}
             notesCount={studyNotes.length}
             onOpenNotes={(ctx) => handleOpenNotes(ctx)}
+            ownedRewardIds={rewardsWallet.ownedItemIds}
+            rewardBalance={rewardsWallet.balance}
+            onUnlockFeatureInPlace={handleUnlockRewardInPlace}
+            onOpenDailyMissions={() => setIsDailyMissionsOpen(true)}
+            onAwardAudioPoints={handleAwardAudioPoints}
           />
         )}
               </main>
@@ -5796,7 +6511,15 @@ export default function App() {
         onCloseCompare={() => setCompareState(INITIAL_COMPARE_STATE)}
         extraExamplesLoading={extraExamplesLoading}
         extraExamplesNotice={extraExamplesNotice}
+        moreExamplesLocked={!rewardsWallet.ownedItemIds.includes(REWARD_VOCAB_MORE_EXAMPLES_ID)}
+        moreExamplesPrice={
+          REWARDS_SHOP_CATALOG.find((item) => item.id === REWARD_VOCAB_MORE_EXAMPLES_ID)?.price ?? 25
+        }
         onFetchMoreExamples={handleFetchMoreExamples}
+        onOpenDailyMissions={() => {
+          setWordSelection(null);
+          setIsDailyMissionsOpen(true);
+        }}
         onAddToVocabulary={handleAddToVocabulary}
         onOpenVocabulary={() => {
           setWordSelection(null);
@@ -5901,6 +6624,7 @@ export default function App() {
             ownedShopBadgeIds={ownedShopBadgeIds}
             equippedShopBadgeId={rewardsWallet.equippedShopBadgeId}
             rewardPoints={rewardsWallet.balance}
+            totalEarnedPoints={rewardsWallet.totalEarned}
             onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
           />
 
@@ -6098,6 +6822,41 @@ export default function App() {
             </div>
           )}
 
+          {rankUpToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`animate-fade-slide-up fixed right-4 sm:right-6 z-50 flex items-center gap-3 rounded-2xl border border-[#FACC15] bg-gradient-to-r from-[#24301B] via-[#2D3B22] to-[#3B4D2B] px-4 py-3 text-xs text-[#FAFBF8] shadow-2xl ${
+                pointsToast
+                  ? 'bottom-[calc(8.75rem+env(safe-area-inset-bottom))] md:bottom-20'
+                  : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6'
+              }`}
+            >
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FACC15] text-[#1F2718]">
+                <Award className="h-4.5 w-4.5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-[#FACC15]">
+                  ترقية رتبة قلم! · Qalam Rank Up!
+                </p>
+                <p className="text-xs font-bold text-white leading-snug">
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                    {rankUpToast.titleAr}
+                  </span>{' '}
+                  · {rankUpToast.titleEn}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRankUpToast(null)}
+                aria-label="Dismiss rank notification"
+                className="ml-1 rounded-md p-1 text-[#DCE5D3] hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           {pointsToast && (
             <div
               role="status"
@@ -6109,7 +6868,7 @@ export default function App() {
               </div>
               <div className="min-w-0">
                 <p className="font-mono font-bold text-[#FACC15]">
-                  +{pointsToast.points} نقاط الإنجاز · pts
+                  +{pointsToast.points} {pointsToast.badgeText ?? 'نقاط الإنجاز · pts'}
                 </p>
                 <p className="text-[11px] text-[#DCE5D3] leading-snug">
                   <span className="font-arabic-cairo">{pointsToast.labelAr}</span> ·{' '}

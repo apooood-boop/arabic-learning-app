@@ -161,8 +161,53 @@ CREATE TABLE IF NOT EXISTS public.user_progress (
   daily_logs JSONB NOT NULL DEFAULT '{}'::jsonb,
   daily_word_goal INTEGER NOT NULL DEFAULT 5,
   reader_preferences JSONB,
+  rewards_wallet JSONB,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.user_progress
+  ADD COLUMN IF NOT EXISTS rewards_wallet JSONB;
+
+-- ==============================================================================
+-- 6b. Table: admin_point_grants (Spendable-only Admin bonus points ledger)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.admin_point_grants (
+  id TEXT PRIMARY KEY,
+  target_user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  target_email TEXT NOT NULL,
+  granted_by_id TEXT,
+  granted_by_email TEXT NOT NULL,
+  points INTEGER NOT NULL CHECK (points > 0 AND points <= 10000),
+  reason TEXT,
+  balance_type TEXT NOT NULL DEFAULT 'spendable' CHECK (balance_type = 'spendable'),
+  claimed_at BIGINT,
+  created_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_point_grants_target
+  ON public.admin_point_grants(target_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_point_grants_email
+  ON public.admin_point_grants(LOWER(target_email));
+
+CREATE OR REPLACE FUNCTION public.protect_admin_point_grants_immutable()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF NEW.id != OLD.id
+     OR NEW.target_user_id != OLD.target_user_id
+     OR LOWER(NEW.target_email) != LOWER(OLD.target_email)
+     OR NEW.points != OLD.points
+     OR NEW.balance_type != OLD.balance_type THEN
+    RAISE EXCEPTION 'Admin point grant amount and target are immutable.';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_protect_admin_point_grants_immutable ON public.admin_point_grants;
+CREATE TRIGGER trg_protect_admin_point_grants_immutable
+BEFORE UPDATE ON public.admin_point_grants
+FOR EACH ROW
+EXECUTE FUNCTION public.protect_admin_point_grants_immutable();
 
 -- ==============================================================================
 -- 7. Table: lessons (Public admin/moderator/daily lessons & private student lessons)
@@ -189,6 +234,7 @@ ALTER TABLE public.vocabulary_cards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.study_notes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_progress ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.lessons ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.admin_point_grants ENABLE ROW LEVEL SECURITY;
 
 -- Helper to safely get the current request user identifier
 -- Supports both Supabase Auth JWT (auth.uid()) and custom client headers
@@ -402,6 +448,55 @@ USING (
   author_id = public.current_app_user_id()
   OR public.is_admin_user()
   OR auth.role() = 'anon'
+);
+
+-- ------------------------------------------------------------------------------
+-- RLS Policies: admin_point_grants (Strictly Admin-only inserts/deletes)
+-- ------------------------------------------------------------------------------
+DROP POLICY IF EXISTS "Admins and recipients can view point grants" ON public.admin_point_grants;
+CREATE POLICY "Admins and recipients can view point grants"
+ON public.admin_point_grants FOR SELECT
+USING (
+  public.is_admin_user()
+  OR target_user_id = public.current_app_user_id()
+  OR (
+    public.current_app_user_email() IS NOT NULL
+    AND LOWER(target_email) = public.current_app_user_email()
+  )
+);
+
+DROP POLICY IF EXISTS "Only admins can insert point grants" ON public.admin_point_grants;
+CREATE POLICY "Only admins can insert point grants"
+ON public.admin_point_grants FOR INSERT
+WITH CHECK (
+  public.is_admin_user()
+);
+
+DROP POLICY IF EXISTS "Recipients can mark own grants claimed or admin update" ON public.admin_point_grants;
+CREATE POLICY "Recipients can mark own grants claimed or admin update"
+ON public.admin_point_grants FOR UPDATE
+USING (
+  public.is_admin_user()
+  OR target_user_id = public.current_app_user_id()
+  OR (
+    public.current_app_user_email() IS NOT NULL
+    AND LOWER(target_email) = public.current_app_user_email()
+  )
+)
+WITH CHECK (
+  public.is_admin_user()
+  OR target_user_id = public.current_app_user_id()
+  OR (
+    public.current_app_user_email() IS NOT NULL
+    AND LOWER(target_email) = public.current_app_user_email()
+  )
+);
+
+DROP POLICY IF EXISTS "Only admins can delete point grants" ON public.admin_point_grants;
+CREATE POLICY "Only admins can delete point grants"
+ON public.admin_point_grants FOR DELETE
+USING (
+  public.is_admin_user()
 );
 
 -- ==============================================================================

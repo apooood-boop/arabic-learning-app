@@ -689,6 +689,39 @@ function parseGeminiTranslationOutput(
   };
 }
 
+async function parseResponseJsonSafe<T>(response: Response): Promise<{
+  data: T | null;
+  isHtml: boolean;
+  parseError?: string;
+}> {
+  const rawText = await response.text().catch(() => '');
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const isHtml =
+    contentType.includes('text/html') ||
+    /^\s*(?:<!doctype\b|<html\b|<head\b|<body\b)/i.test(rawText);
+
+  if (isHtml || !rawText.trim()) {
+    return {
+      data: null,
+      isHtml,
+      parseError: isHtml ? 'Server returned HTML instead of JSON.' : 'Empty JSON response.',
+    };
+  }
+
+  try {
+    return {
+      data: JSON.parse(rawText) as T,
+      isHtml: false,
+    };
+  } catch (err) {
+    return {
+      data: null,
+      isHtml: false,
+      parseError: err instanceof Error ? err.message : 'Invalid JSON response.',
+    };
+  }
+}
+
 async function generateGeminiJson<T>(params: {
   prompt: string;
   systemInstruction: string;
@@ -753,23 +786,31 @@ async function generateGeminiJson<T>(params: {
       return null;
     }
 
-    const payload = (await response.json()) as {
+    const { data: payload, isHtml, parseError } = await parseResponseJsonSafe<{
       candidates?: Array<{
         content?: {
           parts?: Array<{ text?: string }>;
         };
       }>;
-    };
+    }>(response);
+
+    if (!payload) {
+      console.warn(
+        `[Gemini Client] ${isHtml ? 'Endpoint returned HTML instead of JSON; falling back cleanly.' : parseError || 'Empty JSON payload.'}`
+      );
+      return null;
+    }
+
     const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!rawText) {
-      console.error('[Gemini Client] Response succeeded but contained no candidate text:', payload);
+      console.warn('[Gemini Client] Response succeeded but contained no candidate text:', payload);
       return null;
     }
 
     return JSON.parse(cleanJsonString(rawText)) as T;
   } catch (err) {
-    console.error(
-      `[Gemini Client] Request failed:`,
+    console.warn(
+      `[Gemini Client] Request failed, using built-in fallback:`,
       err instanceof Error ? err.message : err
     );
     return null;
@@ -935,15 +976,15 @@ Return JSON with:
         return buildResilientWordAnalysis(trimmedWord, trimmedContext, userMessage, targetLevel);
       }
 
-      const payload = (await response.json()) as {
+      const { data: payload } = await parseResponseJsonSafe<{
         candidates?: Array<{
           content?: {
             parts?: Array<{ text?: string }>;
           };
         }>;
-      };
+      }>(response);
       const rawText =
-        payload.candidates?.[0]?.content?.parts
+        payload?.candidates?.[0]?.content?.parts
           ?.map((p) => p.text || '')
           .join('\n')
           .trim() || '';
@@ -1041,7 +1082,7 @@ export async function generateLessonQuizClient(params: {
     try {
       const { controller, cleanup } = createTimeoutController(GEMINI_FETCH_TIMEOUT_MS);
       try {
-        const resp = await fetch('/api/lesson-quiz', {
+        const resp = await fetch('/api/lesson/quiz', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
@@ -1055,8 +1096,8 @@ export async function generateLessonQuizClient(params: {
           }),
         });
         if (resp.ok) {
-          const data = (await resp.json()) as LessonQuizResponse;
-          if (Array.isArray(data?.questions) && data.questions.length > 0) {
+          const { data } = await parseResponseJsonSafe<LessonQuizResponse>(resp);
+          if (data && Array.isArray(data.questions) && data.questions.length > 0) {
             if (!isRetake && data.source === 'gemini') {
               setCachedGeminiResult(cacheKey, data);
             }
@@ -1216,8 +1257,8 @@ export async function fetchYouTubeOEmbedClient(youtubeUrl: string): Promise<{
     const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
     const res = await fetch(oembedUrl, { signal: controller.signal });
     if (res.ok) {
-      const data = (await res.json()) as { title?: string };
-      if (data.title?.trim()) {
+      const { data } = await parseResponseJsonSafe<{ title?: string }>(res);
+      if (data?.title?.trim()) {
         suggestedTitle = data.title.trim();
       }
     }
@@ -1308,12 +1349,12 @@ export async function applySmartPartialTashkeelWithAiClient(params: {
       });
 
       if (serverRes.ok) {
-        const data = (await serverRes.json()) as {
+        const { data } = await parseResponseJsonSafe<{
           formattedTextAr?: string;
           description?: string;
           source?: 'gemini' | 'fallback';
-        };
-        if (data.source === 'gemini' && data.formattedTextAr?.trim()) {
+        }>(serverRes);
+        if (data?.source === 'gemini' && data.formattedTextAr?.trim()) {
           return {
             formattedTextAr: formatAiSmartPartialTashkeel(
               originalText,
@@ -1375,10 +1416,10 @@ export async function applySmartPartialTashkeelWithAiClient(params: {
       });
 
       if (result.response.ok) {
-        const payload = (await result.response.json()) as {
+        const { data: payload } = await parseResponseJsonSafe<{
           candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+        }>(result.response);
+        const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (rawText) {
           const parsed = JSON.parse(cleanJsonString(rawText)) as {
             formattedTextAr?: string;
@@ -2107,13 +2148,19 @@ export async function extractArabicTextFromImageClient(params: {
       );
     }
 
-    const payload = (await response.json()) as {
+    const { data: payload, parseError } = await parseResponseJsonSafe<{
       candidates?: Array<{
         content?: {
           parts?: Array<{ text?: string }>;
         };
       }>;
-    };
+    }>(response);
+
+    if (!payload) {
+      throw new Error(
+        parseError || 'تعذّر قراءة استجابة خدمة استخراج النص. يرجى المحاولة مرة أخرى.'
+      );
+    }
 
     const rawText =
       payload.candidates?.[0]?.content?.parts

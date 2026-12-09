@@ -605,8 +605,8 @@ export function ReadingHistoryView({
     <section className="space-y-7 animate-fade-slide-up">
       {/* Studio Banner */}
       <div className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-2 max-w-2xl min-w-0 flex-1">
+        <div className="flex flex-col gap-4">
+          <div className="w-full min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
               <History className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
               <span>Reading Progress &amp; Speed</span>
@@ -639,7 +639,7 @@ export function ReadingHistoryView({
           </div>
 
           {history.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="w-full flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={onClearHistory}

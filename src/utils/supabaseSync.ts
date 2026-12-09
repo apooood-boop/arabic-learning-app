@@ -1,11 +1,13 @@
 import {
   AdminManagedAccount,
+  AdminPointGrantRecord,
   AuthUser,
   Lesson,
   LessonStatus,
   ProficiencyLevel,
   ReaderPreferences,
   ReadingHistoryItem,
+  RewardsWalletState,
   StudyNote,
   StudyStreak,
   UserRole,
@@ -15,6 +17,7 @@ import { DailyStudyLog } from '../components/WeeklyVocabChart';
 import {
   getSupabaseClient,
   getSupabaseConfigStatus,
+  TABLE_ADMIN_POINT_GRANTS,
   TABLE_LESSONS,
   TABLE_PROFILES,
   TABLE_STUDY_NOTES,
@@ -201,6 +204,7 @@ export interface UserProgressData {
   dailyLogs?: Record<string, DailyStudyLog>;
   dailyWordGoal?: number;
   readerPreferences?: ReaderPreferences;
+  rewardsWallet?: RewardsWalletState;
 }
 
 // ==============================================================================
@@ -1318,6 +1322,10 @@ export async function fetchUserProgressFromCloud(userId: string): Promise<UserPr
       dailyLogs: data.daily_logs || {},
       dailyWordGoal: typeof data.daily_word_goal === 'number' ? data.daily_word_goal : 5,
       readerPreferences: data.reader_preferences || undefined,
+      rewardsWallet:
+        data.rewards_wallet && typeof data.rewards_wallet === 'object'
+          ? (data.rewards_wallet as RewardsWalletState)
+          : undefined,
     };
   } catch (err) {
     console.warn('[Qalam Supabase] Failed to fetch user progress:', err);
@@ -1340,7 +1348,7 @@ export async function upsertUserProgressToCloud(
   }
 
   try {
-    const row = {
+    const baseRow = {
       user_id: authUserId,
       selected_level: progress.selectedLevel || 'beginner',
       reading_history: progress.readingHistory || [],
@@ -1350,8 +1358,26 @@ export async function upsertUserProgressToCloud(
       reader_preferences: progress.readerPreferences || null,
       updated_at: new Date().toISOString(),
     };
+    const rowWithWallet = progress.rewardsWallet
+      ? { ...baseRow, rewards_wallet: progress.rewardsWallet }
+      : baseRow;
 
-    const { error } = await client.from(TABLE_USER_PROGRESS).upsert(row, { onConflict: 'user_id' });
+    let { error } = await client
+      .from(TABLE_USER_PROGRESS)
+      .upsert(rowWithWallet, { onConflict: 'user_id' });
+
+    if (
+      error &&
+      progress.rewardsWallet &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        (error.message || '').toLowerCase().includes('rewards_wallet'))
+    ) {
+      ({ error } = await client
+        .from(TABLE_USER_PROGRESS)
+        .upsert(baseRow, { onConflict: 'user_id' }));
+    }
+
     if (error) {
       if (error.code === '23503' || error.message?.includes('user_progress_user_id_fkey')) {
         return false;
@@ -2164,4 +2190,323 @@ export async function deleteLessonFromCloudWithResult(
 export async function deleteLessonFromCloud(lessonId: string): Promise<boolean> {
   const res = await deleteLessonFromCloudWithResult(lessonId);
   return res.ok;
+}
+
+// ==============================================================================
+// 6. Admin Spendable Point Grants & Recipient Wallet Sync
+// ==============================================================================
+
+export async function fetchAdminUserSpendableBalancesFromCloud(): Promise<{
+  balancesByUserId: Record<string, number>;
+  unclaimedByEmail: Record<string, number>;
+} | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const {
+      data: { session },
+    } = await client.auth.getSession();
+
+    if (session?.access_token) {
+      try {
+        const resp = await fetch('/api/admin/user-balances', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+          },
+        });
+        const json = (await resp.json().catch(() => null)) as {
+          ok?: boolean;
+          notConfigured?: boolean;
+          balancesByUserId?: Record<string, number>;
+          unclaimedByEmail?: Record<string, number>;
+        } | null;
+        if (resp.ok && json?.ok) {
+          return {
+            balancesByUserId: json.balancesByUserId || {},
+            unclaimedByEmail: json.unclaimedByEmail || {},
+          };
+        }
+        if (resp.status === 401 || resp.status === 403) {
+          return null;
+        }
+      } catch {
+        // Fall through to direct Supabase RLS read
+      }
+    }
+
+    const balancesByUserId: Record<string, number> = {};
+    const claimedIdsByUserId = new Map<string, Set<string>>();
+
+    const { data: progressRows } = await client
+      .from(TABLE_USER_PROGRESS)
+      .select('user_id, rewards_wallet');
+
+    if (Array.isArray(progressRows)) {
+      for (const row of progressRows) {
+        const uid = String(row.user_id || '').trim();
+        if (!uid) continue;
+        const wallet = row.rewards_wallet as {
+          balance?: number;
+          claimedAdminGrantIds?: string[];
+        } | null;
+        const bal = Number(wallet?.balance ?? 0);
+        balancesByUserId[uid] = Number.isFinite(bal) ? Math.max(0, Math.floor(bal)) : 0;
+        if (Array.isArray(wallet?.claimedAdminGrantIds)) {
+          claimedIdsByUserId.set(uid, new Set(wallet.claimedAdminGrantIds.map(String)));
+        }
+      }
+    }
+
+    const { data: grantRows } = await client
+      .from(TABLE_ADMIN_POINT_GRANTS)
+      .select('id, target_user_id, target_email, points, claimed_at')
+      .is('claimed_at', null);
+
+    const unclaimedByEmail: Record<string, number> = {};
+    if (Array.isArray(grantRows)) {
+      for (const g of grantRows) {
+        const gid = String(g.id || '').trim();
+        const uid = String(g.target_user_id || '').trim();
+        const email = String(g.target_email || '').trim().toLowerCase();
+        const pts = Math.max(0, Math.floor(Number(g.points) || 0));
+        if (pts <= 0) continue;
+        if (uid && claimedIdsByUserId.get(uid)?.has(gid)) continue;
+        if (uid) balancesByUserId[uid] = (balancesByUserId[uid] ?? 0) + pts;
+        if (email) unclaimedByEmail[email] = (unclaimedByEmail[email] ?? 0) + pts;
+      }
+    }
+
+    return { balancesByUserId, unclaimedByEmail };
+  } catch (err) {
+    console.warn('[Qalam Supabase] Failed to fetch user spendable balances:', err);
+    return null;
+  }
+}
+
+export async function grantAdminSpendablePointsInCloudWithResult(params: {
+  actorUserId?: string;
+  actorEmail: string;
+  targetUserId: string;
+  targetEmail: string;
+  points: number;
+  reason?: string;
+}): Promise<{
+  ok: boolean;
+  grant?: AdminPointGrantRecord;
+  spendableBalance?: number;
+  notConfigured?: boolean;
+  error?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, notConfigured: true, error: 'Supabase is not configured.' };
+  }
+
+  const parsedPoints = Math.floor(Number(params.points));
+  if (!Number.isInteger(parsedPoints) || parsedPoints < 1 || parsedPoints > 10000) {
+    return { ok: false, error: 'Points must be a positive integer between 1 and 10,000.' };
+  }
+
+  const cleanTargetId = (params.targetUserId || '').trim();
+  const cleanTargetEmail = (params.targetEmail || '').trim().toLowerCase();
+  const cleanReason = (params.reason || '').trim().slice(0, 160) || undefined;
+
+  try {
+    const {
+      data: { session },
+    } = await client.auth.getSession();
+
+    if (session?.access_token) {
+      const resp = await fetch('/api/admin/grant-points', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          targetUserId: cleanTargetId,
+          targetEmail: cleanTargetEmail,
+          points: parsedPoints,
+          reason: cleanReason,
+        }),
+      });
+      const json = (await resp.json().catch(() => null)) as {
+        ok?: boolean;
+        notConfigured?: boolean;
+        error?: string;
+        grant?: AdminPointGrantRecord;
+        spendableBalance?: number;
+      } | null;
+
+      if (resp.ok && json?.ok && json.grant) {
+        return {
+          ok: true,
+          grant: json.grant,
+          spendableBalance: json.spendableBalance,
+        };
+      }
+      if (resp.status === 401 || resp.status === 403 || resp.status === 400 || resp.status === 404) {
+        return { ok: false, error: json?.error || `Request rejected (${resp.status}).` };
+      }
+      if (json?.error && !json.notConfigured && resp.status !== 501) {
+        return { ok: false, error: json.error };
+      }
+    }
+
+    // Fallback via authenticated RLS-protected Supabase insert (only succeeds if is_admin_user() is true)
+    const now = Date.now();
+    const grantId = `grant_${now}_${Math.random().toString(36).slice(2, 8)}`;
+    const { error } = await client.from(TABLE_ADMIN_POINT_GRANTS).insert({
+      id: grantId,
+      target_user_id: cleanTargetId,
+      target_email: cleanTargetEmail,
+      granted_by_id: params.actorUserId || session?.user?.id || null,
+      granted_by_email: (session?.user?.email || params.actorEmail || '').trim().toLowerCase(),
+      points: parsedPoints,
+      reason: cleanReason ?? null,
+      balance_type: 'spendable',
+      claimed_at: null,
+      created_at: now,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        error:
+          error.code === '42P01'
+            ? 'جدول منح النقاط (admin_point_grants) غير مضاف بعد في قاعدة البيانات. نفّذ ملف Supabase SQL Schema المحدّث.'
+            : error.message || 'Failed to grant spendable points.',
+      };
+    }
+
+    return {
+      ok: true,
+      grant: {
+        id: grantId,
+        targetUserId: cleanTargetId,
+        targetEmail: cleanTargetEmail,
+        grantedById: params.actorUserId || session?.user?.id,
+        grantedByEmail: (session?.user?.email || params.actorEmail || '').trim().toLowerCase(),
+        points: parsedPoints,
+        reason: cleanReason,
+        balanceType: 'spendable',
+        claimedAt: null,
+        createdAt: now,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to grant spendable points.',
+    };
+  }
+}
+
+export async function fetchPendingAdminPointGrantsFromCloud(
+  user: Pick<AuthUser, 'id' | 'name' | 'email' | 'role' | 'isGuest'> | string
+): Promise<AdminPointGrantRecord[]> {
+  const client = getSupabaseClient();
+  const userId = typeof user === 'string' ? user : user?.id;
+  if (!client || !userId || userId === 'guest-demo') return [];
+
+  try {
+    const {
+      data: { session },
+    } = await client.auth.getSession();
+
+    if (session?.access_token) {
+      try {
+        const resp = await fetch('/api/wallet/pending-grants', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+          },
+        });
+        const json = (await resp.json().catch(() => null)) as {
+          ok?: boolean;
+          notConfigured?: boolean;
+          grants?: AdminPointGrantRecord[];
+        } | null;
+        if (resp.ok && json?.ok && Array.isArray(json.grants)) {
+          return json.grants;
+        }
+      } catch {
+        // Fallback to direct RLS select
+      }
+    }
+
+    const resolved = await resolveCloudProfileUserId(client, user, 'admin_point_grants');
+    const lookupId = resolved.userId || userId;
+    const { data, error } = await client
+      .from(TABLE_ADMIN_POINT_GRANTS)
+      .select(
+        'id, target_user_id, target_email, granted_by_id, granted_by_email, points, reason, balance_type, claimed_at, created_at'
+      )
+      .eq('target_user_id', lookupId)
+      .is('claimed_at', null)
+      .order('created_at', { ascending: true });
+
+    if (error || !Array.isArray(data)) return [];
+
+    return data.map((row) => ({
+      id: String(row.id || ''),
+      targetUserId: String(row.target_user_id || ''),
+      targetEmail: String(row.target_email || ''),
+      grantedById: row.granted_by_id ? String(row.granted_by_id) : undefined,
+      grantedByEmail: String(row.granted_by_email || ''),
+      points: Math.max(0, Math.floor(Number(row.points) || 0)),
+      reason: typeof row.reason === 'string' && row.reason.trim() ? row.reason.trim() : undefined,
+      balanceType: 'spendable' as const,
+      claimedAt: row.claimed_at ? Number(row.claimed_at) : null,
+      createdAt: Number(row.created_at) || Date.now(),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function markAdminPointGrantsClaimedInCloud(
+  user: Pick<AuthUser, 'id' | 'name' | 'email' | 'role' | 'isGuest'> | string,
+  grantIds: string[]
+): Promise<boolean> {
+  const uniqueIds = Array.from(new Set(grantIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return true;
+
+  const client = getSupabaseClient();
+  const userId = typeof user === 'string' ? user : user?.id;
+  if (!client || !userId || userId === 'guest-demo') return false;
+
+  try {
+    const {
+      data: { session },
+    } = await client.auth.getSession();
+
+    if (session?.access_token) {
+      try {
+        const resp = await fetch('/api/wallet/claim-grants', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ grantIds: uniqueIds }),
+        });
+        if (resp.ok) return true;
+      } catch {
+        // Fallback to direct RLS update
+      }
+    }
+
+    const { error } = await client
+      .from(TABLE_ADMIN_POINT_GRANTS)
+      .update({ claimed_at: Date.now() })
+      .in('id', uniqueIds)
+      .is('claimed_at', null);
+
+    return !error;
+  } catch {
+    return false;
+  }
 }

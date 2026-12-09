@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CheckSquare,
   ChevronDown,
+  Compass,
   Download,
   Eye,
   EyeOff,
@@ -20,6 +21,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  Lock,
   NotebookPen,
   Pencil,
   PlayCircle,
@@ -39,10 +41,15 @@ import {
 } from 'lucide-react';
 import { enrichWordMeta, getLexiconSpeechText } from '../data/fallbackLexicon';
 import {
+  REWARD_VOCAB_ADVANCED_FILTER_ID,
+  REWARDS_SHOP_CATALOG,
+} from '../data/rewardsCatalog';
+import {
   AuthUser,
   NoteContextTag,
   PracticeStatus,
   ProficiencyLevel,
+  RewardShopItem,
   SrsRating,
   VocabCard,
   WordAnalysis,
@@ -137,6 +144,15 @@ interface VocabularyViewProps {
   onRecordReview: () => void;
   notesCount?: number;
   onOpenNotes?: (context?: NoteContextTag) => void;
+  ownedRewardIds?: string[];
+  rewardBalance?: number;
+  onUnlockFeatureInPlace?: (itemId: string) => {
+    ok: boolean;
+    missingPoints?: number;
+    item?: RewardShopItem;
+    message?: string;
+  };
+  onOpenDailyMissions?: () => void;
 }
 
 export function VocabularyView({
@@ -165,6 +181,10 @@ export function VocabularyView({
   onRecordReview,
   notesCount = 0,
   onOpenNotes,
+  ownedRewardIds = [],
+  rewardBalance,
+  onUnlockFeatureInPlace,
+  onOpenDailyMissions,
 }: VocabularyViewProps) {
   const initialResolvedRef = useRef<VocabularySubState | null>(null);
   if (initialResolvedRef.current === null) {
@@ -199,9 +219,13 @@ export function VocabularyView({
   const [srsScope, setSrsScope] = useState<VocabSrsScope>(initialResolvedRef.current.srsScope);
   const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
   const [levelFilter, setLevelFilter] = useState<'all' | ProficiencyLevel>('all');
+  const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
+  const [advancedUnlockFeedback, setAdvancedUnlockFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
   const [sortBy, setSortBy] = useState<VocabSortMode>(initialResolvedRef.current.sortBy);
-  const [tagFilterMenuOpen, setTagFilterMenuOpen] = useState(false);
   const [tagPopoverCardId, setTagPopoverCardId] = useState<string | null>(null);
   const [quickTagInput, setQuickTagInput] = useState('');
   const [query, setQuery] = useState('');
@@ -236,8 +260,9 @@ export function VocabularyView({
   const [slideKey, setSlideKey] = useState(0);
 
   const exportMenuRef = useRef<HTMLDivElement>(null);
-  const tagFilterMenuRef = useRef<HTMLDivElement>(null);
   const tagPopoverRef = useRef<HTMLDivElement>(null);
+  const statusDropdownRef = useRef<HTMLDivElement>(null);
+  const advancedFiltersRef = useRef<HTMLDivElement>(null);
   const prevReqSeqRef = useRef(scopeRequestSeq);
   const translationNoticeTimerRef = useRef<number | null>(null);
   const lastEmittedSubStateRef = useRef<VocabularySubState>(initialResolvedRef.current);
@@ -322,30 +347,40 @@ export function VocabularyView({
   }, [filter, onPersistedStateChange, sortBy, srsScope, studyMode, viewMode]);
 
   useEffect(() => {
-    if (!exportMenuOpen && !tagFilterMenuOpen && !tagPopoverCardId) return;
+    if (!exportMenuOpen && !tagPopoverCardId && !statusDropdownOpen && !advancedFiltersOpen) {
+      return;
+    }
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as Node;
       if (exportMenuOpen && exportMenuRef.current && !exportMenuRef.current.contains(target)) {
         setExportMenuOpen(false);
       }
-      if (
-        tagFilterMenuOpen &&
-        tagFilterMenuRef.current &&
-        !tagFilterMenuRef.current.contains(target)
-      ) {
-        setTagFilterMenuOpen(false);
-      }
       if (tagPopoverCardId && tagPopoverRef.current && !tagPopoverRef.current.contains(target)) {
         setTagPopoverCardId(null);
         setQuickTagInput('');
+      }
+      if (
+        statusDropdownOpen &&
+        statusDropdownRef.current &&
+        !statusDropdownRef.current.contains(target)
+      ) {
+        setStatusDropdownOpen(false);
+      }
+      if (
+        advancedFiltersOpen &&
+        advancedFiltersRef.current &&
+        !advancedFiltersRef.current.contains(target)
+      ) {
+        setAdvancedFiltersOpen(false);
       }
     };
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setExportMenuOpen(false);
-        setTagFilterMenuOpen(false);
         setTagPopoverCardId(null);
         setQuickTagInput('');
+        setStatusDropdownOpen(false);
+        setAdvancedFiltersOpen(false);
       }
     };
     window.addEventListener('mousedown', handleOutside);
@@ -354,7 +389,7 @@ export function VocabularyView({
       window.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEscape);
     };
-  }, [exportMenuOpen, tagFilterMenuOpen, tagPopoverCardId]);
+  }, [exportMenuOpen, tagPopoverCardId, statusDropdownOpen, advancedFiltersOpen]);
 
   const handleExport = (format: 'csv' | 'json') => {
     if (cards.length === 0) return;
@@ -512,6 +547,60 @@ export function VocabularyView({
     [onEditCard]
   );
 
+  const isAdvancedFilterUnlocked = ownedRewardIds.includes(REWARD_VOCAB_ADVANCED_FILTER_ID);
+  const advancedFilterPrice = useMemo(
+    () =>
+      REWARDS_SHOP_CATALOG.find((item) => item.id === REWARD_VOCAB_ADVANCED_FILTER_ID)?.price ?? 25,
+    []
+  );
+
+  useEffect(() => {
+    if (!isAdvancedFilterUnlocked && advancedFiltersOpen) {
+      setAdvancedFiltersOpen(false);
+    }
+  }, [isAdvancedFilterUnlocked, advancedFiltersOpen]);
+
+  useEffect(() => {
+    if (!advancedUnlockFeedback?.ok) return;
+    const timer = window.setTimeout(() => setAdvancedUnlockFeedback(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [advancedUnlockFeedback]);
+
+  const handleUnlockAdvancedFilter = useCallback(() => {
+    setStatusDropdownOpen(false);
+    if (isAdvancedFilterUnlocked) {
+      setAdvancedFiltersOpen(true);
+      return;
+    }
+    if (!onUnlockFeatureInPlace) {
+      const missing = Math.max(1, advancedFilterPrice - (rewardBalance ?? 0));
+      setAdvancedUnlockFeedback({
+        ok: false,
+        text: `You need ${missing} more points — keep practicing, reading lessons, or completing Daily Missions to earn them!`,
+      });
+      return;
+    }
+    const res = onUnlockFeatureInPlace(REWARD_VOCAB_ADVANCED_FILTER_ID);
+    if (res.ok) {
+      setAdvancedUnlockFeedback({
+        ok: true,
+        text:
+          res.message ||
+          `تم فتح "${res.item?.titleAr ?? 'تصفية متقدمة'}" وتفعيله! · Unlocked Advanced Filtering`,
+      });
+      setAdvancedFiltersOpen(true);
+    } else {
+      const missing = Math.max(
+        1,
+        res.missingPoints ?? Math.max(1, advancedFilterPrice - (rewardBalance ?? 0))
+      );
+      setAdvancedUnlockFeedback({
+        ok: false,
+        text: `You need ${missing} more points — keep practicing, reading lessons, or completing Daily Missions to earn them!`,
+      });
+    }
+  }, [advancedFilterPrice, isAdvancedFilterUnlocked, onUnlockFeatureInPlace, rewardBalance]);
+
   const advancedActiveFilterCount =
     (selectedTagFilter !== 'all' ? 1 : 0) +
     (levelFilter !== 'all' ? 1 : 0) +
@@ -530,7 +619,6 @@ export function VocabularyView({
     setLevelFilter('all');
     setQuery('');
     setSortBy('newest');
-    setTagFilterMenuOpen(false);
   }, []);
 
   const handleClearAdvancedFilters = useCallback(() => {
@@ -539,7 +627,6 @@ export function VocabularyView({
     setFilter((prev) =>
       prev === 'hard' || prev === 'medium' || prev === 'easy' ? 'all' : prev
     );
-    setTagFilterMenuOpen(false);
   }, []);
 
   const handleDeleteGridCard = useCallback(
@@ -1273,12 +1360,12 @@ export function VocabularyView({
           </div>
 
           {studyMode === 'cards' && (
-            <div className="space-y-6">
-              {/* Unified Search, Sort, View Mode Switcher & Collapsible Advanced Filters Toolbar */}
-              <div className="rounded-2xl border border-[#DCE5D3] bg-white p-3.5 sm:p-4 shadow-2xs space-y-3">
-                {/* Row 1: Search + Sort + Advanced Filters Toggle + Layout Switcher */}
-                <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-                  <div className="relative w-full lg:max-w-sm">
+            <div className="space-y-5">
+              {/* Single Unified Search, Status, Sort, Anchored Advanced Filters, Layout Switcher & Selection Row */}
+              <div className="rounded-2xl border border-[#DCE5D3] bg-white p-3 sm:p-3.5 shadow-2xs">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  {/* Search Input */}
+                  <div className="relative w-full sm:w-52 md:w-56 lg:flex-1 lg:min-w-[180px] lg:max-w-xs">
                     <Search
                       className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7861]"
                       aria-hidden="true"
@@ -1287,9 +1374,9 @@ export function VocabularyView({
                       type="text"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Search Arabic, English, or tag..."
+                      placeholder="Search Arabic, English, tag..."
                       aria-label="Search saved vocabulary"
-                      className="w-full rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] py-2 pl-9 pr-8 text-base sm:text-sm text-[#1F2718] placeholder:text-[#6B7861] focus:border-[#2D3B22] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15"
+                      className="w-full min-h-[38px] rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] py-1.5 pl-9 pr-8 text-base sm:text-xs text-[#1F2718] placeholder:text-[#6B7861] focus:border-[#2D3B22] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2D3B22]/15"
                     />
                     {query.trim().length > 0 && (
                       <button
@@ -1303,224 +1390,270 @@ export function VocabularyView({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    {/* Sort Dropdown */}
-                    <VocabSortDropdown
-                      value={sortBy}
-                      onChange={setSortBy}
-                      onBeforeOpen={() => setTagFilterMenuOpen(false)}
-                    />
-
-                    {/* Collapsible Advanced Filters Toggle */}
+                  {/* Status Dropdown (All / Needs Review / Learned) */}
+                  <div className="relative" ref={statusDropdownRef}>
                     <button
                       type="button"
-                      onClick={() => setAdvancedFiltersOpen((prev) => !prev)}
-                      aria-expanded={advancedFiltersOpen}
-                      aria-controls="vocab-advanced-filters-panel"
+                      onClick={() => {
+                        setAdvancedFiltersOpen(false);
+                        setStatusDropdownOpen((prev) => !prev);
+                      }}
+                      aria-expanded={statusDropdownOpen}
+                      aria-haspopup="listbox"
+                      aria-label="Filter vocabulary by status"
                       className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap cursor-pointer ${
-                        advancedFiltersOpen || advancedActiveFilterCount > 0
+                        filter === 'needs_review'
+                          ? 'border-[#D4A338] bg-[#FBF3DC] text-[#1F2718] hover:bg-[#F7E8BD]'
+                          : filter === 'learned' || filter === 'hard' || filter === 'medium' || filter === 'easy'
+                            ? 'border-[#3B4D2B] bg-[#2D3B22] text-white hover:bg-[#3B4D2B]'
+                            : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
+                      }`}
+                    >
+                      <span className="font-arabic-cairo text-[11px] opacity-80">الحالة:</span>
+                      <span className="font-arabic-cairo font-bold">
+                        {filter === 'needs_review'
+                          ? `مراجعة · Review (${reviewCount})`
+                          : filter === 'learned'
+                            ? `متعلّمة · Learned (${learnedCount})`
+                            : filter === 'hard'
+                              ? `صعب · Hard (${hardCount})`
+                              : filter === 'medium'
+                                ? `متوسط · Med (${mediumCount})`
+                                : filter === 'easy'
+                                  ? `سهل · Easy (${easyCount})`
+                                  : `الكل · All (${cards.length})`}
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          statusDropdownOpen ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {statusDropdownOpen && (
+                      <div
+                        role="listbox"
+                        aria-label="Vocabulary status filter"
+                        className="animate-popover-in absolute left-0 top-11 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl space-y-1"
+                      >
+                        <div className="px-2.5 py-1 border-b border-[#EEF2E9]">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6552]">
+                            الحالة · Card Status
+                          </span>
+                        </div>
+
+                        {(
+                          [
+                            { id: 'all', ar: 'الكل', en: 'All', count: cards.length },
+                            {
+                              id: 'needs_review',
+                              ar: 'مراجعة',
+                              en: 'Needs Review',
+                              count: reviewCount,
+                            },
+                            { id: 'learned', ar: 'متعلّمة', en: 'Learned', count: learnedCount },
+                          ] as const
+                        ).map((opt) => {
+                          const isSelected = filter === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => {
+                                setFilter(opt.id);
+                                setStatusDropdownOpen(false);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                isSelected
+                                  ? opt.id === 'needs_review'
+                                    ? 'bg-[#D4A338] text-[#1F2718]'
+                                    : 'bg-[#2D3B22] text-white'
+                                  : 'text-[#1F2718] hover:bg-[#EEF2E9]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <Check
+                                  className={`h-3.5 w-3.5 shrink-0 ${
+                                    isSelected
+                                      ? opt.id === 'needs_review'
+                                        ? 'text-[#1F2718]'
+                                        : 'text-[#FACC15]'
+                                      : 'opacity-0'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span className="font-arabic-cairo truncate">
+                                  {opt.ar} · {opt.en}
+                                </span>
+                              </span>
+                              <span
+                                className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                                  isSelected
+                                    ? opt.id === 'needs_review'
+                                      ? 'text-[#1F2718]'
+                                      : 'text-[#FEF08A]'
+                                    : 'text-[#5A6552]'
+                                }`}
+                              >
+                                {opt.count}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sort Dropdown */}
+                  <VocabSortDropdown
+                    value={sortBy}
+                    onChange={setSortBy}
+                    onBeforeOpen={() => {
+                      setStatusDropdownOpen(false);
+                      setAdvancedFiltersOpen(false);
+                    }}
+                  />
+
+                  {/* Anchored Advanced Filters Dropdown (25-pt Unlockable) */}
+                  <div className="relative" ref={advancedFiltersRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusDropdownOpen(false);
+                        if (!isAdvancedFilterUnlocked) {
+                          handleUnlockAdvancedFilter();
+                          return;
+                        }
+                        setAdvancedUnlockFeedback(null);
+                        setAdvancedFiltersOpen((prev) => !prev);
+                      }}
+                      aria-expanded={isAdvancedFilterUnlocked ? advancedFiltersOpen : false}
+                      aria-controls={
+                        isAdvancedFilterUnlocked ? 'vocab-advanced-filters-panel' : undefined
+                      }
+                      title={
+                        isAdvancedFilterUnlocked
+                          ? 'تصفية متقدمة · Advanced Filters (Tags, Level & Difficulty)'
+                          : `فتح التصفية المتقدمة مقابل ${advancedFilterPrice} نقطة · Unlock Advanced Filters (${advancedFilterPrice} pts)`
+                      }
+                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap cursor-pointer ${
+                        isAdvancedFilterUnlocked &&
+                        (advancedFiltersOpen || advancedActiveFilterCount > 0)
                           ? 'border-[#3B4D2B] bg-[#2D3B22] text-white hover:bg-[#3B4D2B]'
-                          : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
+                          : !isAdvancedFilterUnlocked
+                            ? 'border-[#E5CE8F] bg-[#FFFDF7] text-[#1F2718] hover:border-[#D4A338] hover:bg-[#FBF3DC]/60'
+                            : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
                       }`}
                     >
                       <SlidersHorizontal
                         className={`h-3.5 w-3.5 shrink-0 ${
-                          advancedFiltersOpen || advancedActiveFilterCount > 0
+                          isAdvancedFilterUnlocked &&
+                          (advancedFiltersOpen || advancedActiveFilterCount > 0)
                             ? 'text-[#FACC15]'
                             : 'text-[#9A6F14]'
                         }`}
                         aria-hidden="true"
                       />
                       <span className="font-arabic-cairo">تصفية متقدمة · Advanced</span>
-                      {advancedActiveFilterCount > 0 && (
-                        <span className="rounded-full bg-[#FACC15] px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#1F2718]">
-                          {advancedActiveFilterCount}
+                      {!isAdvancedFilterUnlocked ? (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-[#E5CE8F] bg-[#FBF3DC] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums text-[#7A5B10]">
+                          <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                          <span>{advancedFilterPrice} · Unlock</span>
                         </span>
+                      ) : (
+                        <>
+                          {advancedActiveFilterCount > 0 && (
+                            <span className="rounded-full bg-[#FACC15] px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#1F2718]">
+                              {advancedActiveFilterCount}
+                            </span>
+                          )}
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 transition-transform ${
+                              advancedFiltersOpen ? 'rotate-180' : ''
+                            } ${
+                              advancedFiltersOpen || advancedActiveFilterCount > 0
+                                ? 'text-[#FEF08A]'
+                                : 'text-[#5A6552]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </>
                       )}
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform ${
-                          advancedFiltersOpen ? 'rotate-180' : ''
-                        } ${
-                          advancedFiltersOpen || advancedActiveFilterCount > 0
-                            ? 'text-[#FEF08A]'
-                            : 'text-[#5A6552]'
-                        }`}
-                        aria-hidden="true"
-                      />
                     </button>
 
-                    {/* View Mode Switcher: List | Grid | Focus */}
-                    <div
-                      role="group"
-                      aria-label="Vocabulary card layout view mode"
-                      className="inline-flex max-w-full min-h-[38px] flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/90 p-1 shadow-2xs"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleSelectViewMode('list')}
-                        aria-pressed={viewMode === 'list'}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                          viewMode === 'list'
-                            ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs ring-1 ring-[#D4A338]/40'
-                            : 'text-[#5A6552] hover:bg-white/60 hover:text-[#1F2718]'
-                        }`}
+                    {isAdvancedFilterUnlocked && advancedFiltersOpen && (
+                      <div
+                        id="vocab-advanced-filters-panel"
+                        className="animate-popover-in absolute left-0 sm:right-0 sm:left-auto top-11 z-40 w-[min(92vw,30rem)] max-h-[75dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-3.5 shadow-xl space-y-3"
                       >
-                        <List className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span className="font-arabic-cairo">قائمة · List</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectViewMode('grid')}
-                        aria-pressed={viewMode === 'grid'}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                          viewMode === 'grid'
-                            ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs ring-1 ring-[#D4A338]/40'
-                            : 'text-[#5A6552] hover:bg-white/60 hover:text-[#1F2718]'
-                        }`}
-                      >
-                        <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span className="font-arabic-cairo">شبكة · Grid</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectViewMode('focus')}
-                        aria-pressed={viewMode === 'focus'}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                          viewMode === 'focus'
-                            ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs ring-1 ring-[#D4A338]/40'
-                            : 'text-[#5A6552] hover:bg-white/60 hover:text-[#1F2718]'
-                        }`}
-                      >
-                        <SquareStack className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span className="font-arabic-cairo">تركيز · Focus</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Collapsible Advanced Filters Drawer: Tags, Level & SRS Difficulty */}
-                {advancedFiltersOpen && (
-                  <div
-                    id="vocab-advanced-filters-panel"
-                    className="animate-fade-slide-down rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-3.5 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#2D3B22] flex items-center gap-1.5">
-                        <SlidersHorizontal className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                        <span className="font-arabic-cairo">خيارات التصفية المتقدمة</span>
-                        <span className="text-[#5A6552] font-normal">
-                          · Tags, Level &amp; Difficulty
-                        </span>
-                      </span>
-
-                      {advancedActiveFilterCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleClearAdvancedFilters}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#E5CE8F] bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-bold text-[#6B4E0C] hover:bg-[#F7E8BD] cursor-pointer"
-                        >
-                          <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                          <span className="font-arabic-cairo">مسح · Clear</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                      {/* 1. Tags Filter */}
-                      <div className="space-y-1.5">
-                        <p className="text-[11px] font-bold text-[#5A6552]">
-                          <span className="font-arabic-cairo text-[#2D3B22]">التصنيفات</span> · Tags
-                        </p>
-                        <div className="relative" ref={tagFilterMenuRef}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTagFilterMenuOpen((prev) => !prev);
-                            }}
-                            aria-expanded={tagFilterMenuOpen}
-                            aria-haspopup="listbox"
-                            aria-label="Filter by Tags"
-                            className={`flex w-full min-h-[38px] items-center justify-between gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-2xs transition-colors cursor-pointer ${
-                              selectedTagFilter !== 'all'
-                                ? 'border-[#3B4D2B] bg-[#2D3B22] text-white hover:bg-[#3B4D2B]'
-                                : 'border-[#DCE5D3] bg-white text-[#1F2718] hover:bg-[#EEF2E9]'
-                            }`}
-                          >
-                            <span className="flex items-center gap-1.5 min-w-0">
-                              <Tag
-                                className={`h-3.5 w-3.5 shrink-0 ${
-                                  selectedTagFilter !== 'all' ? 'text-[#FACC15]' : 'text-[#9A6F14]'
-                                }`}
-                                aria-hidden="true"
-                              />
-                              <span className="truncate">
-                                {selectedTagFilter === 'all'
-                                  ? 'كل التصنيفات · All Tags'
-                                  : selectedTagFilter === '__untagged__'
-                                    ? 'بدون وسم · Untagged'
-                                    : selectedTagFilter}
-                              </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#2D3B22] flex items-center gap-1.5">
+                            <SlidersHorizontal className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                            <span className="font-arabic-cairo">خيارات التصفية المتقدمة</span>
+                            <span className="text-[#5A6552] font-normal">
+                              · Tags, Level &amp; Difficulty
                             </span>
-                            <ChevronDown
-                              className={`h-3.5 w-3.5 shrink-0 transition-transform ${
-                                tagFilterMenuOpen ? 'rotate-180' : ''
-                              } ${selectedTagFilter !== 'all' ? 'text-[#FEF08A]' : 'text-[#5A6552]'}`}
-                              aria-hidden="true"
-                            />
-                          </button>
+                          </span>
 
-                          {tagFilterMenuOpen && (
+                          {advancedActiveFilterCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleClearAdvancedFilters}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#E5CE8F] bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-bold text-[#6B4E0C] hover:bg-[#F7E8BD] cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                              <span className="font-arabic-cairo">مسح · Clear</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-3">
+                          {/* 1. Direct Clickable Tags Filter Chips */}
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-[11px] font-bold text-[#5A6552] flex items-center gap-1.5">
+                                <Tag className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
+                                <span className="font-arabic-cairo text-[#2D3B22]">التصنيفات</span>
+                                <span>· Tags</span>
+                                {deckTags.length > 0 && (
+                                  <span className="font-mono text-[10px] font-semibold text-[#6B7861] tabular-nums">
+                                    ({deckTags.length})
+                                  </span>
+                                )}
+                              </p>
+                              {selectedTagFilter !== 'all' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedTagFilter('all')}
+                                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-[#9A6F14] hover:bg-[#FBF3DC] cursor-pointer"
+                                >
+                                  <X className="h-3 w-3" aria-hidden="true" />
+                                  <span>مسح الوسم · Clear Tag</span>
+                                </button>
+                              )}
+                            </div>
+
                             <div
                               role="listbox"
                               aria-label="Filter by Tags"
-                              className="animate-popover-in absolute left-0 top-11 z-30 w-full min-w-[230px] rounded-2xl border border-[#DCE5D3] bg-white p-2 shadow-xl space-y-1 max-h-72 overflow-y-auto overscroll-contain"
+                              className="flex flex-wrap items-center gap-1.5 max-h-36 overflow-y-auto overscroll-contain rounded-xl border border-[#DCE5D3] bg-white p-2"
                             >
-                              <div className="flex items-center justify-between px-2.5 py-1">
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A6552]">
-                                  التصنيفات · Tags
-                                </span>
-                                {selectedTagFilter !== 'all' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedTagFilter('all');
-                                      setTagFilterMenuOpen(false);
-                                    }}
-                                    className="text-[11px] font-semibold text-[#9A6F14] hover:underline cursor-pointer"
-                                  >
-                                    مسح · Clear
-                                  </button>
-                                )}
-                              </div>
-
                               <button
                                 type="button"
                                 role="option"
                                 aria-selected={selectedTagFilter === 'all'}
-                                onClick={() => {
-                                  setSelectedTagFilter('all');
-                                  setTagFilterMenuOpen(false);
-                                }}
-                                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                onClick={() => setSelectedTagFilter('all')}
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                                   selectedTagFilter === 'all'
-                                    ? 'bg-[#2D3B22] text-white'
-                                    : 'text-[#1F2718] hover:bg-[#EEF2E9]'
+                                    ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                                    : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#1F2718] hover:bg-[#EEF2E9]'
                                 }`}
                               >
-                                <span className="flex items-center gap-2">
-                                  <Check
-                                    className={`h-3.5 w-3.5 ${
-                                      selectedTagFilter === 'all' ? 'text-[#FACC15]' : 'opacity-0'
-                                    }`}
-                                    aria-hidden="true"
-                                  />
-                                  <span>كل التصنيفات · All</span>
-                                </span>
-                                <span
-                                  className={`font-mono text-[11px] ${
-                                    selectedTagFilter === 'all' ? 'text-[#FEF08A]' : 'text-[#5A6552]'
-                                  }`}
-                                >
+                                <span>كل التصنيفات · All</span>
+                                <span className="font-mono text-[10px] opacity-85 tabular-nums">
                                   {cards.length}
                                 </span>
                               </button>
@@ -1530,235 +1663,215 @@ export function VocabularyView({
                                   type="button"
                                   role="option"
                                   aria-selected={selectedTagFilter === '__untagged__'}
-                                  onClick={() => {
-                                    setSelectedTagFilter('__untagged__');
-                                    setTagFilterMenuOpen(false);
-                                  }}
-                                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                  onClick={() =>
+                                    setSelectedTagFilter((prev) =>
+                                      prev === '__untagged__' ? 'all' : '__untagged__'
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                                     selectedTagFilter === '__untagged__'
-                                      ? 'bg-[#2D3B22] text-white'
-                                      : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
+                                      ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                                      : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
                                   }`}
                                 >
-                                  <span className="flex items-center gap-2">
-                                    <Check
-                                      className={`h-3.5 w-3.5 ${
-                                        selectedTagFilter === '__untagged__'
-                                          ? 'text-[#FACC15]'
-                                          : 'opacity-0'
-                                      }`}
-                                      aria-hidden="true"
-                                    />
-                                    <span>بدون وسم · Untagged</span>
-                                  </span>
-                                  <span
-                                    className={`font-mono text-[11px] ${
-                                      selectedTagFilter === '__untagged__'
-                                        ? 'text-[#FEF08A]'
-                                        : 'text-[#5A6552]'
-                                    }`}
-                                  >
+                                  <span>بدون وسم · Untagged</span>
+                                  <span className="font-mono text-[10px] opacity-85 tabular-nums">
                                     {untaggedCount}
                                   </span>
                                 </button>
                               )}
 
                               {deckTags.length > 0 ? (
-                                <div className="border-t border-[#EEF2E9] pt-1 space-y-0.5">
-                                  {deckTags.map(({ tag, count }) => {
-                                    const isSelected =
-                                      selectedTagFilter.toLowerCase() === tag.toLowerCase();
-                                    return (
-                                      <button
-                                        key={tag}
-                                        type="button"
-                                        role="option"
-                                        aria-selected={isSelected}
-                                        onClick={() => {
-                                          setSelectedTagFilter(tag);
-                                          setTagFilterMenuOpen(false);
-                                        }}
-                                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                                          isSelected
-                                            ? 'bg-[#2D3B22] text-white'
-                                            : 'text-[#1F2718] hover:bg-[#EEF2E9]'
+                                deckTags.map(({ tag, count }) => {
+                                  const isSelected =
+                                    selectedTagFilter.toLowerCase() === tag.toLowerCase();
+                                  return (
+                                    <button
+                                      key={tag}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={isSelected}
+                                      onClick={() =>
+                                        setSelectedTagFilter((prev) =>
+                                          prev.toLowerCase() === tag.toLowerCase() ? 'all' : tag
+                                        )
+                                      }
+                                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                        isSelected
+                                          ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                                          : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#1F2718] hover:border-[#2D3B22] hover:bg-[#EEF2E9]'
+                                      }`}
+                                    >
+                                      <Tag
+                                        className={`h-3 w-3 shrink-0 ${
+                                          isSelected ? 'text-[#FACC15]' : 'text-[#9A6F14]'
                                         }`}
-                                      >
-                                        <span className="flex items-center gap-2 min-w-0">
-                                          <Check
-                                            className={`h-3.5 w-3.5 shrink-0 ${
-                                              isSelected ? 'text-[#FACC15]' : 'opacity-0'
-                                            }`}
-                                            aria-hidden="true"
-                                          />
-                                          <Tag
-                                            className={`h-3 w-3 shrink-0 ${
-                                              isSelected ? 'text-[#FACC15]' : 'text-[#9A6F14]'
-                                            }`}
-                                            aria-hidden="true"
-                                          />
-                                          <span className="truncate">{tag}</span>
-                                        </span>
-                                        <span
-                                          className={`font-mono text-[11px] shrink-0 ${
-                                            isSelected ? 'text-[#FEF08A]' : 'text-[#5A6552]'
-                                          }`}
-                                        >
-                                          {count}
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
+                                        aria-hidden="true"
+                                      />
+                                      <span>{tag}</span>
+                                      <span className="font-mono text-[10px] opacity-85 tabular-nums">
+                                        {count}
+                                      </span>
+                                    </button>
+                                  );
+                                })
                               ) : (
-                                <p className="border-t border-[#EEF2E9] px-3 py-2 text-[11px] text-[#5A6552] leading-relaxed">
-                                  No custom tags yet. Tap <span className="font-semibold">+ Tag</span>{' '}
-                                  on any card to organize by topic.
-                                </p>
+                                <span className="px-1.5 py-0.5 text-[11px] text-[#5A6552]">
+                                  لا توجد تصنيفات بعد — أضف وسماً عند إنشاء بطاقة أو اضغط <strong className="text-[#2D3B22]">+ Tag</strong> على أي كلمة.
+                                </span>
                               )}
                             </div>
-                          )}
+                          </div>
+
+                          {/* 2. Proficiency Level Filter */}
+                          <div className="space-y-1.5">
+                            <p className="text-[11px] font-bold text-[#5A6552]">
+                              <span className="font-arabic-cairo text-[#2D3B22]">المستوى</span> · Level
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1">
+                              {(
+                                [
+                                  { id: 'all', label: 'الكل · All', count: cards.length },
+                                  { id: 'beginner', label: 'مبتدئ · Beg', count: levelCounts.beginner },
+                                  {
+                                    id: 'intermediate',
+                                    label: 'متوسط · Int',
+                                    count: levelCounts.intermediate,
+                                  },
+                                  { id: 'advanced', label: 'متقدم · Adv', count: levelCounts.advanced },
+                                ] as const
+                              ).map((lvl) => (
+                                <button
+                                  key={lvl.id}
+                                  type="button"
+                                  onClick={() => setLevelFilter(lvl.id)}
+                                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                    levelFilter === lvl.id
+                                      ? 'bg-[#2D3B22] text-[#FEF08A]'
+                                      : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
+                                  }`}
+                                >
+                                  <span className="font-arabic-cairo">{lvl.label}</span>{' '}
+                                  <span className="font-mono text-[10px] opacity-80">({lvl.count})</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* 3. SRS Difficulty Rating Filter */}
+                          <div className="space-y-1.5">
+                            <p className="text-[11px] font-bold text-[#5A6552]">
+                              <span className="font-arabic-cairo text-[#2D3B22]">تقييم الصعوبة</span> ·
+                              Difficulty
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFilter((prev) => (prev === 'hard' ? 'all' : 'hard'))
+                                }
+                                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                  filter === 'hard'
+                                    ? 'bg-[#C2410C] text-white'
+                                    : 'text-[#5A6552] hover:bg-[#FEF2E8] hover:text-[#9A3412]'
+                                }`}
+                              >
+                                <Flame
+                                  className={`h-3 w-3 ${
+                                    filter === 'hard' ? 'text-white' : 'text-[#C2410C]'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span className="font-arabic-cairo">صعب · Hard ({hardCount})</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFilter((prev) => (prev === 'medium' ? 'all' : 'medium'))
+                                }
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                  filter === 'medium'
+                                    ? 'bg-[#D4A338] text-[#1F2718]'
+                                    : 'text-[#5A6552] hover:bg-[#FBF3DC] hover:text-[#1F2718]'
+                                }`}
+                              >
+                                <span className="font-arabic-cairo">متوسط · Med ({mediumCount})</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFilter((prev) => (prev === 'easy' ? 'all' : 'easy'))
+                                }
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                  filter === 'easy'
+                                    ? 'bg-[#2D3B22] text-[#FACC15]'
+                                    : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#2D3B22]'
+                                }`}
+                              >
+                                <span className="font-arabic-cairo">سهل · Easy ({easyCount})</span>
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       </div>
-
-                      {/* 2. Proficiency Level Filter */}
-                      <div className="space-y-1.5">
-                        <p className="text-[11px] font-bold text-[#5A6552]">
-                          <span className="font-arabic-cairo text-[#2D3B22]">المستوى</span> · Level
-                        </p>
-                        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1">
-                          {(
-                            [
-                              { id: 'all', label: 'الكل · All', count: cards.length },
-                              { id: 'beginner', label: 'مبتدئ · Beg', count: levelCounts.beginner },
-                              {
-                                id: 'intermediate',
-                                label: 'متوسط · Int',
-                                count: levelCounts.intermediate,
-                              },
-                              { id: 'advanced', label: 'متقدم · Adv', count: levelCounts.advanced },
-                            ] as const
-                          ).map((lvl) => (
-                            <button
-                              key={lvl.id}
-                              type="button"
-                              onClick={() => setLevelFilter(lvl.id)}
-                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                                levelFilter === lvl.id
-                                  ? 'bg-[#2D3B22] text-[#FEF08A]'
-                                  : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
-                              }`}
-                            >
-                              <span className="font-arabic-cairo">{lvl.label}</span>{' '}
-                              <span className="font-mono text-[10px] opacity-80">({lvl.count})</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* 3. SRS Difficulty Rating Filter */}
-                      <div className="space-y-1.5">
-                        <p className="text-[11px] font-bold text-[#5A6552]">
-                          <span className="font-arabic-cairo text-[#2D3B22]">تقييم الصعوبة</span> ·
-                          Difficulty
-                        </p>
-                        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFilter((prev) => (prev === 'hard' ? 'all' : 'hard'))
-                            }
-                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                              filter === 'hard'
-                                ? 'bg-[#C2410C] text-white'
-                                : 'text-[#5A6552] hover:bg-[#FEF2E8] hover:text-[#9A3412]'
-                            }`}
-                          >
-                            <Flame
-                              className={`h-3 w-3 ${
-                                filter === 'hard' ? 'text-white' : 'text-[#C2410C]'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <span className="font-arabic-cairo">صعب · Hard ({hardCount})</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFilter((prev) => (prev === 'medium' ? 'all' : 'medium'))
-                            }
-                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                              filter === 'medium'
-                                ? 'bg-[#D4A338] text-[#1F2718]'
-                                : 'text-[#5A6552] hover:bg-[#FBF3DC] hover:text-[#1F2718]'
-                            }`}
-                          >
-                            <span className="font-arabic-cairo">متوسط · Med ({mediumCount})</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFilter((prev) => (prev === 'easy' ? 'all' : 'easy'))
-                            }
-                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                              filter === 'easy'
-                                ? 'bg-[#2D3B22] text-[#FACC15]'
-                                : 'text-[#5A6552] hover:bg-[#EEF2E9] hover:text-[#2D3B22]'
-                            }`}
-                          >
-                            <span className="font-arabic-cairo">سهل · Easy ({easyCount})</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Row 2: Core Status Chips + Select All + Result Summary + Reset Filters Button */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF2E9] pt-2.5">
-                  <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] p-1 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => setFilter('all')}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        filter === 'all'
-                          ? 'bg-[#2D3B22] text-white'
-                          : 'text-[#5A6552] hover:text-[#1F2718]'
-                      }`}
-                    >
-                      <span className="font-arabic-cairo">الكل · All ({cards.length})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilter('needs_review')}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        filter === 'needs_review'
-                          ? 'bg-[#D4A338] text-[#1F2718]'
-                          : 'text-[#5A6552] hover:text-[#1F2718]'
-                      }`}
-                    >
-                      <span className="font-arabic-cairo">مراجعة · Needs Review ({reviewCount})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilter('learned')}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        filter === 'learned'
-                          ? 'bg-[#2D3B22] text-white'
-                          : 'text-[#5A6552] hover:text-[#1F2718]'
-                      }`}
-                    >
-                      <span className="font-arabic-cairo">متعلّمة · Learned ({learnedCount})</span>
-                    </button>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 sm:ml-auto">
+                  {/* View Mode Switcher: List | Grid | Focus */}
+                  <div
+                    role="group"
+                    aria-label="Vocabulary card layout view mode"
+                    className="inline-flex max-w-full min-h-[38px] flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9]/90 p-1 shadow-2xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectViewMode('list')}
+                      aria-pressed={viewMode === 'list'}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                        viewMode === 'list'
+                          ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs ring-1 ring-[#D4A338]/40'
+                          : 'text-[#5A6552] hover:bg-white/60 hover:text-[#1F2718]'
+                      }`}
+                    >
+                      <List className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="font-arabic-cairo">قائمة · List</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectViewMode('grid')}
+                      aria-pressed={viewMode === 'grid'}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                        viewMode === 'grid'
+                          ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs ring-1 ring-[#D4A338]/40'
+                          : 'text-[#5A6552] hover:bg-white/60 hover:text-[#1F2718]'
+                      }`}
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="font-arabic-cairo">شبكة · Grid</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectViewMode('focus')}
+                      aria-pressed={viewMode === 'focus'}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                        viewMode === 'focus'
+                          ? 'bg-[#2D3B22] text-[#FEF08A] shadow-xs ring-1 ring-[#D4A338]/40'
+                          : 'text-[#5A6552] hover:bg-white/60 hover:text-[#1F2718]'
+                      }`}
+                    >
+                      <SquareStack className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="font-arabic-cairo">تركيز · Focus</span>
+                    </button>
+                  </div>
+
+                  {/* Compact Inline Selection + Count + Reset */}
+                  <div className="flex flex-wrap items-center gap-2 ml-auto shrink-0">
                     {filteredCards.length > 0 && (
                       <button
                         type="button"
                         onClick={handleToggleSelectAllVisible}
                         aria-pressed={allVisibleSelected}
-                        className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                           allVisibleSelected
                             ? 'border-[#3B4D2B] bg-[#2D3B22] text-[#FEF08A]'
                             : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:bg-[#EEF2E9]'
@@ -1773,22 +1886,22 @@ export function VocabularyView({
                         <span className="font-arabic-cairo">
                           {allVisibleSelected
                             ? 'إلغاء · None'
-                            : `تحديد الكل · All (${filteredCards.length})`}
+                            : `تحديد · All (${filteredCards.length})`}
                         </span>
                       </button>
                     )}
 
-                    <span className="font-mono text-[11px] font-semibold tabular-nums text-[#5A6552]">
+                    <span className="font-mono text-[11px] font-semibold tabular-nums text-[#5A6552] whitespace-nowrap">
                       {filteredCards.length === cards.length
                         ? `${cards.length} cards`
-                        : `${filteredCards.length} / ${cards.length} shown`}
+                        : `${filteredCards.length}/${cards.length}`}
                     </span>
 
                     {hasActiveFilters && (
                       <button
                         type="button"
                         onClick={handleResetFilters}
-                        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FEF9C3]/80 px-3 py-1 text-xs font-bold text-[#2D3B22] hover:bg-[#FEF08A] transition-colors whitespace-nowrap cursor-pointer"
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#D4A338]/70 bg-[#FEF9C3]/80 px-2.5 py-1 text-xs font-bold text-[#2D3B22] hover:bg-[#FEF08A] transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <RotateCcw className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                         <span className="font-arabic-cairo">ضبط · Reset</span>
@@ -1796,6 +1909,56 @@ export function VocabularyView({
                     )}
                   </div>
                 </div>
+
+                {advancedUnlockFeedback && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                      advancedUnlockFeedback.ok
+                        ? 'border-[#CFE0C3] bg-[#EEF2E9] text-[#2D3B22] font-semibold'
+                        : 'border-[#E8B948] bg-[#FBF3DC] text-[#7A540E] font-medium'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      {advancedUnlockFeedback.ok ? (
+                        <CheckCircle2
+                          className="h-4 w-4 shrink-0 text-[#3E522D]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Lock
+                          className="h-4 w-4 shrink-0 text-[#9A6F14]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="min-w-0">{advancedUnlockFeedback.text}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!advancedUnlockFeedback.ok && onOpenDailyMissions && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdvancedUnlockFeedback(null);
+                            onOpenDailyMissions();
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[11px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] cursor-pointer whitespace-nowrap"
+                        >
+                          <Compass className="h-3 w-3" aria-hidden="true" />
+                          <span>Daily Missions</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setAdvancedUnlockFeedback(null)}
+                        aria-label="Dismiss notice"
+                        className="p-1 rounded-md hover:bg-black/5 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {selectedCardIds.size > 0 && (
@@ -2498,7 +2661,7 @@ export function VocabularyView({
                             {isTagPopoverOpen && (
                               <div
                                 ref={tagPopoverRef}
-                                className="animate-popover-in absolute bottom-8 left-0 z-30 w-64 max-w-[calc(100vw-2.5rem)] max-h-72 overflow-y-auto overscroll-contain rounded-2xl border border-[#DCE5D3] bg-white p-3 shadow-xl space-y-2.5"
+                                className="animate-popover-in absolute bottom-8 left-0 z-40 w-64 max-w-[calc(100vw-2.5rem)] max-h-72 overflow-y-auto overscroll-contain rounded-2xl border border-[#DCE5D3] bg-white p-3 shadow-xl space-y-2.5"
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[11px] font-bold text-[#2D3B22] flex items-center gap-1">
@@ -3356,6 +3519,9 @@ export function VocabularyView({
           onUpdateStatus={onUpdateStatus}
           onRateSrs={onRateSrs}
           onEditCard={onEditCard ? (c) => setEditingCard(c) : undefined}
+          ownedRewardIds={ownedRewardIds}
+          onUnlockFeatureInPlace={onUnlockFeatureInPlace}
+          onOpenDailyMissions={onOpenDailyMissions}
           onClose={() => setPracticingCardId(null)}
         />
       )}

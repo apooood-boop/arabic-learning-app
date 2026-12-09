@@ -8,18 +8,23 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Coins,
+  Compass,
   Ear,
   Eye,
   EyeOff,
+  Gauge,
   Headphones,
   HelpCircle,
   Loader2,
+  Lock,
   MessageCircle,
   Mic,
   NotebookPen,
   PenLine,
   Play,
   RefreshCw,
+  Repeat,
   RotateCcw,
   Sparkles,
   Square,
@@ -28,6 +33,19 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  REWARD_AUDIO_AUTO_LOOP_ID,
+  REWARD_AUDIO_DICTATION_SENTENCE_ID,
+  REWARD_AUDIO_DRILL_SENTENCES_ID,
+  REWARD_AUDIO_EXTRA_PACK_ID,
+  REWARD_AUDIO_GEN_MORE_SENTENCES_ID,
+  REWARD_AUDIO_NATURAL_PHRASING_ID,
+  REWARD_AUDIO_PAIRS_TEST_ME_ID,
+  REWARD_AUDIO_REPEAT_SENTENCES_ID,
+  REWARD_AUDIO_SENTENCE_EVAL_ID,
+  REWARD_AUDIO_SLOW_SPEED_ID,
+  REWARDS_SHOP_CATALOG,
+} from '../data/rewardsCatalog';
 import {
   DICTATION_ITEMS,
   DictationTargetItem,
@@ -46,6 +64,7 @@ import {
   Lesson,
   NoteContextTag,
   ProficiencyLevel,
+  RewardShopItem,
   VocabCard,
 } from '../types/arabic';
 import {
@@ -120,6 +139,15 @@ function isSameListeningSubState(
   );
 }
 
+function getLocalDayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function getStudioItemPrice(itemId: string, fallback: number): number {
+  return REWARDS_SHOP_CATALOG.find((item) => item.id === itemId)?.price ?? fallback;
+}
+
 interface ListeningPronunciationViewProps {
   cards: VocabCard[];
   lessons?: Lesson[];
@@ -130,6 +158,21 @@ interface ListeningPronunciationViewProps {
   onPersistedStateChange?: (next: ListeningSubState) => void;
   notesCount?: number;
   onOpenNotes?: (context?: NoteContextTag) => void;
+  ownedRewardIds?: string[];
+  rewardBalance?: number;
+  onUnlockFeatureInPlace?: (itemId: string) => {
+    ok: boolean;
+    missingPoints?: number;
+    item?: RewardShopItem;
+    message?: string;
+  };
+  onOpenDailyMissions?: () => void;
+  onAwardAudioPoints?: (params: {
+    attemptKey: string;
+    labelAr: string;
+    labelEn: string;
+    scorePercent?: number;
+  }) => number;
 }
 
 const MODE_TABS: Array<{
@@ -205,16 +248,30 @@ export function ListeningPronunciationView({
   onPersistedStateChange,
   notesCount = 0,
   onOpenNotes,
+  ownedRewardIds = [],
+  onUnlockFeatureInPlace,
+  onOpenDailyMissions,
+  onAwardAudioPoints,
 }: ListeningPronunciationViewProps) {
+  const initialOwnedSet = new Set(ownedRewardIds);
   const resolveValidListeningState = (
     raw?: Partial<ListeningSubState>
   ): Required<ListeningSubState> => {
     const clean = sanitizeListeningSubState(raw).state;
     return {
       activeMode: clean.activeMode,
-      drillSubTab: clean.drillSubTab,
-      repeatSource: clean.repeatSource,
-      dictationKind: clean.dictationKind,
+      drillSubTab:
+        clean.drillSubTab === 'sentence_reading' && !initialOwnedSet.has(REWARD_AUDIO_SENTENCE_EVAL_ID)
+          ? 'listen_choose'
+          : clean.drillSubTab,
+      repeatSource:
+        clean.repeatSource === 'sentences' && !initialOwnedSet.has(REWARD_AUDIO_REPEAT_SENTENCES_ID)
+          ? 'words'
+          : clean.repeatSource,
+      dictationKind:
+        clean.dictationKind === 'sentence' && !initialOwnedSet.has(REWARD_AUDIO_DICTATION_SENTENCE_ID)
+          ? 'word'
+          : clean.dictationKind,
       pairsLevelScope: clean.pairsLevelScope,
       practiceLevel: clean.practiceLevel ?? selectedLevel,
     };
@@ -233,6 +290,104 @@ export function ListeningPronunciationView({
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [generatingMoreFor, setGeneratingMoreFor] = useState<string | null>(null);
   const [genNotice, setGenNotice] = useState<string | null>(null);
+  const [autoLoopEnabled, setAutoLoopEnabled] = useState(false);
+  const studioUnlockNoticeRef = useRef<HTMLDivElement>(null);
+  const [studioUnlockNotice, setStudioUnlockNotice] = useState<{
+    ok: boolean;
+    text: string;
+    missingPoints?: number;
+  } | null>(null);
+  const [audioPointsBadge, setAudioPointsBadge] = useState<{
+    points: number;
+    labelEn: string;
+  } | null>(null);
+
+  const ownedRewardSet = useMemo(() => new Set(ownedRewardIds), [ownedRewardIds]);
+  const hasNaturalPhrasing = ownedRewardSet.has(REWARD_AUDIO_NATURAL_PHRASING_ID);
+  const hasSlowSpeed = ownedRewardSet.has(REWARD_AUDIO_SLOW_SPEED_ID);
+  const hasAutoLoop = ownedRewardSet.has(REWARD_AUDIO_AUTO_LOOP_ID);
+  const hasExtraPack = ownedRewardSet.has(REWARD_AUDIO_EXTRA_PACK_ID);
+  const hasDrillSentences = ownedRewardSet.has(REWARD_AUDIO_DRILL_SENTENCES_ID);
+  const hasSentenceEval = ownedRewardSet.has(REWARD_AUDIO_SENTENCE_EVAL_ID);
+  const hasPairsTestMe = ownedRewardSet.has(REWARD_AUDIO_PAIRS_TEST_ME_ID);
+  const hasDictationSentence = ownedRewardSet.has(REWARD_AUDIO_DICTATION_SENTENCE_ID);
+  const hasGenMoreSentences = ownedRewardSet.has(REWARD_AUDIO_GEN_MORE_SENTENCES_ID);
+  const hasRepeatSentences = ownedRewardSet.has(REWARD_AUDIO_REPEAT_SENTENCES_ID);
+
+  const naturalPhrasingPrice = getStudioItemPrice(REWARD_AUDIO_NATURAL_PHRASING_ID, 90);
+  const slowSpeedPrice = getStudioItemPrice(REWARD_AUDIO_SLOW_SPEED_ID, 70);
+  const autoLoopPrice = getStudioItemPrice(REWARD_AUDIO_AUTO_LOOP_ID, 60);
+  const extraPackPrice = getStudioItemPrice(REWARD_AUDIO_EXTRA_PACK_ID, 85);
+  const drillSentencesPrice = getStudioItemPrice(REWARD_AUDIO_DRILL_SENTENCES_ID, 35);
+  const sentenceEvalPrice = getStudioItemPrice(REWARD_AUDIO_SENTENCE_EVAL_ID, 45);
+  const pairsTestMePrice = getStudioItemPrice(REWARD_AUDIO_PAIRS_TEST_ME_ID, 30);
+  const dictationSentencePrice = getStudioItemPrice(REWARD_AUDIO_DICTATION_SENTENCE_ID, 35);
+  const genMoreSentencesPrice = getStudioItemPrice(REWARD_AUDIO_GEN_MORE_SENTENCES_ID, 30);
+  const repeatSentencesPrice = getStudioItemPrice(REWARD_AUDIO_REPEAT_SENTENCES_ID, 40);
+
+  const handleAttemptUnlock = (itemId: string, onUnlocked?: () => void) => {
+    if (!onUnlockFeatureInPlace) return;
+    const res = onUnlockFeatureInPlace(itemId);
+    if (res.ok) {
+      setStudioUnlockNotice({
+        ok: true,
+        text:
+          res.message ||
+          `تم فتح "${res.item?.titleAr ?? ''}" وتفعيله! · Unlocked ${res.item?.titleEn ?? ''}`,
+      });
+      onUnlocked?.();
+    } else {
+      const missing = Math.max(1, res.missingPoints ?? 1);
+      setStudioUnlockNotice({
+        ok: false,
+        missingPoints: missing,
+        text: `You need ${missing} more points — تحتاج ${missing} نقطة إضافية لفتح هذه الميزة.`,
+      });
+      window.setTimeout(() => {
+        studioUnlockNoticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 40);
+    }
+  };
+
+  const awardStudioPracticePoints = (params: {
+    attemptKey: string;
+    labelAr: string;
+    labelEn: string;
+    scorePercent?: number;
+  }) => {
+    if (!onAwardAudioPoints) return;
+    const pts = onAwardAudioPoints(params);
+    if (pts > 0) {
+      setAudioPointsBadge({ points: pts, labelEn: params.labelEn });
+    }
+  };
+
+  useEffect(() => {
+    if (!audioPointsBadge) return;
+    const timer = window.setTimeout(() => setAudioPointsBadge(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [audioPointsBadge]);
+
+  useEffect(() => {
+    if (!hasAutoLoop && autoLoopEnabled) {
+      setAutoLoopEnabled(false);
+    }
+  }, [hasAutoLoop, autoLoopEnabled]);
+
+  useEffect(() => {
+    if (!hasSentenceEval) {
+      setDrillSubTab((prev) => (prev === 'sentence_reading' ? 'listen_choose' : prev));
+    }
+    if (!hasRepeatSentences) {
+      setRepeatSource((prev) => (prev === 'sentences' ? 'words' : prev));
+    }
+    if (!hasDictationSentence) {
+      setDictationKind((prev) => (prev === 'sentence' ? 'word' : prev));
+    }
+    if (!hasDrillSentences) {
+      setLcKind((prev) => (prev === 'sentences' ? 'words' : prev));
+    }
+  }, [hasSentenceEval, hasRepeatSentences, hasDictationSentence, hasDrillSentences]);
 
   // Saved pronunciation recordings & A/B comparison playback
   const audioRecorder = useAudioRecorder();
@@ -254,6 +409,8 @@ export function ListeningPronunciationView({
   const userAudioUrlRef = useRef<string | null>(null);
   const compareSessionRef = useRef<number>(0);
   const compareTimerRef = useRef<number | null>(null);
+  const loopSessionRef = useRef<number>(0);
+  const loopTimerRef = useRef<number | null>(null);
   const prevSelectedLevelPropRef = useRef<ProficiencyLevel>(selectedLevel);
   const lastEmittedSubStateRef = useRef<Required<ListeningSubState>>(initialListeningRef.current);
   const activeCaptureTargetRef = useRef<{
@@ -264,12 +421,24 @@ export function ListeningPronunciationView({
     english?: string;
   } | null>(null);
 
-  const activeRate =
+  const rawActiveRate =
     practiceLevel === 'advanced' ? advancedSpeechRate : normalizeSpeechRate(speechRate);
+  const activeRate: SpeechSpeedValue =
+    !hasSlowSpeed && rawActiveRate <= 0.75 ? 0.8 : rawActiveRate;
   const activeRateLabel = formatSpeedPercent(activeRate);
 
   const handleStudioSpeedChange = (nextRate: SpeechSpeedValue) => {
     const normalized = normalizeSpeechRate(nextRate);
+    if (normalized === 0.75 && !hasSlowSpeed) {
+      handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () => {
+        if (practiceLevel === 'advanced') {
+          setAdvancedSpeechRate(0.75);
+        } else {
+          onChangeSpeechRate?.(0.75);
+        }
+      });
+      return;
+    }
     if (practiceLevel === 'advanced') {
       setAdvancedSpeechRate(normalized);
       return;
@@ -328,9 +497,14 @@ export function ListeningPronunciationView({
 
   const stopAllAudioPlayback = () => {
     compareSessionRef.current += 1;
+    loopSessionRef.current += 1;
     if (compareTimerRef.current !== null && typeof window !== 'undefined') {
       window.clearTimeout(compareTimerRef.current);
       compareTimerRef.current = null;
+    }
+    if (loopTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(loopTimerRef.current);
+      loopTimerRef.current = null;
     }
     setCompareState(null);
     stopUserRecordingPlayback();
@@ -363,19 +537,36 @@ export function ListeningPronunciationView({
     const cleanSpeech =
       mode === 'word' ? stripFinalIrabForSpeech(textAr) : textAr;
 
-    const resolvedRate = options?.rate ?? activeRate;
-    setPlayingId(id);
-    speakArabic(cleanSpeech, {
-      rate: resolvedRate,
-      mode,
-      vocalizedText: options?.vocalizedText ?? textAr,
-      naturalPace: practiceLevel === 'advanced' && resolvedRate >= 1,
-      onEnd: () => setPlayingId((cur) => (cur === id ? null : cur)),
-      onError: (msg) => {
-        setPlayingId((cur) => (cur === id ? null : cur));
-        setAudioNotice(msg);
-      },
-    });
+    const requestedRate = options?.rate ?? activeRate;
+    const resolvedRate = !hasSlowSpeed && requestedRate <= 0.75 ? 0.8 : requestedRate;
+    const sessionToken = loopSessionRef.current;
+
+    const launchPlay = (remainingLoops: number) => {
+      if (loopSessionRef.current !== sessionToken) return;
+      setPlayingId(id);
+      speakArabic(cleanSpeech, {
+        rate: resolvedRate,
+        mode,
+        vocalizedText: options?.vocalizedText ?? textAr,
+        naturalPace: practiceLevel === 'advanced' && resolvedRate >= 1,
+        onEnd: () => {
+          if (loopSessionRef.current !== sessionToken) return;
+          if (hasAutoLoop && autoLoopEnabled && remainingLoops > 0) {
+            loopTimerRef.current = window.setTimeout(() => {
+              launchPlay(remainingLoops - 1);
+            }, 450);
+            return;
+          }
+          setPlayingId((cur) => (cur === id ? null : cur));
+        },
+        onError: (msg) => {
+          setPlayingId((cur) => (cur === id ? null : cur));
+          setAudioNotice(msg);
+        },
+      });
+    };
+
+    launchPlay(hasAutoLoop && autoLoopEnabled ? 3 : 0);
   };
 
   const playSavedUserAudio = (recording: SavedPronunciationRecording) => {
@@ -767,8 +958,12 @@ export function ListeningPronunciationView({
       const sentencesOnly = combined.filter((i) => i.kind === 'sentence');
       return sentencesOnly.length > 0 ? sentencesOnly : combined;
     }
+    if (!hasRepeatSentences) {
+      const freeWords = combined.filter((i) => i.kind === 'word' || i.fromUserVocab);
+      if (freeWords.length > 0) return freeWords;
+    }
     return combined;
-  }, [cards, lessons, practiceLevel, repeatSource, extraRepeatItems]);
+  }, [cards, lessons, practiceLevel, repeatSource, extraRepeatItems, hasRepeatSentences]);
 
   const repeatPoolRef = useRef<RepeatTargetItem[]>(repeatPool);
   repeatPoolRef.current = repeatPool;
@@ -849,6 +1044,12 @@ export function ListeningPronunciationView({
         setRepeatEval(evaluated);
         evalScore = evaluated.scorePercent;
         recordPronunciationOutcome(activeRepeatItem.id, activeRepeatItem.textAr, evalScore);
+        awardStudioPracticePoints({
+          attemptKey: `${getLocalDayKey()}:repeat:${activeRepeatItem.id}`,
+          labelAr: 'إتمام نطق · Repeat Practice',
+          labelEn: 'Repeat & Pronunciation',
+          scorePercent: evalScore,
+        });
       }
 
       const pendingTarget = activeCaptureTargetRef.current;
@@ -898,6 +1099,12 @@ export function ListeningPronunciationView({
         : undefined;
       if (typeof score === 'number') {
         recordPronunciationOutcome(activeRepeatItem.id, activeRepeatItem.textAr, score);
+        awardStudioPracticePoints({
+          attemptKey: `${getLocalDayKey()}:repeat:${activeRepeatItem.id}`,
+          labelAr: 'إتمام نطق · Repeat Practice',
+          labelEn: 'Repeat & Pronunciation',
+          scorePercent: score,
+        });
       }
       void persistCapturedRecording(pendingTarget, score, captured || undefined);
     } else if (audioRecorder.isRecordingAudio) {
@@ -1104,6 +1311,12 @@ export function ListeningPronunciationView({
     setDictationResult(res);
     setDictationReveal(true);
     recordDictationOutcome(activeDictation.id, activeDictation.textAr, res.accuracyPercent);
+    awardStudioPracticePoints({
+      attemptKey: `${getLocalDayKey()}:dictation:${activeDictation.id}`,
+      labelAr: 'إملاء ذكي · Audio Dictation',
+      labelEn: 'Audio Dictation',
+      scorePercent: res.accuracyPercent,
+    });
   };
 
   const handleNextDictation = (delta = 1) => {
@@ -1277,12 +1490,114 @@ export function ListeningPronunciationView({
   const [drillSubTab, setDrillSubTab] = useState<'listen_choose' | 'sentence_reading'>(
     initialListeningRef.current.drillSubTab
   );
+  const [lcKind, setLcKind] = useState<'words' | 'sentences'>(() =>
+    initialOwnedSet.has(REWARD_AUDIO_DRILL_SENTENCES_ID) ? 'sentences' : 'words'
+  );
   const [activeLcId, setActiveLcId] = useState<string | null>(null);
   const [lcCompletedView, setLcCompletedView] = useState(false);
   const [lcSelectedOpt, setLcSelectedOpt] = useState<number | null>(null);
   const [lcRevealAudioText, setLcRevealAudioText] = useState(false);
 
-  const lcPool = useMemo(() => {
+  const wordLcPool = useMemo<ListenChooseItem[]>(() => {
+    const wordSeeds: Array<{
+      id: string;
+      level: ProficiencyLevel;
+      textAr: string;
+      speechTextAr?: string;
+      english: string;
+      fromUserVocab?: boolean;
+      sourceLabel?: string;
+    }> = [];
+    const seen = new Set<string>();
+
+    const levelCards = cards.filter((c) => !c.level || c.level === practiceLevel);
+    const cardSource = levelCards.length >= 2 ? levelCards : cards;
+    for (const card of cardSource) {
+      const wordText = applySmartPartialTashkeel((card.wordWithTashkeel || card.word).trim());
+      const norm = stripTashkeel(wordText).trim();
+      const meaning = card.englishMeaning.trim();
+      if (!norm || !meaning || seen.has(norm)) continue;
+      seen.add(norm);
+      wordSeeds.push({
+        id: `lc-word-card-${card.id}`,
+        level: card.level ?? practiceLevel,
+        textAr: wordText,
+        speechTextAr: card.vocalizedWord || stripFinalIrabForSpeech(wordText),
+        english: meaning,
+        fromUserVocab: true,
+        sourceLabel: 'من بطاقاتك · Flashcard',
+      });
+    }
+
+    for (const item of REPEAT_PRACTICE_ITEMS) {
+      if (item.kind !== 'word' || item.level !== practiceLevel) continue;
+      const norm = stripTashkeel(item.textAr).trim();
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+      wordSeeds.push({
+        id: `lc-word-rep-${item.id}`,
+        level: item.level,
+        textAr: item.textAr,
+        speechTextAr: item.speechTextAr || stripFinalIrabForSpeech(item.textAr),
+        english: item.english,
+      });
+    }
+
+    for (const item of DICTATION_ITEMS) {
+      if (item.kind !== 'word' || item.level !== practiceLevel) continue;
+      const norm = stripTashkeel(item.textAr).trim();
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+      wordSeeds.push({
+        id: `lc-word-dict-${item.id}`,
+        level: item.level,
+        textAr: item.textAr,
+        speechTextAr: item.speechTextAr || stripFinalIrabForSpeech(item.textAr),
+        english: item.englishHint,
+      });
+    }
+
+    const fallbackMeanings = Array.from(
+      new Set([
+        ...wordSeeds.map((w) => w.english),
+        ...REPEAT_PRACTICE_ITEMS.filter((i) => i.kind === 'word').map((i) => i.english),
+        ...DICTATION_ITEMS.filter((i) => i.kind === 'word').map((i) => i.englishHint),
+      ])
+    ).filter(Boolean);
+
+    return wordSeeds.map((entry, idx) => {
+      const distractors = fallbackMeanings.filter((m) => m !== entry.english);
+      const chosenDistractors: string[] = [];
+      for (let step = 0; step < distractors.length && chosenDistractors.length < 3; step++) {
+        const pick = distractors[(idx * 3 + step) % distractors.length];
+        if (!chosenDistractors.includes(pick)) chosenDistractors.push(pick);
+      }
+      const correctSlot = idx % 4;
+      const options: Array<{ textEn: string }> = [];
+      let cursor = 0;
+      for (let slot = 0; slot < 4; slot++) {
+        options.push({
+          textEn: slot === correctSlot ? entry.english : chosenDistractors[cursor++] || 'Arabic vocabulary',
+        });
+      }
+      return {
+        id: entry.id,
+        level: entry.level,
+        audioTextAr: entry.textAr,
+        speechTextAr: entry.speechTextAr || entry.textAr,
+        promptTypeAr: 'استمع للكلمة واختر معناها الصحيح',
+        promptTypeEn: 'Listen to the Arabic word and choose its meaning',
+        options,
+        correctIndex: correctSlot,
+        explanationAr: `«${entry.textAr}» تعني: ${entry.english}`,
+        explanationEn: `«${entry.textAr}» → ${entry.english}`,
+        fromUserVocab: entry.fromUserVocab,
+        sourceLabel: entry.sourceLabel,
+      };
+    });
+  }, [cards, practiceLevel]);
+
+  const sentenceLcPool = useMemo(() => {
     const curated = LISTEN_CHOOSE_ITEMS.filter((i) => i.level === practiceLevel);
     const seenKeys = new Set(curated.map((i) => stripTashkeel(i.audioTextAr).trim()));
     const autoVocabItems = buildAutoListenChooseFromCards(cards, practiceLevel, seenKeys);
@@ -1290,6 +1605,13 @@ export function ListeningPronunciationView({
     const merged = [...curated, ...autoVocabItems, ...extraItems];
     return merged.length > 0 ? merged : LISTEN_CHOOSE_ITEMS;
   }, [cards, practiceLevel, extraListenChooseItems]);
+
+  const lcPool = useMemo(() => {
+    if (lcKind === 'words' || !hasDrillSentences) {
+      return wordLcPool.length > 0 ? wordLcPool : sentenceLcPool;
+    }
+    return sentenceLcPool;
+  }, [hasDrillSentences, lcKind, sentenceLcPool, wordLcPool]);
 
   const lcPoolRef = useRef<ListenChooseItem[]>(lcPool);
   lcPoolRef.current = lcPool;
@@ -1425,6 +1747,13 @@ export function ListeningPronunciationView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [practiceLevel]);
 
+  useEffect(() => {
+    setLcSelectedOpt(null);
+    setLcRevealAudioText(false);
+    selectDiverseLcItem({ excludeCurrent: false, allowAutoReplenish: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lcKind]);
+
   const handleResetLcSession = () => {
     stopArabicSpeech();
     setPlayingId(null);
@@ -1467,6 +1796,12 @@ export function ListeningPronunciationView({
         setSrEval(evaluated);
         evalScore = evaluated.scorePercent;
         recordPronunciationOutcome(activeSrItem.id, activeSrItem.sentenceAr, evalScore);
+        awardStudioPracticePoints({
+          attemptKey: `${getLocalDayKey()}:sentence-reading:${activeSrItem.id}`,
+          labelAr: 'قراءة الجملة · Sentence Reading',
+          labelEn: 'Sentence Reading',
+          scorePercent: evalScore,
+        });
       }
 
       const pendingTarget = activeCaptureTargetRef.current;
@@ -1519,6 +1854,12 @@ export function ListeningPronunciationView({
         : undefined;
       if (typeof score === 'number') {
         recordPronunciationOutcome(activeSrItem.id, activeSrItem.sentenceAr, score);
+        awardStudioPracticePoints({
+          attemptKey: `${getLocalDayKey()}:sentence-reading:${activeSrItem.id}`,
+          labelAr: 'قراءة الجملة · Sentence Reading',
+          labelEn: 'Sentence Reading',
+          scorePercent: score,
+        });
       }
       void persistCapturedRecording(pendingTarget, score, captured || undefined);
     } else if (audioRecorder.isRecordingAudio) {
@@ -1575,9 +1916,33 @@ export function ListeningPronunciationView({
 
   const handleGenerateMore = async (
     targetMode: 'repeat' | 'dictation' | 'pairs' | 'listen_choose' | 'sentence_reading',
-    options?: { autoReplenish?: boolean }
+    options?: { autoReplenish?: boolean; bypassSentenceGenCheck?: boolean }
   ): Promise<boolean> => {
     if (generatingMoreFor) return false;
+    const requiresSentenceGenUnlock =
+      targetMode === 'sentence_reading' ||
+      (targetMode === 'dictation' && dictationKind === 'sentence') ||
+      (targetMode === 'repeat' && repeatSource === 'sentences') ||
+      (targetMode === 'listen_choose' && lcKind === 'sentences');
+
+    if (
+      requiresSentenceGenUnlock &&
+      !hasGenMoreSentences &&
+      !options?.bypassSentenceGenCheck
+    ) {
+      if (options?.autoReplenish) {
+        if (targetMode === 'repeat') setRepeatCompletedView(true);
+        if (targetMode === 'dictation') setDictationCompletedView(true);
+        if (targetMode === 'listen_choose') setLcCompletedView(true);
+        if (targetMode === 'sentence_reading') setSrCompletedView(true);
+        return false;
+      }
+      handleAttemptUnlock(REWARD_AUDIO_GEN_MORE_SENTENCES_ID, () => {
+        void handleGenerateMore(targetMode, { ...options, bypassSentenceGenCheck: true });
+      });
+      return false;
+    }
+
     setGeneratingMoreFor(targetMode);
     if (!options?.autoReplenish) {
       setGenNotice(null);
@@ -1934,6 +2299,12 @@ export function ListeningPronunciationView({
         level: practiceLevel,
       });
       setFreeEvaluation(result);
+      awardStudioPracticePoints({
+        attemptKey: `${getLocalDayKey()}:free-speak:${stripTashkeel(result.transcriptAr).trim().slice(0, 60) || trimmed.slice(0, 60)}`,
+        labelAr: 'تقييم التحدث الحر · Free Speaking',
+        labelEn: 'Free Arabic Speaking',
+        scorePercent: result.clarityScore,
+      });
       const existingFree = savedRecordingsRef.current[freeRecordingKey];
       if (existingFree) {
         const updatedFree: SavedPronunciationRecording = {
@@ -2016,8 +2387,8 @@ export function ListeningPronunciationView({
     <div className="space-y-6">
       {/* Studio Banner */}
       <section className="rounded-3xl bg-gradient-to-br from-[#24301B] via-[#2D3B22] to-[#3B4D2B] p-6 sm:p-8 text-[#FAFBF8] shadow-xl">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-2 max-w-2xl min-w-0 flex-1">
+        <div className="flex flex-col gap-4">
+          <div className="w-full min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#FEF08A]">
               <Headphones className="h-4 w-4 text-[#FACC15]" aria-hidden="true" />
               <span>Listening &amp; Pronunciation Studio</span>
@@ -2046,7 +2417,7 @@ export function ListeningPronunciationView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex w-full flex-wrap items-center gap-2.5">
             {/* Level Selector */}
             <div
               role="group"
@@ -2212,6 +2583,170 @@ export function ListeningPronunciationView({
         </div>
       </nav>
 
+      {/* Studio Unlockable Tools Strip + Instant Point Rewards */}
+      <div className="rounded-2xl border border-[#DCE5D3] bg-white px-3.5 py-2.5 shadow-2xs space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-[#5A6552] whitespace-nowrap">
+              أدوات الاستوديو · Studio Tools:
+            </span>
+
+            {/* Auto Loop (60 pts) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!hasAutoLoop) {
+                  handleAttemptUnlock(REWARD_AUDIO_AUTO_LOOP_ID, () => setAutoLoopEnabled(true));
+                  return;
+                }
+                setAutoLoopEnabled((prev) => !prev);
+              }}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hasAutoLoop
+                  ? autoLoopEnabled
+                    ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                    : 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316] hover:border-[#2D3B22]'
+                  : 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A5710] hover:border-[#D4A338]'
+              }`}
+            >
+              {hasAutoLoop ? (
+                <Repeat className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+              )}
+              <span className="font-arabic-cairo">تكرار تلقائي · Auto Loop</span>
+              {!hasAutoLoop ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#2D3B22] px-1.5 py-0.5 text-[10px] font-bold text-[#FACC15] tabular-nums">
+                  {autoLoopPrice} · Unlock
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold uppercase opacity-90">
+                  {autoLoopEnabled ? 'ON' : 'OFF'}
+                </span>
+              )}
+            </button>
+
+            {/* Slow Speed 0.75x (70 pts) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!hasSlowSpeed) {
+                  handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () => handleStudioSpeedChange(0.75));
+                  return;
+                }
+                handleStudioSpeedChange(activeRate === 0.75 ? 1 : 0.75);
+              }}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hasSlowSpeed
+                  ? activeRate === 0.75
+                    ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                    : 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316] hover:border-[#2D3B22]'
+                  : 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A5710] hover:border-[#D4A338]'
+              }`}
+            >
+              {hasSlowSpeed ? (
+                <Gauge className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+              )}
+              <span className="font-arabic-cairo">بطء 0.75x · Slow</span>
+              {!hasSlowSpeed ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#2D3B22] px-1.5 py-0.5 text-[10px] font-bold text-[#FACC15] tabular-nums">
+                  {slowSpeedPrice} · Unlock
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold tabular-nums">
+                  {activeRate === 0.75 ? '0.75x' : '1x'}
+                </span>
+              )}
+            </button>
+
+            {/* Extra Pronunciation Pack (85 pts) */}
+            <button
+              type="button"
+              disabled={Boolean(generatingMoreFor)}
+              onClick={() => {
+                const targetGenMode =
+                  activeMode === 'drills'
+                    ? drillSubTab
+                    : activeMode === 'free'
+                      ? 'repeat'
+                      : activeMode;
+                if (!hasExtraPack) {
+                  handleAttemptUnlock(REWARD_AUDIO_EXTRA_PACK_ID, () => {
+                    void handleGenerateMore(targetGenMode);
+                  });
+                  return;
+                }
+                void handleGenerateMore(targetGenMode);
+              }}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                hasExtraPack
+                  ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316] hover:border-[#2D3B22]'
+                  : 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A5710] hover:border-[#D4A338]'
+              }`}
+            >
+              {hasExtraPack ? (
+                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+              )}
+              <span className="font-arabic-cairo">حزمة إضافية · Extra Pack</span>
+              {!hasExtraPack && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#2D3B22] px-1.5 py-0.5 text-[10px] font-bold text-[#FACC15] tabular-nums">
+                  {extraPackPrice} · Unlock
+                </span>
+              )}
+            </button>
+          </div>
+
+          {audioPointsBadge && (
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#C6D9B7] bg-[#EEF5E8] px-2.5 py-1 text-xs font-bold text-[#244316] whitespace-nowrap shrink-0">
+              <Coins className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+              <span className="tabular-nums">+{audioPointsBadge.points}</span>
+              <span>{audioPointsBadge.labelEn}</span>
+            </div>
+          )}
+        </div>
+
+        {studioUnlockNotice && (
+          <div
+            ref={studioUnlockNoticeRef}
+            role="status"
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+              studioUnlockNotice.ok
+                ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                : 'border-[#E8C97A] bg-[#FEF9EC] text-[#6E4F0E]'
+            }`}
+          >
+            <span className="font-semibold">{studioUnlockNotice.text}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {!studioUnlockNotice.ok && onOpenDailyMissions && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioUnlockNotice(null);
+                    onOpenDailyMissions();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[11px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] whitespace-nowrap cursor-pointer"
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  <span>اكسب نقاطاً · Daily Missions</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setStudioUnlockNotice(null)}
+                aria-label="Dismiss notice"
+                className="rounded p-1 hover:bg-white/60 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Expandable Saved Pronunciations Library (for replaying & comparing any saved recording) */}
       {showSavedLibrary && savedRecordingsList.length > 0 && (
         <section
@@ -2331,6 +2866,13 @@ export function ListeningPronunciationView({
                         rate={activeRate}
                         onChange={handleStudioSpeedChange}
                         variant="compact"
+                        lockedRates={!hasSlowSpeed ? [0.75] : []}
+                        lockedRateCost={slowSpeedPrice}
+                        onLockedRateSelect={() =>
+                          handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                            handleStudioSpeedChange(0.75)
+                          )
+                        }
                       />
                     </div>
 
@@ -2410,20 +2952,41 @@ export function ListeningPronunciationView({
                   { id: 'sentences', label: 'جمل · Sentences' },
                   { id: 'vocab', label: `مفرداتي · Vocab (${cards.length})` },
                 ] as const
-              ).map((filter) => (
-                <button
-                  key={filter.id}
-                  type="button"
-                  onClick={() => setRepeatSource(filter.id)}
-                  className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    repeatSource === filter.id
-                      ? 'bg-[#2D3B22] text-white'
-                      : 'bg-[#EEF2E9] text-[#3F4A37] hover:bg-[#DCE5D3]'
-                  }`}
-                >
-                  <span className="font-arabic-cairo">{filter.label}</span>
-                </button>
-              ))}
+              ).map((filter) => {
+                const isSentencesLocked = filter.id === 'sentences' && !hasRepeatSentences;
+                return (
+                  <button
+                    key={filter.id}
+                    type="button"
+                    onClick={() => {
+                      if (isSentencesLocked) {
+                        handleAttemptUnlock(REWARD_AUDIO_REPEAT_SENTENCES_ID, () =>
+                          setRepeatSource('sentences')
+                        );
+                        return;
+                      }
+                      setRepeatSource(filter.id);
+                    }}
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      repeatSource === filter.id
+                        ? 'bg-[#2D3B22] text-white'
+                        : isSentencesLocked
+                          ? 'border border-dashed border-[#D4A338] bg-[#FEF9EC] text-[#6E4F0E] hover:bg-[#FBF3DC]'
+                          : 'bg-[#EEF2E9] text-[#3F4A37] hover:bg-[#DCE5D3]'
+                    }`}
+                  >
+                    {isSentencesLocked && (
+                      <Lock className="h-3 w-3 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                    )}
+                    <span className="font-arabic-cairo">{filter.label}</span>
+                    {isSentencesLocked && (
+                      <span className="rounded bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                        {repeatSentencesPrice} · Unlock
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
 
               <button
                 type="button"
@@ -2434,10 +2997,17 @@ export function ListeningPronunciationView({
               >
                 {generatingMoreFor === 'repeat' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                ) : repeatSource === 'sentences' && !hasGenMoreSentences ? (
+                  <Lock className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 ) : (
                   <Sparkles className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
                 <span className="font-arabic-cairo">توليد المزيد · More</span>
+                {repeatSource === 'sentences' && !hasGenMoreSentences && (
+                  <span className="rounded bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                    {genMoreSentencesPrice} · Unlock
+                  </span>
+                )}
               </button>
             </div>
           </div>
@@ -2482,8 +3052,17 @@ export function ListeningPronunciationView({
                       onClick={() => void handleGenerateMore('repeat')}
                       className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors cursor-pointer"
                     >
-                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      {repeatSource === 'sentences' && !hasGenMoreSentences ? (
+                        <Lock className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      )}
                       <span className="font-arabic-cairo">توليد تمارين جديدة · Generate More</span>
+                      {repeatSource === 'sentences' && !hasGenMoreSentences && (
+                        <span className="rounded bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1F2718]">
+                          {genMoreSentencesPrice} pts · Unlock
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -2601,6 +3180,13 @@ export function ListeningPronunciationView({
                     rate={activeRate}
                     onChange={handleStudioSpeedChange}
                     variant="compact"
+                    lockedRates={!hasSlowSpeed ? [0.75] : []}
+                    lockedRateCost={slowSpeedPrice}
+                    onLockedRateSelect={() =>
+                      handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                        handleStudioSpeedChange(0.75)
+                      )
+                    }
                   />
                 </div>
 
@@ -2716,6 +3302,12 @@ export function ListeningPronunciationView({
                             activeRepeatItem.textAr,
                             evaluated.scorePercent
                           );
+                          awardStudioPracticePoints({
+                            attemptKey: `${getLocalDayKey()}:repeat:${activeRepeatItem.id}`,
+                            labelAr: 'إتمام نطق · Repeat Practice',
+                            labelEn: 'Repeat & Pronunciation',
+                            scorePercent: evaluated.scorePercent,
+                          });
                         }
                       }}
                       className="min-h-[42px] rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3B4D2B] whitespace-nowrap shrink-0 cursor-pointer"
@@ -2913,14 +3505,32 @@ export function ListeningPronunciationView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDictationKind('sentence')}
-                  className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  onClick={() => {
+                    if (!hasDictationSentence) {
+                      handleAttemptUnlock(REWARD_AUDIO_DICTATION_SENTENCE_ID, () =>
+                        setDictationKind('sentence')
+                      );
+                      return;
+                    }
+                    setDictationKind('sentence');
+                  }}
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     dictationKind === 'sentence'
                       ? 'bg-[#2D3B22] text-[#FACC15]'
-                      : 'text-[#3F4A37] hover:text-[#1F2718]'
+                      : !hasDictationSentence
+                        ? 'border border-dashed border-[#D4A338]/70 bg-[#FEF9EC] text-[#6E4F0E] hover:bg-[#FBF3DC]'
+                        : 'text-[#3F4A37] hover:text-[#1F2718]'
                   }`}
                 >
+                  {!hasDictationSentence && (
+                    <Lock className="h-3 w-3 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                  )}
                   <span className="font-arabic-cairo">جملة · Sentence</span>
+                  {!hasDictationSentence && (
+                    <span className="rounded bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                      {dictationSentencePrice} · Unlock
+                    </span>
+                  )}
                 </button>
               </div>
 
@@ -2933,10 +3543,17 @@ export function ListeningPronunciationView({
               >
                 {generatingMoreFor === 'dictation' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                ) : dictationKind === 'sentence' && !hasGenMoreSentences ? (
+                  <Lock className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 ) : (
                   <Sparkles className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
                 <span className="font-arabic-cairo">توليد المزيد · More</span>
+                {dictationKind === 'sentence' && !hasGenMoreSentences && (
+                  <span className="rounded bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                    {genMoreSentencesPrice} · Unlock
+                  </span>
+                )}
               </button>
             </div>
           </div>
@@ -2978,8 +3595,17 @@ export function ListeningPronunciationView({
                       onClick={() => void handleGenerateMore('dictation')}
                       className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors cursor-pointer"
                     >
-                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      {dictationKind === 'sentence' && !hasGenMoreSentences ? (
+                        <Lock className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      )}
                       <span className="font-arabic-cairo">توليد تمارين جديدة · Generate More</span>
+                      {dictationKind === 'sentence' && !hasGenMoreSentences && (
+                        <span className="rounded bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1F2718]">
+                          {genMoreSentencesPrice} pts · Unlock
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -3089,6 +3715,13 @@ export function ListeningPronunciationView({
                     rate={activeRate}
                     onChange={handleStudioSpeedChange}
                     variant="compact"
+                    lockedRates={!hasSlowSpeed ? [0.75] : []}
+                    lockedRateCost={slowSpeedPrice}
+                    onLockedRateSelect={() =>
+                      handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                        handleStudioSpeedChange(0.75)
+                      )
+                    }
                   />
                 </div>
               </div>
@@ -3358,11 +3991,26 @@ export function ListeningPronunciationView({
               {pairsSubMode === 'practice' ? (
                 <button
                   type="button"
-                  onClick={startSoundAlikeTest}
+                  onClick={() => {
+                    if (!hasPairsTestMe) {
+                      handleAttemptUnlock(REWARD_AUDIO_PAIRS_TEST_ME_ID, startSoundAlikeTest);
+                      return;
+                    }
+                    startSoundAlikeTest();
+                  }}
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
                 >
-                  <Award className="h-4 w-4" aria-hidden="true" />
+                  {!hasPairsTestMe ? (
+                    <Lock className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Award className="h-4 w-4" aria-hidden="true" />
+                  )}
                   <span className="font-arabic-cairo">اختبرني · Test Me</span>
+                  {!hasPairsTestMe && (
+                    <span className="rounded bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1F2718]">
+                      {pairsTestMePrice} · Unlock
+                    </span>
+                  )}
                 </button>
               ) : (
                 <button
@@ -3470,6 +4118,13 @@ export function ListeningPronunciationView({
                               rate={activeRate}
                               onChange={handleStudioSpeedChange}
                               variant="compact"
+                              lockedRates={!hasSlowSpeed ? [0.75] : []}
+                              lockedRateCost={slowSpeedPrice}
+                              onLockedRateSelect={() =>
+                                handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                                  handleStudioSpeedChange(0.75)
+                                )
+                              }
                             />
                           </div>
                         </div>
@@ -3538,6 +4193,13 @@ export function ListeningPronunciationView({
                             rate={activeRate}
                             onChange={handleStudioSpeedChange}
                             variant="compact"
+                            lockedRates={!hasSlowSpeed ? [0.75] : []}
+                            lockedRateCost={slowSpeedPrice}
+                            onLockedRateSelect={() =>
+                              handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                                handleStudioSpeedChange(0.75)
+                              )
+                            }
                           />
                         </div>
                       );
@@ -3682,20 +4344,84 @@ export function ListeningPronunciationView({
                   type="button"
                   onClick={() => {
                     stopAllAudioPlayback();
+                    if (!hasSentenceEval) {
+                      handleAttemptUnlock(REWARD_AUDIO_SENTENCE_EVAL_ID, () => {
+                        setDrillSubTab('sentence_reading');
+                        setSrEval(null);
+                        setSrManualInput('');
+                        selectDiverseSrItem({ excludeCurrent: true, allowAutoReplenish: false });
+                      });
+                      return;
+                    }
                     setDrillSubTab('sentence_reading');
                     setSrEval(null);
                     setSrManualInput('');
                     selectDiverseSrItem({ excludeCurrent: true, allowAutoReplenish: false });
                   }}
-                  className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     drillSubTab === 'sentence_reading'
                       ? 'bg-[#2D3B22] text-[#FACC15]'
-                      : 'text-[#3F4A37] hover:text-[#1F2718]'
+                      : !hasSentenceEval
+                        ? 'border border-dashed border-[#D4A338]/70 bg-[#FEF9EC] text-[#6E4F0E] hover:bg-[#FBF3DC]'
+                        : 'text-[#3F4A37] hover:text-[#1F2718]'
                   }`}
                 >
+                  {!hasSentenceEval && (
+                    <Lock className="h-3 w-3 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                  )}
                   <span className="font-arabic-cairo">قراءة الجمل · Read</span>
+                  {!hasSentenceEval && (
+                    <span className="rounded bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                      {sentenceEvalPrice} · Unlock
+                    </span>
+                  )}
                 </button>
               </div>
+
+              {drillSubTab === 'listen_choose' && (
+                <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-[#EEF2E9] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setLcKind('words')}
+                    className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      lcKind === 'words' || !hasDrillSentences
+                        ? 'bg-[#2D3B22] text-[#FACC15]'
+                        : 'text-[#3F4A37] hover:text-[#1F2718]'
+                    }`}
+                  >
+                    <span className="font-arabic-cairo">كلمات · Words</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!hasDrillSentences) {
+                        handleAttemptUnlock(REWARD_AUDIO_DRILL_SENTENCES_ID, () =>
+                          setLcKind('sentences')
+                        );
+                        return;
+                      }
+                      setLcKind('sentences');
+                    }}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      lcKind === 'sentences' && hasDrillSentences
+                        ? 'bg-[#2D3B22] text-[#FACC15]'
+                        : !hasDrillSentences
+                          ? 'border border-dashed border-[#D4A338]/70 bg-[#FEF9EC] text-[#6E4F0E] hover:bg-[#FBF3DC]'
+                          : 'text-[#3F4A37] hover:text-[#1F2718]'
+                    }`}
+                  >
+                    {!hasDrillSentences && (
+                      <Lock className="h-3 w-3 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+                    )}
+                    <span className="font-arabic-cairo">جمل · Sentences</span>
+                    {!hasDrillSentences && (
+                      <span className="rounded bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                        {drillSentencesPrice} · Unlock
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
 
               <button
                 type="button"
@@ -3714,10 +4440,21 @@ export function ListeningPronunciationView({
                 {generatingMoreFor ===
                 (drillSubTab === 'listen_choose' ? 'listen_choose' : 'sentence_reading') ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9A6F14]" aria-hidden="true" />
+                ) : (drillSubTab === 'sentence_reading' ||
+                    (drillSubTab === 'listen_choose' && lcKind === 'sentences')) &&
+                  !hasGenMoreSentences ? (
+                  <Lock className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 ) : (
                   <Sparkles className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
                 <span className="font-arabic-cairo">توليد المزيد · More</span>
+                {(drillSubTab === 'sentence_reading' ||
+                  (drillSubTab === 'listen_choose' && lcKind === 'sentences')) &&
+                  !hasGenMoreSentences && (
+                    <span className="rounded bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                      {genMoreSentencesPrice} · Unlock
+                    </span>
+                  )}
               </button>
             </div>
           </div>
@@ -3760,8 +4497,17 @@ export function ListeningPronunciationView({
                         onClick={() => void handleGenerateMore('listen_choose')}
                         className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors cursor-pointer"
                       >
-                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        {lcKind === 'sentences' && !hasGenMoreSentences ? (
+                          <Lock className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        )}
                         <span className="font-arabic-cairo">توليد أسئلة جديدة · Generate More</span>
+                        {lcKind === 'sentences' && !hasGenMoreSentences && (
+                          <span className="rounded bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1F2718]">
+                            {genMoreSentencesPrice} pts · Unlock
+                          </span>
+                        )}
                       </button>
                       <button
                         type="button"
@@ -3812,7 +4558,7 @@ export function ListeningPronunciationView({
                       onClick={() =>
                         playClip(`lc-n-${activeLcItem.id}`, activeLcItem.speechTextAr || activeLcItem.audioTextAr, {
                           rate: activeRate,
-                          mode: 'sentence',
+                          mode: lcKind === 'words' || !hasDrillSentences ? 'word' : 'sentence',
                           vocalizedText: activeLcItem.audioTextAr,
                         })
                       }
@@ -3829,6 +4575,13 @@ export function ListeningPronunciationView({
                       rate={activeRate}
                       onChange={handleStudioSpeedChange}
                       variant="compact"
+                      lockedRates={!hasSlowSpeed ? [0.75] : []}
+                      lockedRateCost={slowSpeedPrice}
+                      onLockedRateSelect={() =>
+                        handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                          handleStudioSpeedChange(0.75)
+                        )
+                      }
                     />
                   </div>
 
@@ -3870,11 +4623,18 @@ export function ListeningPronunciationView({
                         disabled={answered}
                         onClick={() => {
                           setLcSelectedOpt(idx);
+                          const isCorrect = idx === activeLcItem.correctIndex;
                           recordLcOutcome(
                             activeLcItem.id,
                             activeLcItem.audioTextAr,
-                            idx === activeLcItem.correctIndex
+                            isCorrect
                           );
+                          awardStudioPracticePoints({
+                            attemptKey: `${getLocalDayKey()}:listen-choose:${activeLcItem.id}`,
+                            labelAr: 'تمرين استماع · Listen & Choose',
+                            labelEn: 'Listen & Choose',
+                            scorePercent: isCorrect ? 100 : 50,
+                          });
                         }}
                         className={`rounded-2xl border p-4 text-left transition-colors space-y-1 cursor-pointer disabled:cursor-default ${cls}`}
                       >
@@ -3957,8 +4717,17 @@ export function ListeningPronunciationView({
                         onClick={() => void handleGenerateMore('sentence_reading')}
                         className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors cursor-pointer"
                       >
-                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        {!hasGenMoreSentences ? (
+                          <Lock className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        )}
                         <span className="font-arabic-cairo">توليد جمل جديدة · Generate More</span>
+                        {!hasGenMoreSentences && (
+                          <span className="rounded bg-[#FACC15] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1F2718]">
+                            {genMoreSentencesPrice} pts · Unlock
+                          </span>
+                        )}
                       </button>
                       <button
                         type="button"
@@ -4057,6 +4826,13 @@ export function ListeningPronunciationView({
                       rate={activeRate}
                       onChange={handleStudioSpeedChange}
                       variant="compact"
+                      lockedRates={!hasSlowSpeed ? [0.75] : []}
+                      lockedRateCost={slowSpeedPrice}
+                      onLockedRateSelect={() =>
+                        handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                          handleStudioSpeedChange(0.75)
+                        )
+                      }
                     />
                   </div>
 
@@ -4151,6 +4927,12 @@ export function ListeningPronunciationView({
                               activeSrItem.sentenceAr,
                               evaluated.scorePercent
                             );
+                            awardStudioPracticePoints({
+                              attemptKey: `${getLocalDayKey()}:sentence-reading:${activeSrItem.id}`,
+                              labelAr: 'قراءة الجملة · Sentence Reading',
+                              labelEn: 'Sentence Reading',
+                              scorePercent: evaluated.scorePercent,
+                            });
                           }
                         }}
                         className="min-h-[40px] rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
@@ -4362,6 +5144,13 @@ export function ListeningPronunciationView({
                               rate={activeRate}
                               onChange={handleStudioSpeedChange}
                               variant="compact"
+                              lockedRates={!hasSlowSpeed ? [0.75] : []}
+                              lockedRateCost={slowSpeedPrice}
+                              onLockedRateSelect={() =>
+                                handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                                  handleStudioSpeedChange(0.75)
+                                )
+                              }
                             />
                             <button
                               type="button"
@@ -4697,6 +5486,13 @@ export function ListeningPronunciationView({
                         rate={activeRate}
                         onChange={handleStudioSpeedChange}
                         variant="compact"
+                        lockedRates={!hasSlowSpeed ? [0.75] : []}
+                        lockedRateCost={slowSpeedPrice}
+                        onLockedRateSelect={() =>
+                          handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                            handleStudioSpeedChange(0.75)
+                          )
+                        }
                       />
                     </div>
                   </div>
@@ -4748,6 +5544,13 @@ export function ListeningPronunciationView({
                               rate={activeRate}
                               onChange={handleStudioSpeedChange}
                               variant="compact"
+                              lockedRates={!hasSlowSpeed ? [0.75] : []}
+                              lockedRateCost={slowSpeedPrice}
+                              onLockedRateSelect={() =>
+                                handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                                  handleStudioSpeedChange(0.75)
+                                )
+                              }
                             />
                             <button
                               type="button"
@@ -4775,13 +5578,70 @@ export function ListeningPronunciationView({
                 )}
               </div>
 
-              {/* Sentence Structure Check: ONLY genuinely broken/unnatural sentences */}
+              {/* Sentence Structure Check: Lockable via Rewards (90 pts) while Pronunciation Clarity stays 100% free */}
               <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-3">
-                <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-base font-bold text-[#2D3B22]">
-                  سلامة الجمل والتعبير · Natural Phrasing
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-base font-bold text-[#2D3B22]">
+                    سلامة الجمل والتعبير · Natural Phrasing
+                  </h3>
+                  {!hasNaturalPhrasing ? (
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-[#E8C97A] bg-[#FEF9EC] px-2 py-0.5 text-[11px] font-bold text-[#7A5710] tabular-nums">
+                      <Lock className="h-3 w-3 text-[#9A6F14]" aria-hidden="true" />
+                      <span>{naturalPhrasingPrice} · Locked</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-[#C6D9B7] bg-[#EEF5E8] px-2 py-0.5 text-[11px] font-bold text-[#244316]">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <span>مفتوح · Unlocked</span>
+                    </span>
+                  )}
+                </div>
 
-                {freeEvaluation.sentenceSuggestions.length === 0 ? (
+                {!hasNaturalPhrasing ? (
+                  <div className="rounded-xl border border-[#E8C97A] bg-[#FEF9EC] p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#2D3B22]">
+                          افتح تحليل الصياغة الطبيعية واقتراحات تحسين الجمل
+                        </p>
+                        <p className="text-xs text-[#5A6552]">
+                          {freeEvaluation.sentenceSuggestions.length > 0
+                            ? `${freeEvaluation.sentenceSuggestions.length} phrasing suggestion(s) ready — unlock once for ${naturalPhrasingPrice} points to reveal natural Arabic alternatives.`
+                            : `Unlock once for ${naturalPhrasingPrice} points to check sentence flow and reveal natural Arabic phrasing alternatives.`}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleAttemptUnlock(REWARD_AUDIO_NATURAL_PHRASING_ID)}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#2D3B22] px-4 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="font-arabic-cairo tabular-nums">
+                          فتح · Unlock ({naturalPhrasingPrice})
+                        </span>
+                      </button>
+                    </div>
+                    {studioUnlockNotice && !studioUnlockNotice.ok && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E8C97A] bg-white px-3 py-2 text-xs text-[#6E4F0E]">
+                        <span className="font-semibold">{studioUnlockNotice.text}</span>
+                        {onOpenDailyMissions && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStudioUnlockNotice(null);
+                              onOpenDailyMissions();
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[11px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] whitespace-nowrap cursor-pointer"
+                          >
+                            <Sparkles className="h-3 w-3" aria-hidden="true" />
+                            <span>اكسب نقاطاً · Daily Missions</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : freeEvaluation.sentenceSuggestions.length === 0 ? (
                   <div className="flex items-center gap-2.5 rounded-xl border border-[#C6D9B7] bg-[#EEF5E8] px-4 py-3 text-xs text-[#244316]">
                     <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <div>
@@ -4819,6 +5679,13 @@ export function ListeningPronunciationView({
                                   rate={activeRate}
                                   onChange={handleStudioSpeedChange}
                                   variant="compact"
+                                  lockedRates={!hasSlowSpeed ? [0.75] : []}
+                                  lockedRateCost={slowSpeedPrice}
+                                  onLockedRateSelect={() =>
+                                    handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                                      handleStudioSpeedChange(0.75)
+                                    )
+                                  }
                                 />
                                 <button
                                   type="button"

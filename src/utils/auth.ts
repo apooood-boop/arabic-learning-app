@@ -1,11 +1,19 @@
-import { AdminManagedAccount, AuthUser, UserRole } from '../types/arabic';
+import {
+  AdminManagedAccount,
+  AdminPointGrantRecord,
+  AuthUser,
+  RewardsWalletState,
+  UserRole,
+} from '../types/arabic';
 import type { User as SupabaseAuthUser } from '@supabase/supabase-js';
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseClient';
 import {
   deleteProfileFromCloud,
+  fetchAdminUserSpendableBalancesFromCloud,
   fetchAllProfilesFromCloud,
   fetchProfileFromCloud,
   fetchProfileFromCloudByEmail,
+  grantAdminSpendablePointsInCloudWithResult,
   syncRegisterProfileToCloud,
   updatePasswordInCloud,
   updateProfileRoleInCloud,
@@ -14,6 +22,9 @@ import {
 
 const ACCOUNTS_KEY = 'qalam_accounts_v1';
 const ACTIVE_USER_KEY = 'qalam_active_user_v1';
+const WALLET_KEY_PREFIX = 'qalam_rewards_wallet_v1::';
+const LOCAL_ADMIN_GRANTS_KEY_PREFIX = 'qalam_admin_pending_grants_v1::';
+export const ADMIN_GRANT_UPDATED_EVENT = 'qalam:admin-grant-updated';
 
 export const PRIMARY_OWNER_EMAIL = 'apooood@gmail.com';
 export const MIN_PASSWORD_LENGTH = 6;
@@ -908,6 +919,79 @@ export async function resetPasswordByEmail(params: {
   };
 }
 
+function readLocalWalletSnapshot(userId: string): {
+  hasKey: boolean;
+  balance: number;
+  claimedGrantIds: Set<string>;
+} {
+  if (typeof window === 'undefined' || !userId) {
+    return { hasKey: false, balance: 0, claimedGrantIds: new Set() };
+  }
+  try {
+    const raw = window.localStorage.getItem(`${WALLET_KEY_PREFIX}${userId}`);
+    if (!raw) return { hasKey: false, balance: 0, claimedGrantIds: new Set() };
+    const parsed = JSON.parse(raw) as Partial<RewardsWalletState>;
+    const bal = Number(parsed?.balance ?? 0);
+    const claimed = Array.isArray(parsed?.claimedAdminGrantIds)
+      ? new Set(parsed.claimedAdminGrantIds.map(String))
+      : new Set<string>();
+    return {
+      hasKey: true,
+      balance: Number.isFinite(bal) ? Math.max(0, Math.floor(bal)) : 0,
+      claimedGrantIds: claimed,
+    };
+  } catch {
+    return { hasKey: false, balance: 0, claimedGrantIds: new Set() };
+  }
+}
+
+function readLocalPendingGrantsRaw(userId: string): AdminPointGrantRecord[] {
+  if (typeof window === 'undefined' || !userId) return [];
+  try {
+    const raw = window.localStorage.getItem(`${LOCAL_ADMIN_GRANTS_KEY_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as AdminPointGrantRecord[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalPendingGrantsRaw(userId: string, grants: AdminPointGrantRecord[]) {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    if (grants.length === 0) {
+      window.localStorage.removeItem(`${LOCAL_ADMIN_GRANTS_KEY_PREFIX}${userId}`);
+    } else {
+      window.localStorage.setItem(`${LOCAL_ADMIN_GRANTS_KEY_PREFIX}${userId}`, JSON.stringify(grants));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function consumeLocalPendingAdminGrants(
+  user: Pick<AuthUser, 'id' | 'email' | 'isGuest'> | null
+): AdminPointGrantRecord[] {
+  if (!user || user.isGuest || !user.id) return [];
+  const pending = readLocalPendingGrantsRaw(user.id).filter(
+    (g) => g && g.claimedAt === null && Number(g.points) > 0
+  );
+  if (pending.length === 0) return [];
+  writeLocalPendingGrantsRaw(user.id, []);
+  return pending;
+}
+
+function computeLocalUserSpendableBalance(userId: string): number {
+  const snap = readLocalWalletSnapshot(userId);
+  const pending = readLocalPendingGrantsRaw(userId);
+  const pendingSum = pending.reduce((sum, g) => {
+    if (!g || g.claimedAt !== null || snap.claimedGrantIds.has(g.id)) return sum;
+    return sum + Math.max(0, Math.floor(Number(g.points) || 0));
+  }, 0);
+  return snap.balance + pendingSum;
+}
+
 function toAdminManagedAccount(account: StoredAccount): AdminManagedAccount {
   const normalized = normalizeStoredAccount(account);
   return {
@@ -917,6 +1001,7 @@ function toAdminManagedAccount(account: StoredAccount): AdminManagedAccount {
     role: resolveAccountRole(normalized.email, normalized.role),
     isPrimaryOwner: isPrimaryOwnerEmail(normalized.email),
     createdAt: normalized.createdAt,
+    spendableBalance: computeLocalUserSpendableBalance(normalized.id),
   };
 }
 
@@ -942,7 +1027,10 @@ export async function listAccountsForAdminAsync(
   }
 
   try {
-    const cloudAccounts = await fetchAllProfilesFromCloud();
+    const [cloudAccounts, cloudBalances] = await Promise.all([
+      fetchAllProfilesFromCloud(),
+      fetchAdminUserSpendableBalancesFromCloud(),
+    ]);
     if (cloudAccounts && cloudAccounts.length > 0) {
       const local = loadAccounts();
       const mergedByEmail = new Map<string, StoredAccount>();
@@ -951,7 +1039,7 @@ export async function listAccountsForAdminAsync(
         mergedByEmail.set(item.email.trim().toLowerCase(), item);
       }
 
-      for (const ca of cloudAccounts) {
+      const enriched = cloudAccounts.map((ca) => {
         const cleanEmail = ca.email.trim().toLowerCase();
         const existing =
           mergedByEmail.get(cleanEmail) ||
@@ -966,11 +1054,35 @@ export async function listAccountsForAdminAsync(
           passwordHash: existing?.passwordHash || '',
           createdAt: ca.createdAt || existing?.createdAt || Date.now(),
         });
-      }
+
+        const localSnap = readLocalWalletSnapshot(ca.id);
+        const localPending = readLocalPendingGrantsRaw(ca.id).reduce((sum, g) => {
+          if (!g || g.claimedAt !== null || localSnap.claimedGrantIds.has(g.id)) return sum;
+          return sum + Math.max(0, Math.floor(Number(g.points) || 0));
+        }, 0);
+        const cloudById = cloudBalances?.balancesByUserId?.[ca.id];
+        const unclaimedByEmail = cloudBalances?.unclaimedByEmail?.[cleanEmail] ?? 0;
+
+        let spendableBalance: number;
+        if (actorUser && ca.id === actorUser.id && localSnap.hasKey) {
+          spendableBalance = localSnap.balance + unclaimedByEmail + localPending;
+        } else if (typeof cloudById === 'number') {
+          spendableBalance = cloudById + localPending;
+        } else {
+          spendableBalance = localSnap.balance + unclaimedByEmail + localPending;
+        }
+
+        return {
+          ...ca,
+          email: cleanEmail,
+          role: resolveAccountRole(cleanEmail, ca.role),
+          spendableBalance,
+        };
+      });
 
       saveAccounts(Array.from(mergedByEmail.values()));
 
-      return cloudAccounts.sort((a, b) => {
+      return enriched.sort((a, b) => {
         if (a.isPrimaryOwner !== b.isPrimaryOwner) return a.isPrimaryOwner ? -1 : 1;
         const rank: Record<UserRole, number> = { admin: 0, moderator: 1, student: 2 };
         if (rank[a.role] !== rank[b.role]) return rank[a.role] - rank[b.role];
@@ -1200,6 +1312,143 @@ export async function adminResetUserPassword(params: {
     id: updated.id,
     name: updated.name,
     email: updated.email,
+  };
+}
+
+export async function adminGrantSpendablePointsAsync(params: {
+  actorUser: AuthUser | null;
+  targetUserId: string;
+  targetEmail?: string;
+  points: number;
+  reason?: string;
+}): Promise<{
+  accounts: AdminManagedAccount[];
+  grant: AdminPointGrantRecord;
+  newSpendableBalance: number;
+}> {
+  if (!isAdminUser(params.actorUser)) {
+    throw new Error('صلاحيات الأدمن مطلوبة · Admin privileges are required.');
+  }
+
+  const parsedPoints = Number(params.points);
+  if (!Number.isInteger(parsedPoints) || parsedPoints < 1 || parsedPoints > 10000) {
+    throw new Error(
+      'يجب إدخال عدد نقاط صحيح وموجب (من 1 إلى 10000) · Points must be a positive integer (1–10,000).'
+    );
+  }
+
+  const normalizedTargetEmail = (params.targetEmail || '').trim().toLowerCase();
+  const cleanTargetId = (params.targetUserId || '').trim();
+  const cleanReason = (params.reason || '').trim().slice(0, 160) || undefined;
+
+  if (!cleanTargetId && !normalizedTargetEmail) {
+    throw new Error('المستخدم غير موجود · User account not found.');
+  }
+
+  if (isSupabaseConfigured()) {
+    const cloudResult = await grantAdminSpendablePointsInCloudWithResult({
+      actorUserId: params.actorUser?.id,
+      actorEmail: params.actorUser?.email || '',
+      targetUserId: cleanTargetId,
+      targetEmail: normalizedTargetEmail,
+      points: parsedPoints,
+      reason: cleanReason,
+    });
+
+    if (!cloudResult.ok || !cloudResult.grant) {
+      throw new Error(
+        cloudResult.error ||
+          'تعذّر منح النقاط في قاعدة البيانات السحابية · Failed to grant points in Supabase.'
+      );
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(ADMIN_GRANT_UPDATED_EVENT, {
+          detail: {
+            targetUserId: cloudResult.grant.targetUserId,
+            targetEmail: cloudResult.grant.targetEmail,
+          },
+        })
+      );
+    }
+
+    const updatedAccounts = await listAccountsForAdminAsync(params.actorUser);
+    const syncedAccounts = updatedAccounts.map((acc) => {
+      const isMatch =
+        acc.id === cloudResult.grant!.targetUserId ||
+        (normalizedTargetEmail !== '' && acc.email.toLowerCase() === normalizedTargetEmail);
+      if (!isMatch) return acc;
+      const computedBalance =
+        typeof cloudResult.spendableBalance === 'number'
+          ? Math.max(acc.spendableBalance ?? 0, cloudResult.spendableBalance)
+          : Math.max(parsedPoints, acc.spendableBalance ?? 0);
+      return {
+        ...acc,
+        spendableBalance: computedBalance,
+      };
+    });
+
+    const matched = syncedAccounts.find(
+      (a) =>
+        a.id === cloudResult.grant!.targetUserId ||
+        (normalizedTargetEmail !== '' && a.email.toLowerCase() === normalizedTargetEmail)
+    );
+
+    return {
+      accounts: syncedAccounts,
+      grant: cloudResult.grant,
+      newSpendableBalance:
+        matched?.spendableBalance ?? cloudResult.spendableBalance ?? parsedPoints,
+    };
+  }
+
+  // Local / Offline mode fallback (strictly Admin-guarded above; spendable-only pending grant)
+  const accounts = loadAccounts();
+  const target = accounts.find(
+    (a) =>
+      a.id === cleanTargetId ||
+      (normalizedTargetEmail !== '' && a.email.toLowerCase() === normalizedTargetEmail)
+  );
+  if (!target) {
+    throw new Error('المستخدم غير موجود · User account not found.');
+  }
+
+  const now = Date.now();
+  const grant: AdminPointGrantRecord = {
+    id: `grant_${now}_${Math.random().toString(36).slice(2, 8)}`,
+    targetUserId: target.id,
+    targetEmail: target.email,
+    grantedById: params.actorUser?.id,
+    grantedByEmail: params.actorUser?.email || '',
+    points: parsedPoints,
+    reason: cleanReason,
+    balanceType: 'spendable',
+    claimedAt: null,
+    createdAt: now,
+  };
+
+  const existingPending = readLocalPendingGrantsRaw(target.id);
+  writeLocalPendingGrantsRaw(target.id, [...existingPending, grant]);
+
+  const newSpendableBalance = computeLocalUserSpendableBalance(target.id);
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(ADMIN_GRANT_UPDATED_EVENT, {
+        detail: {
+          targetUserId: target.id,
+          targetEmail: target.email,
+        },
+      })
+    );
+  }
+
+  const updatedAccounts = listAccountsForAdmin(params.actorUser);
+  return {
+    accounts: updatedAccounts,
+    grant,
+    newSpendableBalance,
   };
 }
 

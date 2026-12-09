@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Gauge } from 'lucide-react';
+import { Check, ChevronDown, Gauge, Lock } from 'lucide-react';
 
 export type SpeechSpeedValue = 1.1 | 1.05 | 1 | 0.9 | 0.85 | 0.8 | 0.75;
 
@@ -50,6 +50,9 @@ interface SpeechSpeedControlProps {
   onChange?: (nextRate: SpeechSpeedValue) => void;
   variant?: 'light' | 'dark' | 'compact';
   className?: string;
+  lockedRates?: SpeechSpeedValue[];
+  lockedRateCost?: number;
+  onLockedRateSelect?: (rate: SpeechSpeedValue) => void;
 }
 
 interface MenuCoords {
@@ -63,6 +66,9 @@ export function SpeechSpeedControl({
   onChange,
   variant = 'light',
   className = '',
+  lockedRates = [],
+  lockedRateCost,
+  onLockedRateSelect,
 }: SpeechSpeedControlProps) {
   const activeRate = normalizeSpeechRate(rate);
   const activeLabel = formatSpeedPercent(activeRate);
@@ -229,46 +235,71 @@ export function SpeechSpeedControl({
             </div>
             <div className="space-y-0.5">
               {SPEECH_SPEED_OPTIONS.map((opt) => {
-                const isActive = activeRate === opt.rate;
+                const isLocked = lockedRates.includes(opt.rate);
+                const isActive = !isLocked && activeRate === opt.rate;
                 return (
                   <button
                     key={opt.rate}
                     type="button"
                     role="option"
                     aria-selected={isActive}
-                    title={opt.shortTitle}
+                    title={
+                      isLocked
+                        ? `${opt.shortTitle} · Locked${lockedRateCost ? ` (${lockedRateCost} pts)` : ''}`
+                        : opt.shortTitle
+                    }
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (isLocked) {
+                        onLockedRateSelect?.(opt.rate);
+                        setIsOpen(false);
+                        return;
+                      }
                       onChange(opt.rate);
                       setIsOpen(false);
                     }}
                     className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer touch-manipulation ${
-                      isActive
+                      isLocked
                         ? isDarkMenu
-                          ? 'bg-[#FACC15] text-[#1F2718] font-bold'
-                          : 'bg-[#2D3B22] text-[#FACC15] font-bold'
-                        : isDarkMenu
-                          ? 'text-[#FAFBF8] hover:bg-white/10'
-                          : 'text-[#1F2718] hover:bg-[#EEF2E9]'
+                          ? 'text-[#FEF08A]/80 hover:bg-white/10'
+                          : 'text-[#8A610C] hover:bg-[#FBF3DC]/70'
+                        : isActive
+                          ? isDarkMenu
+                            ? 'bg-[#FACC15] text-[#1F2718] font-bold'
+                            : 'bg-[#2D3B22] text-[#FACC15] font-bold'
+                          : isDarkMenu
+                            ? 'text-[#FAFBF8] hover:bg-white/10'
+                            : 'text-[#1F2718] hover:bg-[#EEF2E9]'
                     }`}
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <span className="font-mono text-xs tabular-nums">{opt.label}</span>
                       <span
                         className={`text-[10px] font-sans ${
-                          isActive
+                          isLocked
                             ? isDarkMenu
-                              ? 'text-[#1F2718]/80'
-                              : 'text-[#FEF08A]/90'
-                            : isDarkMenu
-                              ? 'text-[#DCE5D3]/70'
-                              : 'text-[#5A6552]'
+                              ? 'text-[#FEF08A]/70'
+                              : 'text-[#9A6F14]'
+                            : isActive
+                              ? isDarkMenu
+                                ? 'text-[#1F2718]/80'
+                                : 'text-[#FEF08A]/90'
+                              : isDarkMenu
+                                ? 'text-[#DCE5D3]/70'
+                                : 'text-[#5A6552]'
                         }`}
                       >
                         {opt.hint}
                       </span>
                     </span>
-                    {isActive && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                    {isLocked ? (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-[#FBF3DC] px-1 py-0.5 font-mono text-[9.5px] font-bold text-[#8A610C] shrink-0">
+                        <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                        {lockedRateCost ? <span>{lockedRateCost}</span> : null}
+                      </span>
+                    ) : (
+                      isActive && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    )}
                   </button>
                 );
               })}

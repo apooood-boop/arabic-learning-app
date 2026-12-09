@@ -2735,7 +2735,8 @@ export function speakArabic(
       return null;
     }
 
-    const json = (await geminiRes.json()) as {
+    const rawAudioText = await geminiRes.text().catch(() => '');
+    let json: {
       candidates?: Array<{
         content?: {
           parts?: Array<{
@@ -2743,8 +2744,15 @@ export function speakArabic(
           }>;
         };
       }>;
-    };
-    const inlineData = json.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    } | null = null;
+    if (rawAudioText && !/^\s*(?:<!doctype\b|<html\b)/i.test(rawAudioText)) {
+      try {
+        json = JSON.parse(rawAudioText);
+      } catch {
+        json = null;
+      }
+    }
+    const inlineData = json?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
     if (!inlineData?.data) {
       geminiDiag = 'Gemini API responded without audio inlineData';
       console.warn(`[Qalam Audio] ${geminiDiag}; switching to fallback audio.`);
