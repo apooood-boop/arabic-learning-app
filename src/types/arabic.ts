@@ -81,7 +81,13 @@ export interface TranscriptSegment {
 
 export type LessonStatus = 'published' | 'draft';
 
-export type ReaderTheme = 'light' | 'sepia' | 'dark' | 'olive';
+export type ReaderTheme =
+  | 'light'
+  | 'sepia'
+  | 'dark'
+  | 'olive'
+  | 'andalusian'
+  | 'midnight_gold';
 
 export interface Lesson {
   id: string;
@@ -284,6 +290,14 @@ export type RewardCategory =
   | 'exam_tools'
   | 'study_tools';
 
+export type RewardBadgeKind = 'badge' | 'frame';
+
+export type RewardConsumableKey =
+  | 'streak_freeze'
+  | 'double_points_pass'
+  | 'custom_reading_pack'
+  | 'extra_quiz_credits';
+
 export interface RewardShopItem {
   id: string;
   category: RewardCategory;
@@ -293,7 +307,11 @@ export interface RewardShopItem {
   descriptionEn: string;
   price: number;
   consumable?: boolean;
+  consumableKey?: RewardConsumableKey;
+  consumableGrantAmount?: number;
+  durationHours?: number;
   maxStack?: number;
+  badgeKind?: RewardBadgeKind;
   fontValue?: ArabicFontStyle;
   themeValue?: ReaderTheme;
   previewSampleAr?: string;
@@ -357,6 +375,7 @@ export interface RewardsWalletState {
   openingBalanceAmount: number;
   welcomeGiftClaimed?: boolean;
   lastDailyLoginClaimTs?: number;
+  lastDailyClaimDate?: string;
   dailyLoginStreakDays?: number;
   referralCode?: string;
   invitedUserIds?: string[];
@@ -365,6 +384,10 @@ export interface RewardsWalletState {
   referredByCode?: string;
   ownedItemIds: string[];
   equippedShopBadgeId: string | null;
+  equippedProfileFrameId?: string | null;
+  doublePointsExpiresAt?: number;
+  customReadingCredits?: number;
+  extraQuizCredits?: number;
   rewardedGoalDates: string[];
   rewardedLearnedCardIds: string[];
   rewardedLessonIds: string[];

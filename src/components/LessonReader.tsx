@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Crown,
+  Feather,
   Loader2,
   Lock,
   Minus,
@@ -15,6 +16,7 @@ import {
   Plus,
   Radio,
   RotateCcw,
+  ScrollText,
   Sparkles,
   Square,
   Sun,
@@ -36,6 +38,8 @@ import {
   VocabCard,
 } from '../types/arabic';
 import {
+  getShopItemForFont,
+  getShopItemForTheme,
   REWARD_READER_EXTRA_QUIZ_ID,
   REWARDS_SHOP_CATALOG,
 } from '../data/rewardsCatalog';
@@ -91,6 +95,8 @@ interface LessonReaderProps {
   };
   onOpenDailyMissions?: () => void;
   onOpenRewardsShop?: () => void;
+  extraQuizCredits?: number;
+  onConsumeExtraQuizCredit?: () => boolean;
 }
 
 interface ReaderThemeStyles {
@@ -380,6 +386,122 @@ const READER_THEME_PALETTES: Record<ReaderTheme, ReaderThemeStyles> = {
     quizExplanationBold: 'text-[#FACC15]',
     quizSummaryTitle: 'text-[#FACC15]',
   },
+  andalusian: {
+    article: 'border-[#D9C28B] bg-[#FBF5E4]',
+    banner: 'border-[#D9C28B] bg-gradient-to-br from-[#FDF9EE] via-[#F7EDD4] to-[#EFE0BC]/80',
+    titleAr: 'text-[#5C3D0E]',
+    titleEn: 'text-[#2D2412]',
+    description: 'text-[#6D5A36]',
+    toolbar: 'border-[#D9C28B] bg-[#F4E9CC]/90',
+    toolbarBtn: 'border-[#D4BA7E] bg-[#FDF9EE] text-[#3B2E16] hover:bg-[#F5E4B8] hover:border-[#B47B1B]',
+    toolbarBtnActive: 'bg-[#5C3D0E] text-[#FDE68A] shadow-xs ring-4 ring-[#E5CFA0]',
+    toolbarGroup: 'border-[#D4BA7E] bg-[#FDF9EE]',
+    toolbarGroupIdle: 'text-[#6D5A36] hover:text-[#2D2412]',
+    toolbarGroupActive: 'bg-[#5C3D0E] text-[#FDF9EE]',
+    fontSizeText: 'text-[#2D2412]',
+    fontSizeBtn: 'text-[#6D5A36] hover:bg-[#EFE0BC] hover:text-[#2D2412]',
+    canvasEmpty: 'border-[#D9C28B] bg-[#F4E9CC]/80 text-[#6D5A36]',
+    hintText: 'text-[#6D5A36]',
+    videoSyncBadge: 'border-[#D4BA7E] bg-[#F3E5C3] text-[#5C3D0E]',
+    legendReviewText: 'text-[#9A5B0A]',
+    legendReviewDot: 'bg-[#C48216]',
+    legendLearnedText: 'text-[#3A5224]',
+    legendLearnedDot: 'bg-[#3A5224]',
+    prose: 'text-[#282214]',
+    videoSegActive:
+      'border-r-4 border-[#B47B1B] bg-gradient-to-l from-[#F5E0AC]/85 via-[#FDF9EE] to-[#EFE0BC]/85 px-4 py-3.5 shadow-2xs ring-1 ring-[#B47B1B]/45',
+    videoSegIdle:
+      'border-r-2 border-[#D9C28B] px-4 py-2 hover:border-[#8C6423]/60 hover:bg-[#FDF9EE]/70',
+    videoSegBtnActive: 'bg-[#5C3D0E] text-[#FDE68A] shadow-2xs',
+    videoSegBtnIdle:
+      'border border-[#D4BA7E] bg-[#F3E5C3] text-[#5C3D0E] hover:border-[#B47B1B] hover:bg-[#F7E5B9]',
+    activeSentence: 'bg-[#F5E2B3]/90 ring-1 ring-[#B47B1B]/65 px-2 py-0.5',
+    wordHover: 'hover:bg-[#F1D9A0]/90 hover:text-[#282214]',
+    wordKaraoke: 'bg-[#C48216] text-[#FFFDF7] shadow-sm ring-2 ring-[#E8B948] scale-[1.03]',
+    wordSelected: 'bg-[#5C3D0E] text-[#FDE68A] ring-2 ring-[#B47B1B]/80',
+    wordVideoSpoken: 'bg-[#ECE0BE] text-[#3B2E16] hover:bg-[#F5E2B3] hover:text-[#9A5B0A]',
+    wordLearned:
+      'bg-[#E7E5C4]/90 text-[#2E421B] underline decoration-[#3A5224]/55 decoration-dotted underline-offset-[10px] hover:bg-[#DBD8B2]',
+    wordReview:
+      'bg-[#F7E0A3]/95 text-[#854D0E] underline decoration-[#B45309]/80 decoration-dotted underline-offset-[10px] hover:bg-[#F2D384]',
+    completionBar: 'border-[#E5CFA0]',
+    completedBadge: 'border-[#D4BA7E] bg-[#F3E5C3] text-[#5C3D0E]',
+    completedSub: 'text-[#6D5A36]',
+    quizSection: 'border-[#D9C28B] bg-gradient-to-br from-[#F4E8CA]/90 via-[#FBF5E4] to-[#EEDEB8]/70',
+    quizIconBox: 'bg-[#F5DFAA] text-[#854D0E] border-[#DFC07D]',
+    quizHeadingEn: 'text-[#2D2412]',
+    quizHeadingAr: 'text-[#5C3D0E]',
+    quizCard: 'border-[#D9C28B] bg-[#FDF9EE]',
+    quizQuestionNum: 'text-[#854D0E]',
+    quizCorrectText: 'text-[#3A5224]',
+    quizQuestionAr: 'text-[#282214]',
+    quizQuestionEn: 'text-[#4D3B19]',
+    quizOptionIdle: 'border-[#D9C28B] bg-[#FBF5E4] text-[#282214] hover:border-[#B47B1B] hover:bg-[#FDF9EE]',
+    quizOptionCorrect: 'border-[#3A5224] bg-[#E6E8C7] text-[#2B3E1A] font-semibold',
+    quizOptionWrong: 'border-[#C2410C] bg-[#FCE8DF] text-[#9A3412]',
+    quizOptionDim: 'border-[#E5CFA0] bg-[#FDF9EE] text-[#7D664D] opacity-75',
+    quizExplanation: 'bg-[#FBF5E4] border-[#D9C28B] text-[#4D3B19]',
+    quizExplanationBold: 'text-[#2D2412]',
+    quizSummaryTitle: 'text-[#5C3D0E]',
+  },
+  midnight_gold: {
+    article: 'border-[#3B331E] bg-[#0F131B]',
+    banner: 'border-[#3B331E] bg-gradient-to-br from-[#161B26] via-[#0F131B] to-[#1D1B14]',
+    titleAr: 'text-[#FDE047]',
+    titleEn: 'text-[#F8F5EC]',
+    description: 'text-[#C9C2B2]',
+    toolbar: 'border-[#3B331E] bg-[#151A24]',
+    toolbarBtn: 'border-[#4A4024] bg-[#1C222F] text-[#F3EFE4] hover:bg-[#252C3B] hover:border-[#FACC15]',
+    toolbarBtnActive: 'bg-[#FACC15] text-[#11151E] shadow-xs ring-4 ring-[#FACC15]/25',
+    toolbarGroup: 'border-[#4A4024] bg-[#1C222F]',
+    toolbarGroupIdle: 'text-[#C9C2B2] hover:text-[#FEF08A]',
+    toolbarGroupActive: 'bg-[#FACC15] text-[#11151E]',
+    fontSizeText: 'text-[#F8F5EC]',
+    fontSizeBtn: 'text-[#C9C2B2] hover:bg-[#262E3E] hover:text-[#FEF08A]',
+    canvasEmpty: 'border-[#3B331E] bg-[#151A24] text-[#C9C2B2]',
+    hintText: 'text-[#B8B09E]',
+    videoSyncBadge: 'border-[#4A4024] bg-[#1C222F] text-[#FDE047]',
+    legendReviewText: 'text-[#FCD34D]',
+    legendReviewDot: 'bg-[#FACC15]',
+    legendLearnedText: 'text-[#CBE4B1]',
+    legendLearnedDot: 'bg-[#84A96C]',
+    prose: 'text-[#F4EFE4]',
+    videoSegActive:
+      'border-r-4 border-[#FACC15] bg-gradient-to-l from-[#322912]/80 via-[#151A24] to-[#1D2432]/90 px-4 py-3.5 shadow-2xs ring-1 ring-[#FACC15]/45',
+    videoSegIdle:
+      'border-r-2 border-[#2D3342] px-4 py-2 hover:border-[#78652B] hover:bg-[#141923]',
+    videoSegBtnActive: 'bg-[#FACC15] text-[#11151E] shadow-2xs',
+    videoSegBtnIdle:
+      'border border-[#4A4024] bg-[#1C222F] text-[#F4EFE4] hover:border-[#FACC15] hover:bg-[#262E3F] hover:text-[#FACC15]',
+    activeSentence: 'bg-[#222836] ring-1 ring-[#FACC15]/70 px-2 py-0.5',
+    wordHover: 'hover:bg-[#262C3B] hover:text-[#FEF08A]',
+    wordKaraoke: 'bg-[#FACC15] text-[#11151E] shadow-sm ring-2 ring-[#FEF08A] scale-[1.03]',
+    wordSelected: 'bg-[#3A3016] text-[#FEF08A] ring-2 ring-[#FACC15]/85',
+    wordVideoSpoken: 'bg-[#1D2330] text-[#E6E0D0] hover:bg-[#283042] hover:text-[#FACC15]',
+    wordLearned:
+      'bg-[#1D2A1E] text-[#D7E9C4] underline decoration-[#84A96C]/70 decoration-dotted underline-offset-[10px] hover:bg-[#253626]',
+    wordReview:
+      'bg-[#352A11] text-[#FDE68A] underline decoration-[#FACC15]/80 decoration-dotted underline-offset-[10px] hover:bg-[#443515]',
+    completionBar: 'border-[#2D3342]',
+    completedBadge: 'border-[#4A4024] bg-[#1C222F] text-[#FDE68A]',
+    completedSub: 'text-[#B8B09E]',
+    quizSection: 'border-[#3B331E] bg-gradient-to-br from-[#141923] via-[#0F131B] to-[#1B1912]',
+    quizIconBox: 'bg-[#352A11] text-[#FACC15] border-[#D4A338]/45',
+    quizHeadingEn: 'text-[#F8F5EC]',
+    quizHeadingAr: 'text-[#FDE047]',
+    quizCard: 'border-[#3B331E] bg-[#151A24]',
+    quizQuestionNum: 'text-[#FACC15]',
+    quizCorrectText: 'text-[#CBE4B1]',
+    quizQuestionAr: 'text-[#F8F5EC]',
+    quizQuestionEn: 'text-[#E3DDD0]',
+    quizOptionIdle: 'border-[#353B4B] bg-[#1C222F] text-[#F4EFE4] hover:border-[#FACC15] hover:bg-[#252C3B]',
+    quizOptionCorrect: 'border-[#84A96C] bg-[#1F311D] text-[#DCF2C6] font-semibold',
+    quizOptionWrong: 'border-[#EA580C] bg-[#3E1F16] text-[#FED7AA]',
+    quizOptionDim: 'border-[#2B3140] bg-[#131822] text-[#8E939E] opacity-75',
+    quizExplanation: 'bg-[#10141D] border-[#353B4B] text-[#E3DDD0]',
+    quizExplanationBold: 'text-[#FACC15]',
+    quizSummaryTitle: 'text-[#FDE047]',
+  },
 };
 
 interface SentenceWordRange {
@@ -484,6 +606,8 @@ export function LessonReader({
   onUnlockFeatureInPlace,
   onOpenDailyMissions,
   onOpenRewardsShop,
+  extraQuizCredits = 0,
+  onConsumeExtraQuizCredit,
 }: LessonReaderProps) {
   const activeReadingTheme = normalizeReadingTheme(preferences.readingTheme);
   const themeStyles = READER_THEME_PALETTES[activeReadingTheme];
@@ -507,6 +631,11 @@ export function LessonReader({
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
   const [quizAttempt, setQuizAttempt] = useState(0);
   const [quizUnlockNotice, setQuizUnlockNotice] = useState<{
+    ok: boolean;
+    text: string;
+    missingPoints?: number;
+  } | null>(null);
+  const [toolbarUnlockNotice, setToolbarUnlockNotice] = useState<{
     ok: boolean;
     text: string;
     missingPoints?: number;
@@ -1137,10 +1266,90 @@ export function LessonReader({
     touchStartPosRef.current = null;
   };
 
+  const handleSelectOrUnlockFont = (fontValue: ArabicFontStyle, isLocked: boolean) => {
+    if (!isLocked) {
+      setToolbarUnlockNotice(null);
+      onUpdatePreferences({ ...preferences, fontStyle: fontValue });
+      return;
+    }
+
+    const shopItem = getShopItemForFont(fontValue);
+    if (!shopItem) {
+      onOpenRewardsShop?.();
+      return;
+    }
+
+    if (onUnlockFeatureInPlace) {
+      const res = onUnlockFeatureInPlace(shopItem.id);
+      if (res.ok) {
+        onUpdatePreferences({ ...preferences, fontStyle: fontValue });
+        setToolbarUnlockNotice({
+          ok: true,
+          text:
+            res.message ||
+            `تم فتح وتفعيل خط "${shopItem.titleAr}" فوراً! · ${shopItem.titleEn} unlocked & applied`,
+        });
+        return;
+      }
+      const missing = Math.max(1, res.missingPoints ?? shopItem.price);
+      setToolbarUnlockNotice({
+        ok: false,
+        missingPoints: missing,
+        text: `ينقصك ${missing} نقطة لفتح "${shopItem.titleAr}" · You need ${missing} more points to unlock ${shopItem.titleEn}.`,
+      });
+      return;
+    }
+
+    onOpenRewardsShop?.();
+  };
+
+  const handleSelectOrUnlockTheme = (themeValue: ReaderTheme, isLocked: boolean) => {
+    if (!isLocked) {
+      setToolbarUnlockNotice(null);
+      onUpdatePreferences({ ...preferences, readingTheme: themeValue });
+      return;
+    }
+
+    const shopItem = getShopItemForTheme(themeValue);
+    if (!shopItem) {
+      onOpenRewardsShop?.();
+      return;
+    }
+
+    if (onUnlockFeatureInPlace) {
+      const res = onUnlockFeatureInPlace(shopItem.id);
+      if (res.ok) {
+        onUpdatePreferences({ ...preferences, readingTheme: themeValue });
+        setToolbarUnlockNotice({
+          ok: true,
+          text:
+            res.message ||
+            `تم فتح وتطبيق سمة "${shopItem.titleAr}" فوراً! · ${shopItem.titleEn} unlocked & applied`,
+        });
+        return;
+      }
+      const missing = Math.max(1, res.missingPoints ?? shopItem.price);
+      setToolbarUnlockNotice({
+        ok: false,
+        missingPoints: missing,
+        text: `ينقصك ${missing} نقطة لفتح "${shopItem.titleAr}" · You need ${missing} more points to unlock ${shopItem.titleEn}.`,
+      });
+      return;
+    }
+
+    onOpenRewardsShop?.();
+  };
+
   const handleGenerateQuiz = async () => {
     const nextAttempt = quizAttempt + 1;
     if (nextAttempt > 1 && !hasExtraQuizUnlocked) {
-      if (onUnlockFeatureInPlace) {
+      if (extraQuizCredits > 0 && onConsumeExtraQuizCredit?.()) {
+        const remaining = Math.max(0, extraQuizCredits - 1);
+        setQuizUnlockNotice({
+          ok: true,
+          text: `تم استخدام رصيد من حزمة الاختبارات الإضافية (${remaining} متبقٍ) · Used 1 Extra Quiz Credit`,
+        });
+      } else if (onUnlockFeatureInPlace) {
         const res = onUnlockFeatureInPlace(REWARD_READER_EXTRA_QUIZ_ID);
         if (!res.ok) {
           const missing = Math.max(1, res.missingPoints ?? extraQuizPrice);
@@ -1413,10 +1622,10 @@ export function LessonReader({
             >
               {(
                 [
-                  { value: 'scheherazade', label: 'Scheherazade New' },
-                  { value: 'naskh', label: 'Modern Naskh' },
-                  { value: 'amiri', label: 'Classic Amiri' },
-                  { value: 'heritage', label: 'Heritage Literary' },
+                  { value: 'scheherazade', label: 'Scheherazade' },
+                  { value: 'naskh', label: 'Naskh' },
+                  { value: 'amiri', label: 'Amiri' },
+                  { value: 'heritage', label: 'Heritage' },
                 ] as const
               ).map((fontOpt) => {
                 const isSelected =
@@ -1425,33 +1634,33 @@ export function LessonReader({
                     (preferences.fontStyle as string) === 'cairo');
                 const isLocked =
                   Boolean(unlockedFonts) && !unlockedFonts?.includes(fontOpt.value);
+                const shopItem = isLocked ? getShopItemForFont(fontOpt.value) : undefined;
 
                 return (
                   <button
                     key={fontOpt.value}
                     type="button"
                     title={
-                      isLocked
-                        ? `${fontOpt.label} — Unlock in Rewards Shop`
+                      isLocked && shopItem
+                        ? `${shopItem.titleAr} · ${shopItem.titleEn} (${shopItem.price} pts — Click to unlock)`
                         : fontOpt.label
                     }
-                    onClick={() => {
-                      if (isLocked) {
-                        onOpenRewardsShop?.();
-                        return;
-                      }
-                      onUpdatePreferences({ ...preferences, fontStyle: fontOpt.value });
-                    }}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    onClick={() => handleSelectOrUnlockFont(fontOpt.value, isLocked)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       isSelected
                         ? themeStyles.toolbarGroupActive
                         : isLocked
-                        ? `${themeStyles.toolbarGroupIdle} opacity-75`
+                        ? `${themeStyles.toolbarGroupIdle} opacity-90 hover:opacity-100`
                         : themeStyles.toolbarGroupIdle
                     }`}
                   >
-                    {isLocked && <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />}
                     <span>{fontOpt.label}</span>
+                    {isLocked && shopItem && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                        <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                        <span>{shopItem.price} · Unlock</span>
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1491,11 +1700,11 @@ export function LessonReader({
               </button>
             </div>
 
-            {/* Reader Theme Selector: Light / Sepia / Dark / Royal Olive */}
+            {/* Reader Theme Selector: Light / Sepia / Dark / Royal Olive / Andalusian / Midnight Gold */}
             <div
               role="group"
               aria-label="Reading theme mode"
-              className={`inline-flex max-w-full flex-wrap items-center rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
+              className={`inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
             >
               {(
                 [
@@ -1503,46 +1712,42 @@ export function LessonReader({
                   { value: 'sepia', label: 'Warm Cream', ar: 'كريمي', icon: BookOpen },
                   { value: 'dark', label: 'Calm Night', ar: 'ليلي', icon: Moon },
                   { value: 'olive', label: 'Royal Olive', ar: 'زيتوني', icon: Crown },
+                  { value: 'andalusian', label: 'Andalusian', ar: 'أندلسي', icon: ScrollText },
+                  { value: 'midnight_gold', label: 'Midnight Gold', ar: 'حبر ذهبي', icon: Feather },
                 ] as const
               ).map((opt) => {
                 const Icon = opt.icon;
                 const isSelected = activeReadingTheme === opt.value;
                 const isLocked =
                   Boolean(unlockedThemes) && !unlockedThemes?.includes(opt.value);
+                const shopItem = isLocked ? getShopItemForTheme(opt.value) : undefined;
                 return (
                   <button
                     key={opt.value}
                     type="button"
                     aria-pressed={isSelected}
                     title={
-                      isLocked
-                        ? `${opt.label} · ${opt.ar} — Unlock in Rewards Shop`
+                      isLocked && shopItem
+                        ? `${shopItem.titleAr} · ${shopItem.titleEn} (${shopItem.price} pts — Click to unlock)`
                         : `${opt.label} · ${opt.ar}`
                     }
-                    onClick={() => {
-                      if (isLocked) {
-                        onOpenRewardsShop?.();
-                        return;
-                      }
-                      onUpdatePreferences({
-                        ...preferences,
-                        readingTheme: opt.value,
-                      });
-                    }}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    onClick={() => handleSelectOrUnlockTheme(opt.value, isLocked)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       isSelected
                         ? themeStyles.toolbarGroupActive
                         : isLocked
-                        ? `${themeStyles.toolbarGroupIdle} opacity-75`
+                        ? `${themeStyles.toolbarGroupIdle} opacity-90 hover:opacity-100`
                         : themeStyles.toolbarGroupIdle
                     }`}
                   >
-                    {isLocked ? (
-                      <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    )}
+                    {!isLocked && <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />}
                     <span>{opt.ar} · {opt.label}</span>
+                    {isLocked && shopItem && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                        <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                        <span>{shopItem.price} · Unlock</span>
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1595,6 +1800,46 @@ export function LessonReader({
             )}
           </div>
         </div>
+
+        {toolbarUnlockNotice && (
+          <div
+            role="status"
+            className={`border-b px-4 py-2.5 sm:px-10 flex flex-wrap items-center justify-between gap-2 text-xs ${
+              toolbarUnlockNotice.ok
+                ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                : 'border-[#E8C97A] bg-[#FEF9EC] text-[#6E4F0E]'
+            }`}
+          >
+            <span className="font-semibold min-w-0 flex-1">{toolbarUnlockNotice.text}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {!toolbarUnlockNotice.ok && (onOpenDailyMissions || onOpenRewardsShop) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolbarUnlockNotice(null);
+                    if (onOpenDailyMissions) {
+                      onOpenDailyMissions();
+                    } else {
+                      onOpenRewardsShop?.();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#2D3B22] px-2.5 py-1 text-[11px] font-bold text-[#FACC15] hover:bg-[#3B4D2B] whitespace-nowrap cursor-pointer"
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  <span>اكسب نقاطاً · Earn Points</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setToolbarUnlockNotice(null)}
+                aria-label="Dismiss appearance notice"
+                className="rounded p-1 hover:bg-black/5 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Synchronized YouTube Video Player (completely hidden for text-only lessons) */}
         {hasVideoUrl && showVideo && lesson.youtubeUrl && (
@@ -2070,20 +2315,25 @@ export function LessonReader({
                         onClick={handleGenerateQuiz}
                         disabled={quizLoading}
                         className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
-                          hasExtraQuizUnlocked
+                          hasExtraQuizUnlocked || extraQuizCredits > 0
                             ? 'bg-[#2D3B22] text-white hover:bg-[#3E522D]'
                             : 'border border-[#E8B948]/70 bg-[#FBF3DC] text-[#7A560B] hover:bg-[#F7E8BD]'
                         }`}
                       >
-                        {hasExtraQuizUnlocked ? (
+                        {hasExtraQuizUnlocked || extraQuizCredits > 0 ? (
                           <RotateCcw className="h-3.5 w-3.5 text-[#E8B948]" aria-hidden="true" />
                         ) : (
                           <Lock className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                         )}
                         <span>اختبار جديد · New Quiz</span>
-                        {!hasExtraQuizUnlocked && (
+                        {!hasExtraQuizUnlocked && extraQuizCredits > 0 && (
+                          <span className="rounded-md bg-[#3E522D] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
+                            {extraQuizCredits} رصيد · Credit
+                          </span>
+                        )}
+                        {!hasExtraQuizUnlocked && extraQuizCredits <= 0 && (
                           <span className="rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
-                            {extraQuizPrice} pts · Unlock
+                            {extraQuizPrice} · Unlock
                           </span>
                         )}
                       </button>

@@ -11,6 +11,8 @@ export const READER_THEME_OPTIONS: ReadonlyArray<{
   { value: 'sepia', labelEn: 'Sepia', labelAr: 'دافئ' },
   { value: 'dark', labelEn: 'Dark', labelAr: 'ليلي' },
   { value: 'olive', labelEn: 'Royal Olive', labelAr: 'زيتوني ملكي' },
+  { value: 'andalusian', labelEn: 'Andalusian', labelAr: 'مخطوطة أندلسية' },
+  { value: 'midnight_gold', labelEn: 'Midnight Gold', labelAr: 'الحبر الذهبي' },
 ];
 
 export function normalizeReadingTheme(raw?: unknown): ReaderTheme {
@@ -19,6 +21,8 @@ export function normalizeReadingTheme(raw?: unknown): ReaderTheme {
   if (normalized === 'sepia') return 'sepia';
   if (normalized === 'dark') return 'dark';
   if (normalized === 'olive') return 'olive';
+  if (normalized === 'andalusian') return 'andalusian';
+  if (normalized === 'midnight_gold') return 'midnight_gold';
   return 'light';
 }
 
@@ -32,7 +36,9 @@ export function readStoredReadingTheme(): ReaderTheme | null {
       normalized === 'light' ||
       normalized === 'sepia' ||
       normalized === 'dark' ||
-      normalized === 'olive'
+      normalized === 'olive' ||
+      normalized === 'andalusian' ||
+      normalized === 'midnight_gold'
     ) {
       return normalized;
     }

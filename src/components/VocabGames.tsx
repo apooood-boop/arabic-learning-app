@@ -984,7 +984,14 @@ export function QuizMode({
   const firstExample = currentQuestion.card.examples[0];
   const cardTags = normalizeVocabTags(currentQuestion.card.tags);
   const strippedTarget = stripTashkeel(currentQuestion.card.wordWithTashkeel).trim();
-  const firstLetterHint = strippedTarget ? strippedTarget[0] : '';
+  const targetLettersOnly = strippedTarget.replace(/[\s\p{P}\u0640]/gu, '');
+  const lettersCount = targetLettersOnly.length || strippedTarget.length;
+  const lastLetterHint =
+    targetLettersOnly.length > 0
+      ? targetLettersOnly[targetLettersOnly.length - 1]
+      : strippedTarget.length > 0
+      ? strippedTarget[strippedTarget.length - 1]
+      : '';
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -1408,18 +1415,22 @@ export function QuizMode({
                   />
                 )}
 
-                {!isQuestionAnswered && firstLetterHint && (
+                {!isQuestionAnswered && lastLetterHint && (
                   <button
                     type="button"
                     onClick={() => setShowLetterHint((prev) => !prev)}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-white px-3 py-1.5 text-xs font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] transition-colors cursor-pointer"
                   >
                     <Sparkles className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                    <span>
-                      {showLetterHint
-                        ? `Starts with "${firstLetterHint}" · ${strippedTarget.length} letters`
-                        : 'Letter Hint · تلميح'}
-                    </span>
+                    {showLetterHint ? (
+                      <span dir="ltr" className="inline-flex items-center gap-1 text-left">
+                        <span>{lettersCount} letters · Ends with &ldquo;</span>
+                        <bdi dir="rtl" className="font-arabic-cairo font-bold">{lastLetterHint}</bdi>
+                        <span>&rdquo;</span>
+                      </span>
+                    ) : (
+                      <span>Letter Hint · تلميح</span>
+                    )}
                   </button>
                 )}
 

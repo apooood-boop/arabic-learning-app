@@ -17,13 +17,19 @@ import {
   formatBadgeAchievementDate,
   getStreakMilestoneTargetsForDisplay,
 } from '../data/streakMilestones';
-import { REWARDS_SHOP_CATALOG } from '../data/rewardsCatalog';
+import { getShopCollectibleVisual, REWARDS_SHOP_CATALOG } from '../data/rewardsCatalog';
 import { getQalamRankInfo } from '../data/qalamRanks';
 import type {
   StreakBadgeTier,
   StreakMilestoneDefinition,
   UnlockedStreakBadge,
 } from '../types/arabic';
+import { getUserInitials } from '../utils/auth';
+import {
+  CollectibleEmblemGlyph,
+  CompactShopBadgeEmblem,
+  FramedUserAvatar,
+} from './ProfileBadgeVisual';
 
 export interface BadgesDrawerProps {
   isOpen: boolean;
@@ -42,6 +48,10 @@ export interface BadgesDrawerProps {
   onStartStudying?: () => void;
   ownedShopBadgeIds?: string[];
   equippedShopBadgeId?: string | null;
+  equippedProfileFrameId?: string | null;
+  onEquipShopBadge?: (badgeId: string | null) => void;
+  onEquipProfileFrame?: (frameId: string | null) => void;
+  userName?: string;
   rewardPoints?: number;
   totalEarnedPoints?: number;
   onOpenRewardsShop?: () => void;
@@ -168,6 +178,10 @@ export function BadgesDrawer({
   onStartStudying,
   ownedShopBadgeIds = [],
   equippedShopBadgeId = null,
+  equippedProfileFrameId = null,
+  onEquipShopBadge,
+  onEquipProfileFrame,
+  userName = 'Learner',
   rewardPoints = 0,
   totalEarnedPoints = 0,
   onOpenRewardsShop,
@@ -350,6 +364,53 @@ export function BadgesDrawer({
 
         {/* Scrollable Body */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-6">
+          {/* Learner Profile & Active Frame/Badge Identity */}
+          <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <FramedUserAvatar
+                initials={getUserInitials(userName)}
+                equippedFrameId={equippedProfileFrameId}
+                size="lg"
+                surface="light"
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <p className="font-display text-base font-bold text-[#1F2718] truncate">
+                    {userName}
+                  </p>
+                  <CompactShopBadgeEmblem
+                    equippedBadgeId={equippedShopBadgeId}
+                    equippedFrameId={equippedProfileFrameId}
+                    rankTitleAr={qalamRankInfo.currentRank.titleAr}
+                    rankTitleEn={qalamRankInfo.currentRank.titleEn}
+                    tooltipAlign="center"
+                    size="md"
+                  />
+                </div>
+                <p className="text-xs font-semibold text-[#5A6552]">
+                  <span dir="rtl" lang="ar" className="font-arabic-cairo text-[#2D3B22]">
+                    {qalamRankInfo.currentRank.titleAr}
+                  </span>
+                  {' · '}
+                  {qalamRankInfo.currentRank.titleEn}
+                </p>
+              </div>
+            </div>
+            {onOpenRewardsShop && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenRewardsShop();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3 py-2 text-xs font-bold text-[#FACC15] hover:bg-[#3B4D2B] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>المتجر · {rewardPoints} pts</span>
+              </button>
+            )}
+          </div>
+
           {/* Consistency Summary & Filter Toolbar */}
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 sm:p-5 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:divide-x sm:divide-[#EEF2E9]">
@@ -655,20 +716,20 @@ export function BadgesDrawer({
             </section>
           )}
 
-          {/* Rewards Shop Achievement Badges Section */}
+          {/* Rewards Shop Achievement Badges & Profile Frames Section */}
           {showUnlockedSection && (ownedShopBadgeIds.length > 0 || onOpenRewardsShop) && (
-            <section aria-label="Shop achievement badges" className="space-y-3">
+            <section aria-label="Shop achievement badges and profile frames" className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                   <h3 className="font-display text-base font-bold text-[#1F2718]">
-                    Achievement Badges
+                    Badges &amp; Profile Frames
                   </h3>
                   <span
                     dir="rtl"
                     lang="ar"
                     className="font-arabic-cairo text-sm font-bold text-[#3B4D2B]"
                   >
-                    شارات متجر المكافآت
+                    أوسمة وإطارات متجر المكافآت
                   </span>
                 </div>
                 {onOpenRewardsShop && (
@@ -689,8 +750,9 @@ export function BadgesDrawer({
 
               {ownedShopBadgeIds.length === 0 ? (
                 <div className="rounded-2xl border border-[#DCE5D3] bg-white px-4 py-3.5 text-xs text-[#5A6552]">
-                  Unlock honorary badges like <strong className="text-[#2D3B22]">Dedicated Reader</strong> and{' '}
-                  <strong className="text-[#2D3B22]">Vocab Keeper</strong> using your Achievement Points in the Rewards Shop.
+                  Unlock badges and ornate profile frames like{' '}
+                  <strong className="text-[#2D3B22]">Guardian of Dād</strong> and{' '}
+                  <strong className="text-[#2D3B22]">Golden Calligrapher Frame</strong> in the Rewards Shop.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -699,34 +761,85 @@ export function BadgesDrawer({
                       item.category === 'achievement_badge' &&
                       ownedShopBadgeIds.includes(item.id)
                   ).map((badge) => {
-                    const isEquipped = equippedShopBadgeId === badge.id;
+                    const isFrame = badge.badgeKind === 'frame';
+                    const isEquipped = isFrame
+                      ? equippedProfileFrameId === badge.id
+                      : equippedShopBadgeId === badge.id;
+                    const visual = getShopCollectibleVisual(badge.id);
+
                     return (
                       <article
                         key={badge.id}
-                        className="flex items-start justify-between gap-3 rounded-2xl border border-[#D4A338]/70 bg-gradient-to-br from-[#FFFDF4] via-white to-[#FBF3DC]/75 p-4 shadow-2xs"
+                        className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 shadow-2xs transition-all ${
+                          isEquipped
+                            ? 'border-[#3E522D] bg-gradient-to-br from-[#F7FAF3] via-white to-[#EEF2E9]/70'
+                            : 'border-[#D4A338]/70 bg-gradient-to-br from-[#FFFDF4] via-white to-[#FBF3DC]/75'
+                        }`}
                       >
                         <div className="flex items-start gap-3 min-w-0">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D4A338]/60 bg-gradient-to-br from-[#FEF08A] to-[#D4A338] text-[#1F2718]">
-                            <Crown className="h-5 w-5" aria-hidden="true" />
-                          </div>
-                          <div className="min-w-0 space-y-0.5">
-                            <h4
-                              dir="rtl"
-                              lang="ar"
-                              className="font-arabic-cairo text-sm font-bold text-[#1F2718]"
+                          {visual ? (
+                            <span
+                              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border shadow-2xs ${visual.badgeBgClass} ${visual.badgeBorderClass} ${visual.badgeTextClass}`}
                             >
-                              {badge.titleAr}
-                            </h4>
+                              <CollectibleEmblemGlyph
+                                visual={visual}
+                                iconClassName="h-5 w-5"
+                                glyphClassName="text-xl"
+                              />
+                            </span>
+                          ) : (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#D4A338]/60 bg-gradient-to-br from-[#FEF08A] to-[#D4A338] text-[#1F2718]">
+                              <Crown className="h-5 w-5" aria-hidden="true" />
+                            </div>
+                          )}
+                          <div className="min-w-0 space-y-0.5 flex-1">
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              <h4
+                                dir="rtl"
+                                lang="ar"
+                                className="font-arabic-cairo text-sm font-bold text-[#1F2718]"
+                              >
+                                {badge.titleAr}
+                              </h4>
+                              <span className="rounded-md bg-[#EEF2E9] px-1.5 py-0.5 text-[10px] font-bold text-[#2D3B22]">
+                                {isFrame ? 'إطار · Frame' : 'وسام · Badge'}
+                              </span>
+                            </div>
                             <p className="text-xs font-semibold text-[#5A6552]">{badge.titleEn}</p>
                             <p className="text-[11px] text-[#6B7861] leading-snug">
                               {badge.descriptionEn}
                             </p>
                           </div>
                         </div>
-                        {isEquipped && (
-                          <span className="shrink-0 rounded-md border border-[#3E522D]/30 bg-[#EEF2E9] px-2 py-0.5 text-[10px] font-bold text-[#2D3B22]">
-                            مفعّل · Active
-                          </span>
+
+                        {(onEquipShopBadge || onEquipProfileFrame) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isFrame) {
+                                onEquipProfileFrame?.(isEquipped ? null : badge.id);
+                              } else {
+                                onEquipShopBadge?.(isEquipped ? null : badge.id);
+                              }
+                            }}
+                            className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                              isEquipped
+                                ? 'border border-[#3E522D]/35 bg-[#EEF2E9] text-[#2D3B22] hover:bg-[#E2EAD9]'
+                                : 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
+                            }`}
+                          >
+                            {isEquipped ? (
+                              <>
+                                <CheckCircle2 className="h-3.5 w-3.5 text-[#3E522D]" aria-hidden="true" />
+                                <span className="font-arabic-cairo">مفعّل (انقر للإزالة) · Active</span>
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span className="font-arabic-cairo">تجهيز في الملف · Equip</span>
+                              </>
+                            )}
+                          </button>
                         )}
                       </article>
                     );

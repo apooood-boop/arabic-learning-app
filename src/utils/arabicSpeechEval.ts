@@ -114,6 +114,7 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
 
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
   const finalSegmentsRef = useRef<string[]>([]);
+  const accumulatedBaseTranscriptRef = useRef('');
   const manualStopRef = useRef(false);
   const timerRef = useRef<number | null>(null);
 
@@ -151,6 +152,7 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
       recognitionRef.current = null;
     }
     finalSegmentsRef.current = [];
+    accumulatedBaseTranscriptRef.current = '';
     setIsListening(false);
     setTranscript('');
     setInterimTranscript('');
@@ -176,10 +178,12 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
 
     manualStopRef.current = false;
     finalSegmentsRef.current = [];
+    accumulatedBaseTranscriptRef.current = '';
     setTranscript('');
     setInterimTranscript('');
     setErrorKind(null);
     setElapsedSeconds(0);
+    setIsListening(true);
 
     try {
       const rec = new Ctor();
@@ -211,7 +215,8 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
             interim += (interim ? ' ' : '') + text;
           }
         }
-        const combinedFinal = finalized.trim();
+        const base = accumulatedBaseTranscriptRef.current;
+        const combinedFinal = [base, finalized].filter(Boolean).join(' ').trim();
         if (combinedFinal) {
           finalSegmentsRef.current = [combinedFinal];
           setTranscript(combinedFinal);
@@ -232,24 +237,40 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
         } else if (code === 'network') {
           setErrorKind('network');
         } else if (code === 'aborted') {
-          if (!manualStopRef.current) {
+          if (!manualStopRef.current && !continuous) {
             setErrorKind('aborted');
           }
         } else {
           setErrorKind('unknown');
         }
-        if (code !== 'no-speech' || !continuous) {
+        if ((code !== 'no-speech' && code !== 'aborted') || !continuous) {
           clearTimer();
           setIsListening(false);
         }
       };
 
       rec.onend = () => {
+        // In continuous mode, if not stopped manually, auto-restart to preserve continuous recording
+        if (continuous && !manualStopRef.current && recognitionRef.current === rec) {
+          if (finalSegmentsRef.current[0]) {
+            accumulatedBaseTranscriptRef.current = finalSegmentsRef.current[0];
+          }
+          try {
+            rec.start();
+            return;
+          } catch {
+            // If restart fails, proceed to clean teardown
+          }
+        }
+
         clearTimer();
         setIsListening(false);
         setInterimTranscript((currentInterim) => {
           if (currentInterim.trim() && finalSegmentsRef.current.length === 0) {
-            setTranscript(currentInterim.trim());
+            const finalWithInterim = [accumulatedBaseTranscriptRef.current, currentInterim.trim()]
+              .filter(Boolean)
+              .join(' ');
+            setTranscript(finalWithInterim);
           }
           return '';
         });

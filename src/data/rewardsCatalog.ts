@@ -37,11 +37,13 @@ export const REWARD_AUDIO_NATURAL_PHRASING_ID = 'audio-natural-phrasing';
 export const REWARD_AUDIO_SLOW_SPEED_ID = 'audio-slow-speed';
 export const REWARD_AUDIO_AUTO_LOOP_ID = 'audio-auto-loop';
 export const REWARD_AUDIO_EXTRA_PACK_ID = 'audio-extra-pack';
+export const REWARD_AUDIO_SLOW_PHRASE_ID = 'audio-slow-phrase-breakdown';
+export const REWARD_AUDIO_CALM_CHIME_ID = 'audio-calm-chime';
 export const REWARD_EXAM_SMART_HINTS_ID = 'exam-smart-hints';
 export const REWARD_EXAM_MISTAKE_REVIEW_ID = 'exam-mistake-review';
 export const REWARD_EXAM_CHALLENGE_MODE_ID = 'exam-challenge-mode';
 
-// 10 Core learning unlockable features
+// Core learning unlockable features
 export const REWARD_VOCAB_MORE_EXAMPLES_ID = 'vocab-more-examples';
 export const REWARD_VOCAB_ADVANCED_FILTER_ID = 'vocab-advanced-filter';
 export const REWARD_EXAM_CUSTOM_Q_COUNT_ID = 'exam-custom-q-count';
@@ -54,6 +56,18 @@ export const REWARD_AUDIO_DICTATION_SENTENCE_ID = 'audio-dictation-sentence';
 export const REWARD_AUDIO_GEN_MORE_SENTENCES_ID = 'audio-gen-more-sentences';
 export const REWARD_AUDIO_REPEAT_SENTENCES_ID = 'audio-repeat-sentences';
 
+// Priority Consumables (renewable)
+export const REWARD_2X_POINTS_PASS_ID = 'consumable-2x-points-pass';
+export const REWARD_CUSTOM_READING_PACK_ID = 'consumable-custom-reading-pack';
+export const REWARD_EXTRA_QUIZ_CREDITS_ID = 'consumable-extra-quiz-credits';
+
+// Prestigious Badges & Profile Frames
+export const REWARD_BADGE_DEDICATED_READER_ID = 'badge-dedicated-reader';
+export const REWARD_BADGE_VOCAB_KEEPER_ID = 'badge-vocab-keeper';
+export const REWARD_BADGE_GUARDIAN_DAD_ID = 'badge-guardian-dad';
+export const REWARD_FRAME_GOLDEN_CALLIGRAPHER_ID = 'frame-golden-calligrapher';
+export const REWARD_BADGE_KNIGHT_ELOQUENCE_ID = 'badge-knight-eloquence';
+
 export function getDailyLoginPointsForStreak(streakDays: number): number {
   const safeDays = Math.max(1, streakDays || 1);
   return Math.min(
@@ -64,7 +78,8 @@ export function getDailyLoginPointsForStreak(streakDays: number): number {
 
 export function canClaimDailyLoginBonus(
   lastClaimTs?: number,
-  currentStreak?: number
+  currentStreak?: number,
+  lastClaimDate?: string
 ): {
   canClaim: boolean;
   isConsecutive: boolean;
@@ -77,7 +92,20 @@ export function canClaimDailyLoginBonus(
   const ONE_DAY_MS = 24 * 3600 * 1000;
   const TWO_DAYS_MS = 48 * 3600 * 1000;
 
-  if (!lastClaimTs) {
+  const localNow = new Date();
+  const localToday = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, '0')}-${String(localNow.getDate()).padStart(2, '0')}`;
+  const utcToday = localNow.toISOString().slice(0, 10);
+
+  // Check if claimed today by explicit date or timestamp
+  const isClaimedToday =
+    Boolean(lastClaimDate && (lastClaimDate === localToday || lastClaimDate === utcToday)) ||
+    Boolean(
+      lastClaimTs &&
+        (new Date(lastClaimTs).toDateString() === localNow.toDateString() ||
+          now - lastClaimTs < ONE_DAY_MS)
+    );
+
+  if (!lastClaimTs && !lastClaimDate) {
     const nextStreak = currentStreak && currentStreak > 0 ? currentStreak : 1;
     return {
       canClaim: true,
@@ -89,9 +117,9 @@ export function canClaimDailyLoginBonus(
     };
   }
 
-  const diffMs = now - lastClaimTs;
-  if (diffMs < ONE_DAY_MS) {
-    const msRemaining = ONE_DAY_MS - diffMs;
+  if (isClaimedToday) {
+    const diffMs = lastClaimTs ? Math.max(0, now - lastClaimTs) : 0;
+    const msRemaining = Math.max(0, ONE_DAY_MS - diffMs);
     const hoursRemaining = Math.max(1, Math.ceil(msRemaining / (3600 * 1000)));
     return {
       canClaim: false,
@@ -103,6 +131,7 @@ export function canClaimDailyLoginBonus(
     };
   }
 
+  const diffMs = lastClaimTs ? now - lastClaimTs : TWO_DAYS_MS + 1000;
   const isConsecutive = diffMs <= TWO_DAYS_MS;
   const nextStreak = isConsecutive ? (currentStreak || 0) + 1 : 1;
   const pointsToAward = getDailyLoginPointsForStreak(nextStreak);
@@ -129,8 +158,8 @@ export const REWARD_CATEGORY_META: ReadonlyArray<{
 }> = [
   {
     id: 'streak_protection',
-    titleAr: 'حماية السلسلة',
-    titleEn: 'Streak Protection',
+    titleAr: 'التعزيز وحماية السلسلة',
+    titleEn: 'Boosts & Streak Protection',
   },
   {
     id: 'study_tools',
@@ -159,24 +188,62 @@ export const REWARD_CATEGORY_META: ReadonlyArray<{
   },
   {
     id: 'achievement_badge',
-    titleAr: 'شارات الإنجاز',
-    titleEn: 'Achievement Badges',
+    titleAr: 'الأوسمة وإطارات الملف',
+    titleEn: 'Badges & Profile Frames',
   },
 ];
 
 export const REWARDS_SHOP_CATALOG: RewardShopItem[] = [
   {
+    id: REWARD_2X_POINTS_PASS_ID,
+    category: 'streak_protection',
+    titleAr: 'تذكرة مضاعفة النقاط (24 ساعة)',
+    titleEn: '2x Points Pass (24h)',
+    descriptionAr: 'تضاعف نقاط المراجعة وإتقان المفردات والدروس لمدة 24 ساعة متواصلة (قابلة للتجديد عند الانتهاء).',
+    descriptionEn: 'Doubles review, mastery, and study points for 24 hours (renewable upon expiry).',
+    price: 65,
+    consumable: true,
+    consumableKey: 'double_points_pass',
+    durationHours: 24,
+  },
+  {
     id: 'streak-freeze',
     category: 'streak_protection',
     titleAr: 'تجميد السلسلة',
     titleEn: 'Streak Freeze',
-    descriptionAr: 'يحمي سلسلتك تلقائياً عند غياب يوم واحد (الحد الأقصى شحنتان).',
-    descriptionEn: 'Automatically protects your streak if you miss 1 study day (max 2 charges).',
+    descriptionAr: 'يحمي سلسلتك تلقائياً عند غياب يوم واحد (الحد الأقصى شحنتان، قابل للتجديد عند الاستهلاك).',
+    descriptionEn: 'Automatically protects your streak if you miss 1 study day (max 2 charges, renewable).',
     price: 60,
     consumable: true,
+    consumableKey: 'streak_freeze',
     maxStack: MAX_STREAK_FREEZE_CHARGES,
   },
-  // 10 Core unlockable features
+  // Priority Consumables in Study Tools first
+  {
+    id: REWARD_CUSTOM_READING_PACK_ID,
+    category: 'study_tools',
+    titleAr: 'حزمة نصوص مخصصة',
+    titleEn: 'Custom Reading Pack',
+    descriptionAr: 'تمنحك 3 أرصدة إضافية لتوليد نصوص قراءة عربية مخصصة بالذكاء الاصطناعي حسب مستواك واهتمامك (إضافة نصوصك اليدوية مجانية دائماً).',
+    descriptionEn: 'Grants +3 credits to generate tailored AI Arabic reading passages in Add Lesson (manual texts remain free).',
+    price: 35,
+    consumable: true,
+    consumableKey: 'custom_reading_pack',
+    consumableGrantAmount: 3,
+  },
+  {
+    id: REWARD_EXTRA_QUIZ_CREDITS_ID,
+    category: 'study_tools',
+    titleAr: 'حزمة اختبارات إضافية',
+    titleEn: 'Extra Quiz Credits',
+    descriptionAr: 'تمنحك 3 محاولات لتوليد اختبارات فهم إضافية داخل النصوص مع إبقاء الاختبار الأول مجانياً بالكامل.',
+    descriptionEn: 'Grants +3 extra reading comprehension quiz credits while keeping your first quiz 100% free.',
+    price: 25,
+    consumable: true,
+    consumableKey: 'extra_quiz_credits',
+    consumableGrantAmount: 3,
+  },
+  // Core unlockable study tools
   {
     id: REWARD_VOCAB_MORE_EXAMPLES_ID,
     category: 'study_tools',
@@ -198,10 +265,10 @@ export const REWARDS_SHOP_CATALOG: RewardShopItem[] = [
   {
     id: REWARD_READER_EXTRA_QUIZ_ID,
     category: 'study_tools',
-    titleAr: 'توليد اختبارات فهم إضافية للنصوص',
-    titleEn: 'Extra Reading Quizzes',
-    descriptionAr: 'يتيح توليد اختبار فهم جديد ومتجدد بعد الاختبار الأول (أول اختبار فهم مجاني 100% لكل نص).',
-    descriptionEn: 'Generate fresh extra comprehension quizzes after your first attempt (first quiz is 100% free).',
+    titleAr: 'توليد اختبارات فهم إضافية للنصوص (دائم)',
+    titleEn: 'Extra Reading Quizzes (Permanent)',
+    descriptionAr: 'يفتح توليد اختبارات فهم متجددة بلا حدود بعد الاختبار الأول (أول اختبار فهم مجاني 100% لكل نص).',
+    descriptionEn: 'Permanently unlocks unlimited fresh comprehension quizzes after your first attempt (first quiz is free).',
     price: 25,
   },
   {
@@ -304,6 +371,24 @@ export const REWARDS_SHOP_CATALOG: RewardShopItem[] = [
     price: 85,
   },
   {
+    id: REWARD_AUDIO_CALM_CHIME_ID,
+    category: 'audio_studio',
+    titleAr: 'نغمات إتمام هادئة',
+    titleEn: 'Calm Chime Feedback',
+    descriptionAr: 'نغمة صوتية دافئة وهادئة تُعزف عند إتقان النطق أو إتمام تمارين الإملاء والاستماع.',
+    descriptionEn: 'Soft, calming harmonic chime upon completing pronunciation drills or dictation accurately.',
+    price: 75,
+  },
+  {
+    id: REWARD_AUDIO_SLOW_PHRASE_ID,
+    category: 'audio_studio',
+    titleAr: 'تقطيع صوتي متأنٍ للجمل',
+    titleEn: 'Slow Phrase Breakdown',
+    descriptionAr: 'يفصل الجملة إلى مقاطع قصيرة مع وقفات هادئة لتمييز التشكيل ومخارج الحروف بوضوح تام.',
+    descriptionEn: 'Breaks sentences into slow, paced phrase chunks with short pauses for crystal-clear articulation.',
+    price: 90,
+  },
+  {
     id: REWARD_AUDIO_NATURAL_PHRASING_ID,
     category: 'audio_studio',
     titleAr: 'سلامة الجمل والتعبير',
@@ -403,22 +488,74 @@ export const REWARDS_SHOP_CATALOG: RewardShopItem[] = [
     themeValue: 'olive',
   },
   {
-    id: 'badge-dedicated-reader',
+    id: 'theme-andalusian',
+    category: 'reader_theme',
+    titleAr: 'المخطوطة الأندلسية',
+    titleEn: 'Andalusian Parchment',
+    descriptionAr: 'ورق عاجي دافئ مستوحى من المخطوطات الأندلسية بحواف ذهبية ناعمة وحبر زيتي عميق.',
+    descriptionEn: 'Warm Andalusian manuscript parchment with antique gold borders and deep olive-sepia ink.',
+    price: 120,
+    themeValue: 'andalusian',
+  },
+  {
+    id: 'theme-midnight-gold',
+    category: 'reader_theme',
+    titleAr: 'الحبر الليلي الذهبي',
+    titleEn: 'Midnight Gold Ink',
+    descriptionAr: 'خلفية حبرية داكنة فاخرة مع نص عاجي دافئ وإبرازات ذهبية مريحة للقراءة الليلية.',
+    descriptionEn: 'Deep obsidian night-ink backdrop paired with warm ivory script and subtle gold highlights.',
+    price: 150,
+    themeValue: 'midnight_gold',
+  },
+  {
+    id: REWARD_BADGE_DEDICATED_READER_ID,
     category: 'achievement_badge',
+    badgeKind: 'badge',
     titleAr: 'قارئ مثابر',
     titleEn: 'Dedicated Reader',
-    descriptionAr: 'وسام شرف يظهر في ملفك وقائمة الأوسمة تقديراً لالتزامك بالقراءة.',
-    descriptionEn: 'Honorary badge displayed in your profile and Badges showcase.',
+    descriptionAr: 'وسام شرف يظهر بجانب اسمك في الترويسة وقائمة الأوسمة تقديراً لالتزامك بالقراءة.',
+    descriptionEn: 'Honorary badge icon displayed beside your name and inside your Profile switcher.',
     price: 50,
   },
   {
-    id: 'badge-vocab-keeper',
+    id: REWARD_BADGE_VOCAB_KEEPER_ID,
     category: 'achievement_badge',
+    badgeKind: 'badge',
     titleAr: 'حافظ المفردات',
     titleEn: 'Vocab Keeper',
     descriptionAr: 'شارة مرموقة تكرّم مثابرتك في حفظ ومراجعة المفردات العربية.',
     descriptionEn: 'Prestigious emblem celebrating your vocabulary retention mastery.',
     price: 100,
+  },
+  {
+    id: REWARD_BADGE_GUARDIAN_DAD_ID,
+    category: 'achievement_badge',
+    badgeKind: 'badge',
+    titleAr: 'وسام سادن الضاد',
+    titleEn: 'Guardian of Dād',
+    descriptionAr: 'وسام رفيع للملتزمين بحفظ جمال الضاد وبلاغة المفردات في رحلة التعلّم.',
+    descriptionEn: 'Distinguished emblem honoring dedicated stewardship of the Arabic language.',
+    price: 200,
+  },
+  {
+    id: REWARD_FRAME_GOLDEN_CALLIGRAPHER_ID,
+    category: 'achievement_badge',
+    badgeKind: 'frame',
+    titleAr: 'إطار الخطاط الذهبي',
+    titleEn: 'Golden Calligrapher Frame',
+    descriptionAr: 'إطار ذهبي مزخرف يحيط بأيقونة ملفك الشخصي في الشريط العلوي وبروفايلك.',
+    descriptionEn: 'Ornate gold calligraphic ring framing your profile avatar across the app.',
+    price: 350,
+  },
+  {
+    id: REWARD_BADGE_KNIGHT_ELOQUENCE_ID,
+    category: 'achievement_badge',
+    badgeKind: 'badge',
+    titleAr: 'وسام فارس الفصاحة',
+    titleEn: 'Knight of Eloquence',
+    descriptionAr: 'أرفع أوسمة قلم للّغويين المتقدّمين وأصحاب النفس الطويل في الفصاحة والبيان.',
+    descriptionEn: 'Qalam’s supreme collector emblem for steadfast masters of Arabic eloquence.',
+    price: 500,
   },
 ];
 
@@ -434,6 +571,10 @@ export const DEFAULT_REWARDS_WALLET: RewardsWalletState = {
   openingBalanceAmount: 0,
   ownedItemIds: [],
   equippedShopBadgeId: null,
+  equippedProfileFrameId: null,
+  doublePointsExpiresAt: 0,
+  customReadingCredits: 0,
+  extraQuizCredits: 0,
   rewardedGoalDates: [],
   rewardedLearnedCardIds: [],
   rewardedLessonIds: [],
@@ -534,3 +675,113 @@ export function computeOpeningBalanceFromProgress(params: {
     seededMilestones,
   };
 }
+
+export function getDoublePointsRemainingMs(
+  wallet: Pick<RewardsWalletState, 'doublePointsExpiresAt'> | null | undefined,
+  now = Date.now()
+): number {
+  const expiresAt = Number(wallet?.doublePointsExpiresAt || 0);
+  return expiresAt > now ? expiresAt - now : 0;
+}
+
+export function isDoublePointsActive(
+  wallet: Pick<RewardsWalletState, 'doublePointsExpiresAt'> | null | undefined,
+  now = Date.now()
+): boolean {
+  return getDoublePointsRemainingMs(wallet, now) > 0;
+}
+
+export function formatDoublePointsCountdown(ms: number): string {
+  if (ms <= 0) return '0m';
+  const totalMinutes = Math.max(1, Math.ceil(ms / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0) {
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  return `${minutes}m`;
+}
+
+export interface ShopCollectibleVisual {
+  id: string;
+  kind: 'badge' | 'frame';
+  iconKey: 'book' | 'library' | 'dad' | 'frame' | 'crown';
+  glyphAr?: string;
+  badgeBgClass: string;
+  badgeBorderClass: string;
+  badgeTextClass: string;
+  ringClass: string;
+  titleAr: string;
+  titleEn: string;
+}
+
+export function getShopCollectibleVisual(itemId?: string | null): ShopCollectibleVisual | null {
+  if (!itemId) return null;
+  switch (itemId) {
+    case REWARD_BADGE_DEDICATED_READER_ID:
+      return {
+        id: itemId,
+        kind: 'badge',
+        iconKey: 'book',
+        badgeBgClass: 'bg-gradient-to-br from-[#F4F7EF] to-[#E6EDE0]',
+        badgeBorderClass: 'border-[#B8C7A8]',
+        badgeTextClass: 'text-[#2D3B22]',
+        ringClass: 'ring-2 ring-[#8AA670]/60',
+        titleAr: 'قارئ مثابر',
+        titleEn: 'Dedicated Reader',
+      };
+    case REWARD_BADGE_VOCAB_KEEPER_ID:
+      return {
+        id: itemId,
+        kind: 'badge',
+        iconKey: 'library',
+        badgeBgClass: 'bg-gradient-to-br from-[#FFF9E6] to-[#F6E6B4]',
+        badgeBorderClass: 'border-[#D4A338]',
+        badgeTextClass: 'text-[#73510A]',
+        ringClass: 'ring-2 ring-[#D4A338]/75',
+        titleAr: 'حافظ المفردات',
+        titleEn: 'Vocab Keeper',
+      };
+    case REWARD_BADGE_GUARDIAN_DAD_ID:
+      return {
+        id: itemId,
+        kind: 'badge',
+        iconKey: 'dad',
+        glyphAr: 'ض',
+        badgeBgClass: 'bg-gradient-to-br from-[#2D3B22] to-[#1B2413]',
+        badgeBorderClass: 'border-[#EAB308]',
+        badgeTextClass: 'text-[#FDE047]',
+        ringClass: 'ring-2 ring-[#D4A338]',
+        titleAr: 'وسام سادن الضاد',
+        titleEn: 'Guardian of Dād',
+      };
+    case REWARD_FRAME_GOLDEN_CALLIGRAPHER_ID:
+      return {
+        id: itemId,
+        kind: 'frame',
+        iconKey: 'frame',
+        badgeBgClass: 'bg-gradient-to-br from-[#FEF3C7] via-[#FDE68A] to-[#D97706]',
+        badgeBorderClass: 'border-[#B45309]',
+        badgeTextClass: 'text-[#78350F]',
+        ringClass:
+          'ring-[2.5px] ring-[#EAB308] ring-offset-2 ring-offset-[#2D3B22] shadow-[0_0_12px_rgba(234,179,8,0.45)]',
+        titleAr: 'إطار الخطاط الذهبي',
+        titleEn: 'Golden Calligrapher Frame',
+      };
+    case REWARD_BADGE_KNIGHT_ELOQUENCE_ID:
+      return {
+        id: itemId,
+        kind: 'badge',
+        iconKey: 'crown',
+        badgeBgClass: 'bg-gradient-to-br from-[#3C4B2C] via-[#26321C] to-[#151D0F]',
+        badgeBorderClass: 'border-[#FACC15]',
+        badgeTextClass: 'text-[#FEF08A]',
+        ringClass: 'ring-2 ring-[#FACC15]',
+        titleAr: 'وسام فارس الفصاحة',
+        titleEn: 'Knight of Eloquence',
+      };
+    default:
+      return null;
+  }
+}
+

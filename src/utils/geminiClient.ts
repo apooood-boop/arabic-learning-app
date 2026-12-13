@@ -2769,4 +2769,101 @@ Requirements:
   };
 }
 
+export async function generateCustomReadingPassageClient(params: {
+  topic: string;
+  level: ProficiencyLevel;
+}): Promise<{
+  titleAr: string;
+  titleEn: string;
+  textAr: string;
+  description: string;
+  source: 'gemini' | 'fallback';
+}> {
+  const cleanTopic = params.topic.trim() || 'الحياةُ اليَوميّةُ والقراءةُ';
+  const targetLevel = params.level || 'intermediate';
+  const apiKey = getClientGeminiApiKey();
+
+  if (apiKey && Date.now() >= getCooldownUntil()) {
+    const lengthGuidance =
+      targetLevel === 'beginner'
+        ? '70–95 Arabic words across 2 short, clear paragraphs using everyday vocabulary.'
+        : targetLevel === 'advanced'
+        ? '130–180 Arabic words across 3 rich literary paragraphs with cohesive connectors and nuanced vocabulary.'
+        : '100–135 Arabic words across 2–3 well-structured paragraphs suited for intermediate learners.';
+
+    const parsed = await generateGeminiJson<{
+      titleAr?: string;
+      titleEn?: string;
+      textAr?: string;
+      description?: string;
+    }>({
+      prompt: `Write an engaging, original Modern Standard Arabic reading passage on this topic for a ${targetLevel} learner: "${cleanTopic}".
+
+Requirements:
+- Length & Style: ${lengthGuidance}
+- Apply syntactically accurate Smart Partial Tashkeel (التشكيل الجزئي الذكي) on all Arabic text and titleAr without cluttering every vowel.
+- Return titleAr, titleEn, textAr, and a concise 1-sentence English description.`,
+      systemInstruction:
+        'You are an Arabic literature educator crafting engaging, well-vocalized reading passages for learners. Return clean JSON.',
+      timeoutMs: GEMINI_FETCH_TIMEOUT_MS,
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          titleAr: { type: 'STRING' },
+          titleEn: { type: 'STRING' },
+          textAr: { type: 'STRING' },
+          description: { type: 'STRING' },
+        },
+        required: ['titleAr', 'titleEn', 'textAr', 'description'],
+      },
+    });
+
+    if (parsed?.textAr?.trim()) {
+      return {
+        titleAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(parsed.titleAr || cleanTopic)),
+        titleEn: (parsed.titleEn || `Custom Passage: ${cleanTopic}`).trim(),
+        textAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(parsed.textAr.trim())),
+        description:
+          parsed.description?.trim() ||
+          `Custom ${targetLevel} Arabic reading passage on ${cleanTopic}.`,
+        source: 'gemini',
+      };
+    }
+  }
+
+  const fallbackTemplates: Record<ProficiencyLevel, { textAr: string; titleAr: string; titleEn: string }> = {
+    beginner: {
+      titleAr: `حولَ موضوعِ: ${cleanTopic}`,
+      titleEn: `Custom Reading: ${cleanTopic}`,
+      textAr:
+        `في الصَّباحِ الباكِرِ، يَفتَحُ القارئُ نافِذَةَ غُرفَتِهِ لِيَستَقبِلَ الهَواءَ النَّقِيَّ، ثُمَّ يَجلِسُ مَعَ كِتابٍ جَديدٍ يَتَناوَلُ موضوعَ «${cleanTopic}».\n\n` +
+        `يَقرَأُ الجُمَلَ بِهُدوءٍ وَيُلاحِظُ مَعانيَ الكَلِماتِ الجَديدَةِ فِي سِياقِها اليَومِيِّ. وَعِندَما يَكتُبُ مُلاحظاتِهِ البَسيطَةَ، يَشعُرُ بِفَرحَةِ التَّقَدُّمِ وَالفَهمِ الواضِحِ.`,
+    },
+    intermediate: {
+      titleAr: `تَأمُّلاتٌ فِي ${cleanTopic}`,
+      titleEn: `Reflections on ${cleanTopic}`,
+      textAr:
+        `تُعَدُّ القِراءَةُ المُتَأنِّيَةُ مِن أَنجَعِ الوَسائلِ لِتَوسيعِ المَدارِكِ وَفَهمِ التَّفاصيلِ الدَّقيقَةِ فِي موضوعِ «${cleanTopic}». فَحينَ يَتَمَهَّلُ القارِئُ بَينَ السُّطورِ، يَلتَقِطُ الفِكرَةَ الرَّئيسَةَ وَيَربِطُ بَينَ الأَسبابِ وَالنَّتائجِ.\n\n` +
+        `كَما تُساعِدُ المُمَارَسَةُ المُنتَظِمَةُ عَلَى تَثبيتِ المُفرَداتِ وَالتَّعابيرِ الأَصيلَةِ فِي الذّاكِرَةِ، لِيُصبِحَ التَّعبيرُ العَرَبِيُّ أَكثَرَ سَلاسَةً وَوُضوحًا فِي الحَياةِ العَمَلِيَّةِ.`,
+    },
+    advanced: {
+      titleAr: `آفاقٌ أَدَبِيَّةٌ حَولَ ${cleanTopic}`,
+      titleEn: `Literary Perspectives: ${cleanTopic}`,
+      textAr:
+        `لَطالَما شَكَّلَ البَحثُ فِي مَيدانِ «${cleanTopic}» مِساحَةً خِصبَةً لِلتَّفَكُّرِ وَاستِقراءِ التَّحَوُّلاتِ الثَّقافِيَّةِ وَالفِكرِيَّةِ؛ إِذْ تَتَشابَكُ الدَّلالاتُ اللُّغَوِيَّةُ مَعَ التَّجرِبَةِ الإِنسانِيَّةِ لِتُنتِجَ رُؤيَةً أَعمَقَ لِلعالَمِ.\n\n` +
+        `وَمَن يَتَتَبَّعُ تَطَوُّرَ الأَساليبِ البَيانِيَّةِ فِي هَذا البابِ، يُدرِكُ أَنَّ الفَصاحَةَ الحَقَّةَ تَكمُنُ فِي التَّوازُنِ الدَّقيقِ بَينَ جَزالَةِ اللَّفظِ وَإِشراقِ المَعنى.`,
+    },
+  };
+
+  const chosen = fallbackTemplates[targetLevel];
+  return {
+    titleAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(chosen.titleAr)),
+    titleEn: chosen.titleEn,
+    textAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(chosen.textAr)),
+    description: `Custom ${targetLevel} reading passage created with Qalam Custom Reading Pack.`,
+    source: 'fallback',
+  };
+}
+
+
 

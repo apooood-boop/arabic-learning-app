@@ -1324,12 +1324,16 @@ export function ExamsView({
 
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const textToPlay =
+                      currentQuestion.type === 'usage' && !isCurrentAnswered
+                        ? currentQuestion.targetWordAr
+                        : currentQuestion.contextSentenceAr || currentQuestion.targetWordAr;
                     handleListen(
-                      currentQuestion.contextSentenceAr || currentQuestion.targetWordAr,
-                      currentQuestion.contextSentenceAr ? 'example' : 'word'
-                    )
-                  }
+                      textToPlay,
+                      textToPlay === currentQuestion.targetWordAr ? 'word' : 'example'
+                    );
+                  }}
                   aria-label="Listen to question audio"
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer shrink-0 ${
                     audioState !== 'idle'
@@ -1384,7 +1388,7 @@ export function ExamsView({
               {applySmartPartialTashkeel(currentQuestion.promptAr)}
             </p>
 
-            {currentQuestion.contextSentenceAr && (
+            {currentQuestion.contextSentenceAr && (currentQuestion.type !== 'usage' || isCurrentAnswered) && (
               <div className="rounded-xl border border-[#DCE5D3] bg-white px-4 py-3">
                 <p
                   dir="rtl"

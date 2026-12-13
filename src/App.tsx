@@ -42,6 +42,7 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { Navbar } from './components/Navbar';
 import { NotesDrawer, type SaveNoteResult } from './components/NotesDrawer';
 import { PracticeScope } from './components/PracticeMode';
+import { CompactShopBadgeEmblem, FramedUserAvatar } from './components/ProfileBadgeVisual';
 import { isCardDueForQuickStudy, QuickStudyModal } from './components/QuickStudyModal';
 import { ReadingHistoryView } from './components/ReadingHistoryView';
 import { RewardsShopModal } from './components/RewardsShopModal';
@@ -81,6 +82,7 @@ import {
   getDailyLoginPointsForStreak,
   getShopItemForFont,
   getShopItemForTheme,
+  isDoublePointsActive,
   LEARNED_WORD_POINTS,
   LESSON_COMPLETED_POINTS,
   MAX_STREAK_FREEZE_CHARGES,
@@ -90,6 +92,9 @@ import {
   MISSION_READ_2_LESSONS_POINTS,
   QUICK_STUDY_SESSION_POINTS,
   REFERRAL_BONUS_POINTS,
+  REWARD_2X_POINTS_PASS_ID,
+  REWARD_CUSTOM_READING_PACK_ID,
+  REWARD_EXTRA_QUIZ_CREDITS_ID,
   REWARD_VOCAB_MORE_EXAMPLES_ID,
   REWARDS_SHOP_CATALOG,
   WELCOME_GIFT_POINTS,
@@ -131,6 +136,7 @@ import {
   canEditLessons,
   consumeLocalPendingAdminGrants,
   getActiveUser,
+  getUserInitials,
   isAdminUser,
   logoutUser,
   refreshActiveUserFromCloud,
@@ -1357,6 +1363,18 @@ export default function App() {
                 .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
                 .slice(0, 30);
 
+              const cloudClaimTs = Number(cw.lastDailyLoginClaimTs) || 0;
+              const localClaimTs = Number(localWallet.lastDailyLoginClaimTs) || 0;
+              const isCloudClaimNewer = cloudClaimTs >= localClaimTs;
+
+              const resolvedLastClaimTs = Math.max(cloudClaimTs, localClaimTs) || undefined;
+              const resolvedStreakDays = isCloudClaimNewer
+                ? (cw.dailyLoginStreakDays || localWallet.dailyLoginStreakDays || 1)
+                : (localWallet.dailyLoginStreakDays || cw.dailyLoginStreakDays || 1);
+              const resolvedLastClaimDate = isCloudClaimNewer
+                ? (cw.lastDailyClaimDate || localWallet.lastDailyClaimDate)
+                : (localWallet.lastDailyClaimDate || cw.lastDailyClaimDate);
+
               return {
                 ...DEFAULT_REWARDS_WALLET,
                 ...cw,
@@ -1373,15 +1391,26 @@ export default function App() {
                 welcomeGiftClaimed: Boolean(
                   localWallet.welcomeGiftClaimed || cw.welcomeGiftClaimed
                 ),
-                lastDailyLoginClaimTs: Math.max(
-                  Number(localWallet.lastDailyLoginClaimTs) || 0,
-                  Number(cw.lastDailyLoginClaimTs) || 0
-                ) || undefined,
-                dailyLoginStreakDays: Math.max(
-                  Number(localWallet.dailyLoginStreakDays) || 0,
-                  Number(cw.dailyLoginStreakDays) || 0
-                ) || undefined,
+                lastDailyLoginClaimTs: resolvedLastClaimTs,
+                lastDailyClaimDate: resolvedLastClaimDate,
+                dailyLoginStreakDays: resolvedStreakDays,
                 ownedItemIds: mergedOwnedIds,
+                equippedShopBadgeId: localWallet.equippedShopBadgeId ?? cw.equippedShopBadgeId ?? null,
+                equippedProfileFrameId:
+                  localWallet.equippedProfileFrameId ?? cw.equippedProfileFrameId ?? null,
+                doublePointsExpiresAt:
+                  Math.max(
+                    Number(localWallet.doublePointsExpiresAt) || 0,
+                    Number(cw.doublePointsExpiresAt) || 0
+                  ) || undefined,
+                customReadingCredits: Math.max(
+                  Number(localWallet.customReadingCredits) || 0,
+                  Number(cw.customReadingCredits) || 0
+                ),
+                extraQuizCredits: Math.max(
+                  Number(localWallet.extraQuizCredits) || 0,
+                  Number(cw.extraQuizCredits) || 0
+                ),
                 claimedAdminGrantIds: mergedClaimedGrants,
                 rewardedGoalDates: mergedRewardedGoalDates,
                 rewardedLearnedCardIds: mergedRewardedLearned,
@@ -2660,14 +2689,20 @@ export default function App() {
   const dailyLoginBonusStatus = useMemo(() => {
     return canClaimDailyLoginBonus(
       rewardsWallet.lastDailyLoginClaimTs,
-      rewardsWallet.dailyLoginStreakDays
+      rewardsWallet.dailyLoginStreakDays,
+      rewardsWallet.lastDailyClaimDate
     );
-  }, [rewardsWallet.lastDailyLoginClaimTs, rewardsWallet.dailyLoginStreakDays]);
+  }, [
+    rewardsWallet.lastDailyLoginClaimTs,
+    rewardsWallet.dailyLoginStreakDays,
+    rewardsWallet.lastDailyClaimDate,
+  ]);
 
   const handleClaimDailyLoginBonus = useCallback(() => {
     const status = canClaimDailyLoginBonus(
       rewardsWallet.lastDailyLoginClaimTs,
-      rewardsWallet.dailyLoginStreakDays
+      rewardsWallet.dailyLoginStreakDays,
+      rewardsWallet.lastDailyClaimDate
     );
     if (!status.canClaim) {
       showPointsEarnedToast(
@@ -2679,13 +2714,17 @@ export default function App() {
     }
 
     const now = Date.now();
+    const todayDate = getLocalDateKey();
     const awardedPoints = status.pointsToAward;
     const newStreak = status.nextStreak;
+
+    let updatedWallet: RewardsWalletState | null = null;
 
     setRewardsWallet((prev) => {
       const freshStatus = canClaimDailyLoginBonus(
         prev.lastDailyLoginClaimTs,
-        prev.dailyLoginStreakDays
+        prev.dailyLoginStreakDays,
+        prev.lastDailyClaimDate
       );
       if (!freshStatus.canClaim) return prev;
 
@@ -2698,15 +2737,30 @@ export default function App() {
         timestamp: now,
       };
 
-      return {
+      updatedWallet = {
         ...prev,
         balance: prev.balance + freshStatus.pointsToAward,
         totalEarned: prev.totalEarned + freshStatus.pointsToAward,
         lastDailyLoginClaimTs: now,
+        lastDailyClaimDate: todayDate,
         dailyLoginStreakDays: freshStatus.nextStreak,
         recentEarnings: appendPointEarningEntries(prev.recentEarnings, [entry]),
       };
+
+      return updatedWallet;
     });
+
+    if (currentUser && !currentUser.isGuest && updatedWallet) {
+      void upsertUserProgressToCloud(currentUser.id, {
+        selectedLevel,
+        readingHistory,
+        studyStreak,
+        dailyLogs,
+        dailyWordGoal,
+        readerPreferences: preferences,
+        rewardsWallet: updatedWallet,
+      });
+    }
 
     showPointsEarnedToast(
       awardedPoints,
@@ -2716,8 +2770,16 @@ export default function App() {
   }, [
     rewardsWallet.lastDailyLoginClaimTs,
     rewardsWallet.dailyLoginStreakDays,
+    rewardsWallet.lastDailyClaimDate,
     setRewardsWallet,
     showPointsEarnedToast,
+    currentUser,
+    selectedLevel,
+    readingHistory,
+    studyStreak,
+    dailyLogs,
+    dailyWordGoal,
+    preferences,
   ]);
 
   // One-time backfill of recentEarnings for existing wallets upgraded from earlier builds
@@ -2819,12 +2881,15 @@ export default function App() {
     if (newlyLearned.length === 0) return;
 
     const cardById = new Map(newlyLearnedCards.map((c) => [c.id, c]));
-    const earned = newlyLearned.length * LEARNED_WORD_POINTS;
+    const activeMult = isDoublePointsActive(rewardsWallet) ? 2 : 1;
+    const earned = newlyLearned.length * LEARNED_WORD_POINTS * activeMult;
     setRewardsWallet((prev) => {
       const existing = new Set(prev.rewardedLearnedCardIds);
       const fresh = newlyLearned.filter((id) => !existing.has(id));
       if (fresh.length === 0) return prev;
-      const pts = fresh.length * LEARNED_WORD_POINTS;
+      const mult = isDoublePointsActive(prev) ? 2 : 1;
+      const unitPts = LEARNED_WORD_POINTS * mult;
+      const pts = fresh.length * unitPts;
       const newEntries =
         fresh.length <= 5
           ? fresh.map((id, idx) => {
@@ -2833,9 +2898,11 @@ export default function App() {
               return {
                 id: `word_${id}_${Date.now()}`,
                 type: 'word_mastered' as const,
-                points: LEARNED_WORD_POINTS,
-                labelAr: wordLabel ? `إتقان كلمة: ${wordLabel}` : 'إتقان كلمة جديدة',
-                labelEn: 'Word Mastered',
+                points: unitPts,
+                labelAr: wordLabel
+                  ? `إتقان كلمة: ${wordLabel}${mult === 2 ? ' (2x)' : ''}`
+                  : `إتقان كلمة جديدة${mult === 2 ? ' (2x)' : ''}`,
+                labelEn: mult === 2 ? 'Word Mastered (2x)' : 'Word Mastered',
                 timestamp: Date.now() + idx,
               };
             })
@@ -2844,8 +2911,8 @@ export default function App() {
                 id: `words_batch_${Date.now()}`,
                 type: 'word_mastered' as const,
                 points: pts,
-                labelAr: `إتقان ${fresh.length} كلمات`,
-                labelEn: `${fresh.length} Words Mastered`,
+                labelAr: `إتقان ${fresh.length} كلمات${mult === 2 ? ' (2x)' : ''}`,
+                labelEn: `${fresh.length} Words Mastered${mult === 2 ? ' (2x)' : ''}`,
                 timestamp: Date.now(),
               },
             ];
@@ -2859,13 +2926,18 @@ export default function App() {
     });
     showPointsEarnedToast(
       earned,
-      newlyLearned.length === 1 ? 'إتقان كلمة جديدة' : `إتقان ${newlyLearned.length} كلمات`,
-      newlyLearned.length === 1 ? 'Word mastered' : `${newlyLearned.length} words mastered`
+      newlyLearned.length === 1
+        ? `إتقان كلمة جديدة${activeMult === 2 ? ' (2x)' : ''}`
+        : `إتقان ${newlyLearned.length} كلمات${activeMult === 2 ? ' (2x)' : ''}`,
+      newlyLearned.length === 1
+        ? `Word mastered${activeMult === 2 ? ' (2x)' : ''}`
+        : `${newlyLearned.length} words mastered${activeMult === 2 ? ' (2x)' : ''}`
     );
   }, [
     currentUser,
     rewardsWallet.openingBalanceGranted,
     rewardsWallet.rewardedLearnedCardIds,
+    rewardsWallet.doublePointsExpiresAt,
     vocabCards,
     setRewardsWallet,
     showPointsEarnedToast,
@@ -2882,20 +2954,27 @@ export default function App() {
     if (newlyCompleted.length === 0) return;
 
     const historyById = new Map(newlyCompletedItems.map((h) => [h.lessonId, h]));
-    const earned = newlyCompleted.length * LESSON_COMPLETED_POINTS;
+    const activeMult = isDoublePointsActive(rewardsWallet) ? 2 : 1;
+    const earned = newlyCompleted.length * LESSON_COMPLETED_POINTS * activeMult;
     setRewardsWallet((prev) => {
       const existing = new Set(prev.rewardedLessonIds);
       const fresh = newlyCompleted.filter((id) => !existing.has(id));
       if (fresh.length === 0) return prev;
-      const pts = fresh.length * LESSON_COMPLETED_POINTS;
+      const mult = isDoublePointsActive(prev) ? 2 : 1;
+      const unitPts = LESSON_COMPLETED_POINTS * mult;
+      const pts = fresh.length * unitPts;
       const newEntries = fresh.map((lessonId, idx) => {
         const item = historyById.get(lessonId);
         return {
           id: `lesson_${lessonId}_${Date.now()}`,
           type: 'lesson_completed' as const,
-          points: LESSON_COMPLETED_POINTS,
-          labelAr: item?.titleAr ? `إكمال درس: ${item.titleAr}` : 'إكمال درس بنجاح',
-          labelEn: item?.titleEn ? `Lesson Completed · ${item.titleEn}` : 'Lesson Completed',
+          points: unitPts,
+          labelAr: item?.titleAr
+            ? `إكمال درس: ${item.titleAr}${mult === 2 ? ' (2x)' : ''}`
+            : `إكمال درس بنجاح${mult === 2 ? ' (2x)' : ''}`,
+          labelEn: item?.titleEn
+            ? `Lesson Completed · ${item.titleEn}${mult === 2 ? ' (2x)' : ''}`
+            : `Lesson Completed${mult === 2 ? ' (2x)' : ''}`,
           timestamp: Date.now() + idx,
         };
       });
@@ -2907,11 +2986,16 @@ export default function App() {
         recentEarnings: appendPointEarningEntries(prev.recentEarnings, newEntries),
       };
     });
-    showPointsEarnedToast(earned, 'إكمال درس بنجاح', 'Lesson completed');
+    showPointsEarnedToast(
+      earned,
+      `إكمال درس بنجاح${activeMult === 2 ? ' (2x)' : ''}`,
+      `Lesson completed${activeMult === 2 ? ' (2x)' : ''}`
+    );
   }, [
     currentUser,
     rewardsWallet.openingBalanceGranted,
     rewardsWallet.rewardedLessonIds,
+    rewardsWallet.doublePointsExpiresAt,
     readingHistory,
     setRewardsWallet,
     showPointsEarnedToast,
@@ -2922,30 +3006,39 @@ export default function App() {
     if (!currentUser || !rewardsWallet.openingBalanceGranted || !isDailyGoalReached) return;
     if (rewardsWallet.rewardedGoalDates.includes(todayKey)) return;
 
+    const activeMult = isDoublePointsActive(rewardsWallet) ? 2 : 1;
+    const goalPts = DAILY_GOAL_POINTS * activeMult;
     setRewardsWallet((prev) => {
       if (prev.rewardedGoalDates.includes(todayKey)) return prev;
+      const mult = isDoublePointsActive(prev) ? 2 : 1;
+      const pts = DAILY_GOAL_POINTS * mult;
       return {
         ...prev,
-        balance: prev.balance + DAILY_GOAL_POINTS,
-        totalEarned: prev.totalEarned + DAILY_GOAL_POINTS,
+        balance: prev.balance + pts,
+        totalEarned: prev.totalEarned + pts,
         rewardedGoalDates: [...prev.rewardedGoalDates, todayKey].slice(-60),
         recentEarnings: appendPointEarningEntries(prev.recentEarnings, [
           {
             id: `goal_${todayKey}`,
             type: 'daily_goal',
-            points: DAILY_GOAL_POINTS,
-            labelAr: 'تحقيق الهدف اليومي',
-            labelEn: 'Daily Goal Achieved',
+            points: pts,
+            labelAr: `تحقيق الهدف اليومي${mult === 2 ? ' (2x)' : ''}`,
+            labelEn: `Daily Goal Achieved${mult === 2 ? ' (2x)' : ''}`,
             timestamp: Date.now(),
           },
         ]),
       };
     });
-    showPointsEarnedToast(DAILY_GOAL_POINTS, 'تحقيق الهدف اليومي', 'Daily Goal achieved');
+    showPointsEarnedToast(
+      goalPts,
+      `تحقيق الهدف اليومي${activeMult === 2 ? ' (2x)' : ''}`,
+      `Daily Goal achieved${activeMult === 2 ? ' (2x)' : ''}`
+    );
   }, [
     currentUser,
     rewardsWallet.openingBalanceGranted,
     rewardsWallet.rewardedGoalDates,
+    rewardsWallet.doublePointsExpiresAt,
     isDailyGoalReached,
     todayKey,
     setRewardsWallet,
@@ -3032,10 +3125,12 @@ export default function App() {
     let awardedTotal = 0;
     let lastToastLabelAr = '';
     let lastToastLabelEn = '';
+    const activeMult = isDoublePointsActive(rewardsWallet) ? 2 : 1;
 
     setRewardsWallet((prev) => {
       const prevSet = new Set(prev.rewardedMissionKeys ?? []);
       const freshKeys: string[] = [];
+      const mult = isDoublePointsActive(prev) ? 2 : 1;
       const newEntries: Array<{
         id: string;
         type: 'daily_mission';
@@ -3049,26 +3144,28 @@ export default function App() {
 
       if (lessonsReadToday >= 2 && !prevSet.has(readKey)) {
         freshKeys.push(readKey);
-        ptsToAdd += MISSION_READ_2_LESSONS_POINTS;
+        const pts = MISSION_READ_2_LESSONS_POINTS * mult;
+        ptsToAdd += pts;
         newEntries.push({
           id: `mission_read_${todayKey}`,
           type: 'daily_mission',
-          points: MISSION_READ_2_LESSONS_POINTS,
-          labelAr: 'مهمة يومية: قراءة درسين',
-          labelEn: 'Mission: Read 2 lessons',
+          points: pts,
+          labelAr: `مهمة يومية: قراءة درسين${mult === 2 ? ' (2x)' : ''}`,
+          labelEn: `Mission: Read 2 lessons${mult === 2 ? ' (2x)' : ''}`,
           timestamp: now,
         });
       }
 
       if (wordsPracticedToday >= 10 && !prevSet.has(wordsKey)) {
         freshKeys.push(wordsKey);
-        ptsToAdd += MISSION_PRACTICE_10_WORDS_POINTS;
+        const pts = MISSION_PRACTICE_10_WORDS_POINTS * mult;
+        ptsToAdd += pts;
         newEntries.push({
           id: `mission_words_${todayKey}`,
           type: 'daily_mission',
-          points: MISSION_PRACTICE_10_WORDS_POINTS,
-          labelAr: 'مهمة يومية: ممارسة 10 كلمات',
-          labelEn: 'Mission: Practice 10 words',
+          points: pts,
+          labelAr: `مهمة يومية: ممارسة 10 كلمات${mult === 2 ? ' (2x)' : ''}`,
+          labelEn: `Mission: Practice 10 words${mult === 2 ? ' (2x)' : ''}`,
           timestamp: now + 1,
         });
       }
@@ -3092,18 +3189,18 @@ export default function App() {
     });
 
     if (needsReadAward) {
-      awardedTotal += MISSION_READ_2_LESSONS_POINTS;
-      lastToastLabelAr = 'مهمة يومية: قراءة درسين';
-      lastToastLabelEn = 'Mission: Read 2 lessons';
+      awardedTotal += MISSION_READ_2_LESSONS_POINTS * activeMult;
+      lastToastLabelAr = `مهمة يومية: قراءة درسين${activeMult === 2 ? ' (2x)' : ''}`;
+      lastToastLabelEn = `Mission: Read 2 lessons${activeMult === 2 ? ' (2x)' : ''}`;
     }
     if (needsWordsAward) {
-      awardedTotal += MISSION_PRACTICE_10_WORDS_POINTS;
+      awardedTotal += MISSION_PRACTICE_10_WORDS_POINTS * activeMult;
       lastToastLabelAr = needsReadAward
-        ? 'إتمام مهمتين يوميتين'
-        : 'مهمة يومية: ممارسة 10 كلمات';
+        ? `إتمام مهمتين يوميتين${activeMult === 2 ? ' (2x)' : ''}`
+        : `مهمة يومية: ممارسة 10 كلمات${activeMult === 2 ? ' (2x)' : ''}`;
       lastToastLabelEn = needsReadAward
-        ? '2 Daily Missions completed'
-        : 'Mission: Practice 10 words';
+        ? `2 Daily Missions completed${activeMult === 2 ? ' (2x)' : ''}`
+        : `Mission: Practice 10 words${activeMult === 2 ? ' (2x)' : ''}`;
     }
     if (awardedTotal > 0) {
       showPointsEarnedToast(awardedTotal, lastToastLabelAr, lastToastLabelEn);
@@ -3113,6 +3210,7 @@ export default function App() {
     rewardsWallet.openingBalanceGranted,
     rewardsWallet.rewardedMissionKeys,
     rewardsWallet.recentEarnings,
+    rewardsWallet.doublePointsExpiresAt,
     dailyLogs,
     todayKey,
     wordsToday,
@@ -3165,14 +3263,67 @@ export default function App() {
         }));
         writeStoredReadingTheme(item.themeValue);
       } else if (item.category === 'achievement_badge') {
-        setRewardsWallet((prev) => ({
-          ...prev,
-          equippedShopBadgeId: item.id,
-        }));
+        if (item.badgeKind === 'frame') {
+          setRewardsWallet((prev) => ({
+            ...prev,
+            equippedProfileFrameId: prev.equippedProfileFrameId === item.id ? null : item.id,
+          }));
+        } else {
+          setRewardsWallet((prev) => ({
+            ...prev,
+            equippedShopBadgeId: prev.equippedShopBadgeId === item.id ? null : item.id,
+          }));
+        }
       }
     },
     [handleUpdatePreferences, setRewardsWallet]
   );
+
+  const handleEquipShopBadge = useCallback(
+    (badgeId: string | null) => {
+      setRewardsWallet((prev) => ({
+        ...prev,
+        equippedShopBadgeId: badgeId,
+      }));
+    },
+    [setRewardsWallet]
+  );
+
+  const handleEquipProfileFrame = useCallback(
+    (frameId: string | null) => {
+      setRewardsWallet((prev) => ({
+        ...prev,
+        equippedProfileFrameId: frameId,
+      }));
+    },
+    [setRewardsWallet]
+  );
+
+  const handleConsumeCustomReadingCredit = useCallback((): boolean => {
+    if ((rewardsWallet.customReadingCredits ?? 0) <= 0) return false;
+    setRewardsWallet((prev) => {
+      const current = prev.customReadingCredits ?? 0;
+      if (current <= 0) return prev;
+      return {
+        ...prev,
+        customReadingCredits: current - 1,
+      };
+    });
+    return true;
+  }, [rewardsWallet.customReadingCredits, setRewardsWallet]);
+
+  const handleConsumeExtraQuizCredit = useCallback((): boolean => {
+    if ((rewardsWallet.extraQuizCredits ?? 0) <= 0) return false;
+    setRewardsWallet((prev) => {
+      const current = prev.extraQuizCredits ?? 0;
+      if (current <= 0) return prev;
+      return {
+        ...prev,
+        extraQuizCredits: current - 1,
+      };
+    });
+    return true;
+  }, [rewardsWallet.extraQuizCredits, setRewardsWallet]);
 
   const handlePurchaseRewardItem = useCallback(
     (item: RewardShopItem): { ok: boolean; message?: string } => {
@@ -3203,9 +3354,87 @@ export default function App() {
         };
       }
 
+      if (item.id === REWARD_2X_POINTS_PASS_ID || item.consumableKey === 'double_points_pass') {
+        if (isDoublePointsActive(rewardsWallet)) {
+          return {
+            ok: false,
+            message: 'تذكرة مضاعفة النقاط مفعّلة حالياً لمدة 24 ساعة · 2x Points Pass is already active.',
+          };
+        }
+        if (rewardsWallet.balance < item.price) {
+          return {
+            ok: false,
+            message: `تحتاج ${item.price - rewardsWallet.balance} نقطة إضافية · Insufficient points.`,
+          };
+        }
+        const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+        setRewardsWallet((prev) => {
+          if (prev.balance < item.price || isDoublePointsActive(prev)) return prev;
+          return {
+            ...prev,
+            balance: prev.balance - item.price,
+            doublePointsExpiresAt: expiresAt,
+          };
+        });
+        return {
+          ok: true,
+          message: 'تم تفعيل تذكرة مضاعفة النقاط (2x) لمدة 24 ساعة! · 2x Points Pass activated!',
+        };
+      }
+
+      if (
+        item.id === REWARD_CUSTOM_READING_PACK_ID ||
+        item.consumableKey === 'custom_reading_pack'
+      ) {
+        if (rewardsWallet.balance < item.price) {
+          return {
+            ok: false,
+            message: `تحتاج ${item.price - rewardsWallet.balance} نقطة إضافية · Insufficient points.`,
+          };
+        }
+        const grant = item.consumableGrantAmount ?? 3;
+        setRewardsWallet((prev) => {
+          if (prev.balance < item.price) return prev;
+          return {
+            ...prev,
+            balance: prev.balance - item.price,
+            customReadingCredits: (prev.customReadingCredits ?? 0) + grant,
+          };
+        });
+        return {
+          ok: true,
+          message: `تمت إضافة +${grant} محاولات لتوليد نصوص قراءة مخصصة! · +${grant} Custom Reading credits added.`,
+        };
+      }
+
+      if (
+        item.id === REWARD_EXTRA_QUIZ_CREDITS_ID ||
+        item.consumableKey === 'extra_quiz_credits'
+      ) {
+        if (rewardsWallet.balance < item.price) {
+          return {
+            ok: false,
+            message: `تحتاج ${item.price - rewardsWallet.balance} نقطة إضافية · Insufficient points.`,
+          };
+        }
+        const grant = item.consumableGrantAmount ?? 3;
+        setRewardsWallet((prev) => {
+          if (prev.balance < item.price) return prev;
+          return {
+            ...prev,
+            balance: prev.balance - item.price,
+            extraQuizCredits: (prev.extraQuizCredits ?? 0) + grant,
+          };
+        });
+        return {
+          ok: true,
+          message: `تمت إضافة +${grant} محاولات لاختبارات الفهم الذكية! · +${grant} Extra Quiz credits added.`,
+        };
+      }
+
       if (rewardsWallet.ownedItemIds.includes(item.id)) {
         handleApplyRewardItem(item);
-        return { ok: true, message: `تم تفعيل "${item.titleAr}" · Applied ${item.titleEn}` };
+        return { ok: true, message: `تم تحديث تفعيل "${item.titleAr}" · Updated ${item.titleEn}` };
       }
 
       if (rewardsWallet.balance < item.price) {
@@ -3219,12 +3448,14 @@ export default function App() {
         if (prev.balance < item.price || prev.ownedItemIds.includes(item.id)) {
           return prev;
         }
+        const isFrame = item.category === 'achievement_badge' && item.badgeKind === 'frame';
+        const isBadge = item.category === 'achievement_badge' && item.badgeKind !== 'frame';
         return {
           ...prev,
           balance: prev.balance - item.price,
           ownedItemIds: [...prev.ownedItemIds, item.id],
-          equippedShopBadgeId:
-            item.category === 'achievement_badge' ? item.id : prev.equippedShopBadgeId,
+          equippedProfileFrameId: isFrame ? item.id : prev.equippedProfileFrameId,
+          equippedShopBadgeId: isBadge ? item.id : prev.equippedShopBadgeId,
         };
       });
 
@@ -3239,8 +3470,7 @@ export default function App() {
     },
     [
       streakFreezeState.charges,
-      rewardsWallet.balance,
-      rewardsWallet.ownedItemIds,
+      rewardsWallet,
       setRewardsWallet,
       setStreakFreezeState,
       handleApplyRewardItem,
@@ -3260,6 +3490,25 @@ export default function App() {
       if (!item) {
         return { ok: false, message: 'Feature not found in Rewards catalog.' };
       }
+
+      if (item.consumable) {
+        if (rewardsWallet.balance < item.price) {
+          const missingPoints = Math.max(1, item.price - rewardsWallet.balance);
+          return {
+            ok: false,
+            missingPoints,
+            item,
+            message: `You need ${missingPoints} more points`,
+          };
+        }
+        const res = handlePurchaseRewardItem(item);
+        return {
+          ok: res.ok,
+          item,
+          message: res.message,
+        };
+      }
+
       if (rewardsWallet.ownedItemIds.includes(item.id)) {
         return {
           ok: true,
@@ -3280,19 +3529,34 @@ export default function App() {
         if (prev.balance < item.price || prev.ownedItemIds.includes(item.id)) {
           return prev;
         }
+        const isFrame = item.category === 'achievement_badge' && item.badgeKind === 'frame';
+        const isBadge = item.category === 'achievement_badge' && item.badgeKind !== 'frame';
         return {
           ...prev,
           balance: prev.balance - item.price,
           ownedItemIds: [...prev.ownedItemIds, item.id],
+          equippedProfileFrameId: isFrame ? item.id : prev.equippedProfileFrameId,
+          equippedShopBadgeId: isBadge ? item.id : prev.equippedShopBadgeId,
         };
       });
+
+      if (item.category === 'reader_font' || item.category === 'reader_theme') {
+        handleApplyRewardItem(item);
+      }
+
       return {
         ok: true,
         item,
         message: `تم فتح "${item.titleAr}" وتفعيله! · Unlocked ${item.titleEn}`,
       };
     },
-    [rewardsWallet.balance, rewardsWallet.ownedItemIds, setRewardsWallet]
+    [
+      rewardsWallet.balance,
+      rewardsWallet.ownedItemIds,
+      setRewardsWallet,
+      handleApplyRewardItem,
+      handlePurchaseRewardItem,
+    ]
   );
 
   const rewardedAudioKeysRef = useRef<Set<string>>(new Set());
@@ -3317,34 +3581,42 @@ export default function App() {
         return 0;
       }
       rewardedAudioKeysRef.current.add(cleanKey);
-      const earned =
+      const baseEarned =
         AUDIO_PRACTICE_POINTS +
         (typeof scorePercent === 'number' && scorePercent >= 85 ? AUDIO_MASTERY_BONUS_POINTS : 0);
+      const activeMult = isDoublePointsActive(rewardsWallet) ? 2 : 1;
+      const earned = baseEarned * activeMult;
 
       setRewardsWallet((prev) => {
         const prevKeys = prev.rewardedAudioKeys ?? [];
         if (prevKeys.includes(cleanKey)) return prev;
+        const mult = isDoublePointsActive(prev) ? 2 : 1;
+        const finalPts = baseEarned * mult;
         return {
           ...prev,
-          balance: prev.balance + earned,
-          totalEarned: prev.totalEarned + earned,
+          balance: prev.balance + finalPts,
+          totalEarned: prev.totalEarned + finalPts,
           rewardedAudioKeys: [...prevKeys, cleanKey].slice(-150),
           recentEarnings: appendPointEarningEntries(prev.recentEarnings, [
             {
               id: `audio-${cleanKey}-${Date.now()}`,
               type: 'audio_practice',
-              labelAr,
-              labelEn,
-              points: earned,
+              labelAr: `${labelAr}${mult === 2 ? ' (2x)' : ''}`,
+              labelEn: `${labelEn}${mult === 2 ? ' (2x)' : ''}`,
+              points: finalPts,
               timestamp: Date.now(),
             },
           ]),
         };
       });
-      showPointsEarnedToast(earned, labelAr, labelEn);
+      showPointsEarnedToast(
+        earned,
+        `${labelAr}${activeMult === 2 ? ' (2x)' : ''}`,
+        `${labelEn}${activeMult === 2 ? ' (2x)' : ''}`
+      );
       return earned;
     },
-    [setRewardsWallet, showPointsEarnedToast]
+    [rewardsWallet.doublePointsExpiresAt, setRewardsWallet, showPointsEarnedToast]
   );
 
   const rewardedExamKeysRef = useRef<Set<string>>(new Set());
@@ -3372,17 +3644,18 @@ export default function App() {
         return { awardedPoints: 0, basePoints: 0, highScoreBonus: 0, challengeBonus: 0 };
       }
       rewardedExamKeysRef.current.add(cleanKey);
-      const basePoints = EXAM_COMPLETED_POINTS;
-      const highScoreBonus = accuracyPercent >= 80 ? EXAM_HIGH_SCORE_BONUS_POINTS : 0;
-      const challengeBonus = challengeMode ? EXAM_CHALLENGE_BONUS_POINTS : 0;
+      const activeMult = isDoublePointsActive(rewardsWallet) ? 2 : 1;
+      const basePoints = EXAM_COMPLETED_POINTS * activeMult;
+      const highScoreBonus = (accuracyPercent >= 80 ? EXAM_HIGH_SCORE_BONUS_POINTS : 0) * activeMult;
+      const challengeBonus = (challengeMode ? EXAM_CHALLENGE_BONUS_POINTS : 0) * activeMult;
       const totalPoints = basePoints + highScoreBonus + challengeBonus;
 
-      const labelAr = challengeMode
+      const baseLabelAr = challengeMode
         ? 'إتمام امتحان التحدي المتقدم'
         : accuracyPercent >= 80
           ? 'إتمام امتحان بنتيجة مميزة'
           : 'إتمام الامتحان بنجاح';
-      const labelEn = challengeMode
+      const baseLabelEn = challengeMode
         ? 'Challenge Exam Completed'
         : accuracyPercent >= 80
           ? 'High-Score Exam Completed'
@@ -3391,24 +3664,34 @@ export default function App() {
       setRewardsWallet((prev) => {
         const prevKeys = prev.rewardedExamKeys ?? [];
         if (prevKeys.includes(cleanKey)) return prev;
+        const mult = isDoublePointsActive(prev) ? 2 : 1;
+        const pts =
+          (EXAM_COMPLETED_POINTS +
+            (accuracyPercent >= 80 ? EXAM_HIGH_SCORE_BONUS_POINTS : 0) +
+            (challengeMode ? EXAM_CHALLENGE_BONUS_POINTS : 0)) *
+          mult;
         return {
           ...prev,
-          balance: prev.balance + totalPoints,
-          totalEarned: prev.totalEarned + totalPoints,
+          balance: prev.balance + pts,
+          totalEarned: prev.totalEarned + pts,
           rewardedExamKeys: [...prevKeys, cleanKey].slice(-100),
           recentEarnings: appendPointEarningEntries(prev.recentEarnings, [
             {
               id: `exam-${cleanKey}-${Date.now()}`,
               type: 'exam_completed',
-              labelAr,
-              labelEn,
-              points: totalPoints,
+              labelAr: `${baseLabelAr}${mult === 2 ? ' (2x)' : ''}`,
+              labelEn: `${baseLabelEn}${mult === 2 ? ' (2x)' : ''}`,
+              points: pts,
               timestamp: Date.now(),
             },
           ]),
         };
       });
-      showPointsEarnedToast(totalPoints, labelAr, labelEn);
+      showPointsEarnedToast(
+        totalPoints,
+        `${baseLabelAr}${activeMult === 2 ? ' (2x)' : ''}`,
+        `${baseLabelEn}${activeMult === 2 ? ' (2x)' : ''}`
+      );
       return {
         awardedPoints: totalPoints,
         basePoints,
@@ -3416,7 +3699,7 @@ export default function App() {
         challengeBonus,
       };
     },
-    [setRewardsWallet, showPointsEarnedToast]
+    [rewardsWallet.doublePointsExpiresAt, setRewardsWallet, showPointsEarnedToast]
   );
 
   const handleQuickStudyComplete = useCallback(() => {
@@ -3427,32 +3710,42 @@ export default function App() {
       return;
     }
 
+    const activeMult = isDoublePointsActive(rewardsWallet) ? 2 : 1;
+    const toastPts = MISSION_QUICK_STUDY_POINTS * activeMult;
+
     setRewardsWallet((prev) => {
       const prevKeys = prev.rewardedMissionKeys ?? [];
       if (prevKeys.includes(missionKey)) return prev;
+      const mult = isDoublePointsActive(prev) ? 2 : 1;
+      const pts = MISSION_QUICK_STUDY_POINTS * mult;
       return {
         ...prev,
-        balance: prev.balance + MISSION_QUICK_STUDY_POINTS,
-        totalEarned: prev.totalEarned + MISSION_QUICK_STUDY_POINTS,
+        balance: prev.balance + pts,
+        totalEarned: prev.totalEarned + pts,
         rewardedMissionKeys: [...prevKeys, missionKey].slice(-90),
         recentEarnings: appendPointEarningEntries(prev.recentEarnings, [
           {
             id: `quick_study_${today}`,
             type: 'quick_study',
-            points: MISSION_QUICK_STUDY_POINTS,
-            labelAr: 'مهمة يومية: دراسة سريعة',
-            labelEn: 'Mission: Quick Study',
+            points: pts,
+            labelAr: `مهمة يومية: دراسة سريعة${mult === 2 ? ' (2x)' : ''}`,
+            labelEn: `Mission: Quick Study${mult === 2 ? ' (2x)' : ''}`,
             timestamp: Date.now(),
           },
         ]),
       };
     });
     showPointsEarnedToast(
-      MISSION_QUICK_STUDY_POINTS,
-      'مهمة يومية: دراسة سريعة',
-      'Mission: Quick Study completed'
+      toastPts,
+      `مهمة يومية: دراسة سريعة${activeMult === 2 ? ' (2x)' : ''}`,
+      `Mission: Quick Study completed${activeMult === 2 ? ' (2x)' : ''}`
     );
-  }, [rewardsWallet.rewardedMissionKeys, setRewardsWallet, showPointsEarnedToast]);
+  }, [
+    rewardsWallet.rewardedMissionKeys,
+    rewardsWallet.doublePointsExpiresAt,
+    setRewardsWallet,
+    showPointsEarnedToast,
+  ]);
 
   const recordStudyActivity = useCallback(
     (actionType?: 'added' | 'reviewed' | 'translated', cardId?: string) => {
@@ -5287,6 +5580,12 @@ export default function App() {
         }}
         eveningReminderMuted={eveningReminderMuted}
         onToggleEveningReminderMute={() => setEveningReminderMuted((prev) => !prev)}
+        ownedCollectibleIds={ownedShopBadgeIds}
+        equippedShopBadgeId={rewardsWallet.equippedShopBadgeId}
+        equippedProfileFrameId={rewardsWallet.equippedProfileFrameId}
+        onEquipShopBadge={handleEquipShopBadge}
+        onEquipProfileFrame={handleEquipProfileFrame}
+        onOpenBadgesDrawer={() => setIsBadgesOpen(true)}
         onExitLesson={() => {
           setActiveLessonId(null);
           setActiveNavSection('levels');
@@ -5455,6 +5754,8 @@ export default function App() {
                 onUnlockFeatureInPlace={handleUnlockRewardInPlace}
                 onOpenDailyMissions={() => setIsDailyMissionsOpen(true)}
                 onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
+                extraQuizCredits={rewardsWallet.extraQuizCredits ?? 0}
+                onConsumeExtraQuizCredit={handleConsumeExtraQuizCredit}
               />
             ) : activeNavSection === 'levels' ? (
               <div className="space-y-6">
@@ -5768,6 +6069,30 @@ export default function App() {
 
                   <div className="relative mx-auto max-w-4xl px-4 py-7 sm:px-8 sm:py-9 lg:px-10 lg:py-10 text-center space-y-5">
                     <div className="space-y-2.5">
+                      {currentUser &&
+                        (rewardsWallet.equippedProfileFrameId ||
+                          rewardsWallet.equippedShopBadgeId) && (
+                          <div className="flex items-center justify-center gap-2.5 pb-1">
+                            {rewardsWallet.equippedProfileFrameId && (
+                              <FramedUserAvatar
+                                initials={getUserInitials(currentUser.name)}
+                                equippedFrameId={rewardsWallet.equippedProfileFrameId}
+                                size="md"
+                                surface="dark"
+                              />
+                            )}
+                            {rewardsWallet.equippedShopBadgeId && (
+                              <CompactShopBadgeEmblem
+                                equippedBadgeId={rewardsWallet.equippedShopBadgeId}
+                                equippedFrameId={rewardsWallet.equippedProfileFrameId}
+                                rankTitleAr={qalamRankInfo.currentRank.titleAr}
+                                rankTitleEn={qalamRankInfo.currentRank.titleEn}
+                                tooltipAlign="center"
+                                size="md"
+                              />
+                            )}
+                          </div>
+                        )}
                       <h1
                         dir="rtl"
                         lang="ar"
@@ -5928,7 +6253,7 @@ export default function App() {
                         <span className="font-arabic-cairo">
                           {dailyLoginBonusStatus.canClaim
                             ? `استلام مكافأة الدخول (اليوم ${dailyLoginBonusStatus.nextStreak})`
-                            : `مكافأة اليوم (${rewardsWallet.dailyLoginStreakDays || 1})`}
+                            : `تم الاستلام اليوم · Claimed (اليوم ${rewardsWallet.dailyLoginStreakDays || 1})`}
                         </span>
                         <span
                           className={`font-mono text-[11px] font-extrabold tabular-nums ${
@@ -6542,6 +6867,11 @@ export default function App() {
           onClose={() => setIsAddLessonOpen(false)}
           onAddLesson={handleAddLesson}
           onOpenAuth={() => handleOpenAuth('login')}
+          customReadingCredits={rewardsWallet.customReadingCredits ?? 0}
+          onConsumeCustomReadingCredit={handleConsumeCustomReadingCredit}
+          onUnlockCustomReadingPack={() =>
+            handleUnlockRewardInPlace(REWARD_CUSTOM_READING_PACK_ID)
+          }
         />
       )}
 
@@ -6623,6 +6953,10 @@ export default function App() {
             onStartStudying={() => setIsQuickStudyOpen(true)}
             ownedShopBadgeIds={ownedShopBadgeIds}
             equippedShopBadgeId={rewardsWallet.equippedShopBadgeId}
+            equippedProfileFrameId={rewardsWallet.equippedProfileFrameId}
+            onEquipShopBadge={handleEquipShopBadge}
+            onEquipProfileFrame={handleEquipProfileFrame}
+            userName={currentUser?.name}
             rewardPoints={rewardsWallet.balance}
             totalEarnedPoints={rewardsWallet.totalEarned}
             onOpenRewardsShop={() => setIsRewardsShopOpen(true)}

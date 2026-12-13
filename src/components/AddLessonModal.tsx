@@ -6,9 +6,11 @@ import {
   Captions,
   CheckCircle2,
   Loader2,
+  Lock,
   RotateCcw,
   Sparkles,
   Video,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -32,6 +34,7 @@ import {
   applySmartPartialTashkeelWithAiClient,
   extractArabicTextFromImageClient,
   fetchYouTubeOEmbedClient,
+  generateCustomReadingPassageClient,
   processLessonClient,
 } from '../utils/geminiClient';
 
@@ -42,6 +45,9 @@ interface AddLessonModalProps {
   onClose: () => void;
   onAddLesson: (lesson: Lesson) => void;
   onOpenAuth: () => void;
+  customReadingCredits?: number;
+  onConsumeCustomReadingCredit?: () => boolean;
+  onUnlockCustomReadingPack?: () => { ok: boolean; missingPoints?: number; message?: string };
 }
 
 const ARABIC_CHAR_TEST = /[\u0600-\u06FF]/;
@@ -67,6 +73,9 @@ export function AddLessonModal({
   currentUser,
   onClose,
   onAddLesson,
+  customReadingCredits = 0,
+  onConsumeCustomReadingCredit,
+  onUnlockCustomReadingPack,
 }: AddLessonModalProps) {
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
@@ -77,6 +86,8 @@ export function AddLessonModal({
   const [isProcessing, setIsProcessing] = useState(false);
   const [isVocalizing, setIsVocalizing] = useState(false);
   const [isExtractingPhoto, setIsExtractingPhoto] = useState(false);
+  const [isGeneratingPassage, setIsGeneratingPassage] = useState(false);
+  const [customTopic, setCustomTopic] = useState('');
   const [photoNotice, setPhotoNotice] = useState<string | null>(null);
   const [tashkeelNotice, setTashkeelNotice] = useState<string | null>(null);
   const [preTashkeelBackup, setPreTashkeelBackup] = useState<string | null>(null);
@@ -95,6 +106,8 @@ export function AddLessonModal({
       setIsProcessing(false);
       setIsVocalizing(false);
       setIsExtractingPhoto(false);
+      setIsGeneratingPassage(false);
+      setCustomTopic('');
       setPhotoNotice(null);
       setTashkeelNotice(null);
       setPreTashkeelBackup(null);
@@ -274,6 +287,64 @@ export function AddLessonModal({
         'يمكنك لصق نص الفيديو الحقيقي في الصندوق أدناه أو نشر الدرس كفيديو مباشرة.'
       );
       window.requestAnimationFrame(() => transcriptBoxRef.current?.focus());
+    }
+  };
+
+  const handleGenerateCustomPassage = async () => {
+    if (isGeneratingPassage || isProcessing || isVocalizing || isExtractingPhoto) return;
+    setError(null);
+
+    if (customReadingCredits <= 0) {
+      if (onUnlockCustomReadingPack) {
+        const res = onUnlockCustomReadingPack();
+        if (!res.ok) {
+          const missing = Math.max(1, res.missingPoints ?? 35);
+          setError(
+            res.message ||
+              `ينقصك ${missing} نقطة لشراء حزمة النصوص المخصصة (+3 نصوص) · You need ${missing} more points for Custom Reading Pack.`
+          );
+          return;
+        }
+        setPhotoNotice(
+          res.message ||
+            'تم شراء حزمة النصوص المخصصة (+3 أرصدة)! اضغط توليد لإنشاء نصك الآن.'
+        );
+        return;
+      }
+      setError('اشترِ «حزمة نصوص مخصصة» من متجر المكافآت لاستخدام التوليد الآلي.');
+      return;
+    }
+
+    const topicText = customTopic.trim() || title.trim() || 'القهوةُ والقراءةُ الصباحيّةُ';
+    const targetLevel: ProficiencyLevel = level || 'intermediate';
+    if (!level) {
+      setLevel(targetLevel);
+    }
+
+    setIsGeneratingPassage(true);
+    try {
+      const generated = await generateCustomReadingPassageClient({
+        topic: topicText,
+        level: targetLevel,
+      });
+      const consumed = onConsumeCustomReadingCredit ? onConsumeCustomReadingCredit() : true;
+      if (!consumed) {
+        setError('لا يوجد رصيد متاح في حزمة النصوص المخصصة.');
+        return;
+      }
+      if (!title.trim()) setTitle(generated.titleAr);
+      if (!subtitle.trim()) setSubtitle(generated.titleEn);
+      setTextAr(generated.textAr);
+      setReviewedBaseSkeleton(normalizeSkeletonForReviewCheck(generated.textAr));
+      setReviewedAiDescription(generated.description);
+      setPhotoNotice(
+        `تم توليد نص قراءة مخصص (${Math.max(0, customReadingCredits - 1)} رصيد متبقٍ) — يمكنك تعديله أو نشره مباشرة.`
+      );
+      window.requestAnimationFrame(() => transcriptBoxRef.current?.focus());
+    } catch {
+      setError('تعذّر توليد النص المخصص الآن — يمكنك لصق نصك يدوياً مجاناً أو المحاولة مجدداً.');
+    } finally {
+      setIsGeneratingPassage(false);
     }
   };
 
@@ -789,6 +860,57 @@ export function AddLessonModal({
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {contentType === 'text' && (
+            <div className="rounded-xl border border-[#E8D7A7]/80 bg-gradient-to-r from-[#FFFDF5] to-[#FBF3DC]/60 px-3.5 py-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-bold text-[#2D3B22]">
+                  <Wand2 className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
+                  <span className="font-arabic-cairo">توليد نص قراءة مخصص بالذكاء الاصطناعي (اختياري)</span>
+                </span>
+                <span className="rounded-md border border-[#DCE5D3] bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-[#2D3B22]">
+                  {customReadingCredits > 0 ? `${customReadingCredits} رصيد متاح` : '35 · Pack (+3)'}
+                </span>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  dir="auto"
+                  value={customTopic}
+                  onChange={(e) => setCustomTopic(e.target.value)}
+                  placeholder="موضوع مقترح: السفر إلى الأندلس، أدب القهوة، حوار في المكتبة..."
+                  className="flex-1 rounded-xl border border-[#DCE5D3] bg-white px-3 py-2 text-xs text-[#1F2718] focus:border-[#2D3B22] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={isGeneratingPassage || isProcessing || isVocalizing || isExtractingPhoto}
+                  onClick={handleGenerateCustomPassage}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                    customReadingCredits > 0
+                      ? 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
+                      : 'border border-[#D4A338] bg-[#FBF3DC] text-[#7A560B] hover:bg-[#F5E7BC]'
+                  }`}
+                >
+                  {isGeneratingPassage ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>جاري التوليد...</span>
+                    </>
+                  ) : customReadingCredits > 0 ? (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>توليد نص (1 رصيد) · Generate</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>فتح حزمة +3 نصوص (35)</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           )}
 

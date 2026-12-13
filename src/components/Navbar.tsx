@@ -34,13 +34,20 @@ import {
 } from '../types/arabic';
 import {
   DAILY_MISSIONS_TOTAL_POINTS,
+  getShopCollectibleVisual,
   MISSION_PRACTICE_10_WORDS_POINTS,
   MISSION_QUICK_STUDY_POINTS,
   MISSION_READ_2_LESSONS_POINTS,
+  REWARDS_SHOP_CATALOG,
 } from '../data/rewardsCatalog';
 import { getQalamRankInfo, type QalamRankDefinition } from '../data/qalamRanks';
 import { getUserInitials, isAdminUser, isPrimaryOwnerEmail } from '../utils/auth';
 import { computeWordsToday, GOAL_PRESETS } from './DailyGoalCard';
+import {
+  CollectibleEmblemGlyph,
+  CompactShopBadgeEmblem,
+  FramedUserAvatar,
+} from './ProfileBadgeVisual';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { DailyStudyLog } from './WeeklyVocabChart';
 
@@ -88,6 +95,12 @@ interface NavbarProps {
   onStartQuickStudy?: () => void;
   eveningReminderMuted?: boolean;
   onToggleEveningReminderMute?: () => void;
+  ownedCollectibleIds?: string[];
+  equippedShopBadgeId?: string | null;
+  equippedProfileFrameId?: string | null;
+  onEquipShopBadge?: (badgeId: string | null) => void;
+  onEquipProfileFrame?: (frameId: string | null) => void;
+  onOpenBadgesDrawer?: () => void;
 }
 
 export function Navbar({
@@ -123,6 +136,12 @@ export function Navbar({
   onOpenDailyMissions,
   eveningReminderMuted = false,
   onToggleEveningReminderMute,
+  ownedCollectibleIds = [],
+  equippedShopBadgeId = null,
+  equippedProfileFrameId = null,
+  onEquipShopBadge,
+  onEquipProfileFrame,
+  onOpenBadgesDrawer,
 }: NavbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [goalPopoverOpen, setGoalPopoverOpen] = useState(false);
@@ -301,7 +320,7 @@ export function Navbar({
           {/* Left Zone: Account Menu + "الهدف اليومي" + Points + Rank + "الإدارة" + PWA + Connection */}
           <div className="flex flex-wrap md:flex-nowrap items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
             {/* Account Menu */}
-            <div className="relative flex items-center shrink-0" ref={menuRef}>
+            <div className="relative flex items-center gap-1.5 shrink-0" ref={menuRef}>
               <button
                 type="button"
                 onClick={() => setMenuOpen((prev) => !prev)}
@@ -310,47 +329,148 @@ export function Navbar({
                 title={currentUser.name}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-2 py-1 text-sm font-medium text-[#FAFBF8] hover:bg-white/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
               >
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#D4A338] to-[#E8B948] text-xs font-bold text-[#1F2718] shadow-2xs">
-                  {getUserInitials(currentUser.name)}
-                </span>
+                <FramedUserAvatar
+                  initials={getUserInitials(currentUser.name)}
+                  equippedFrameId={equippedProfileFrameId}
+                  size="sm"
+                  surface="dark"
+                />
                 <span className="hidden md:inline xl:hidden max-w-[110px] truncate text-xs font-semibold text-white">
                   {currentUser.name}
                 </span>
                 <ChevronDown className="h-3.5 w-3.5 text-[#DCE5D3]" aria-hidden="true" />
               </button>
 
+              <CompactShopBadgeEmblem
+                equippedBadgeId={equippedShopBadgeId}
+                equippedFrameId={equippedProfileFrameId}
+                rankTitleAr={resolvedRank.titleAr}
+                rankTitleEn={resolvedRank.titleEn}
+                tooltipAlign="left"
+                size="sm"
+              />
+
               {menuOpen && (
                 <div
                   role="menu"
-                  className="animate-popover-in absolute left-0 top-full mt-2 z-50 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-[#DCE5D3] bg-white p-2 text-[#1F2718] shadow-xl"
+                  className="animate-popover-in absolute left-0 top-full mt-2 z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-[#DCE5D3] bg-white p-2 text-[#1F2718] shadow-xl"
                 >
                   <div className="border-b border-[#DCE5D3] px-3 py-2.5">
-                    <p className="text-sm font-bold text-[#1F2718] truncate">
-                      {currentUser.name}
-                    </p>
-                    <p className="text-xs text-[#5A6552] truncate">{currentUser.email}</p>
+                    <div className="flex items-center gap-2.5">
+                      <FramedUserAvatar
+                        initials={getUserInitials(currentUser.name)}
+                        equippedFrameId={equippedProfileFrameId}
+                        size="md"
+                        surface="light"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-bold text-[#1F2718] truncate">
+                            {currentUser.name}
+                          </p>
+                          <CompactShopBadgeEmblem
+                            equippedBadgeId={equippedShopBadgeId}
+                            equippedFrameId={equippedProfileFrameId}
+                            rankTitleAr={resolvedRank.titleAr}
+                            rankTitleEn={resolvedRank.titleEn}
+                            tooltipAlign="center"
+                            size="sm"
+                          />
+                        </div>
+                        <p className="text-xs text-[#5A6552] truncate">{currentUser.email}</p>
+                      </div>
+                    </div>
                     {isPrimaryOwnerEmail(currentUser.email) ? (
-                      <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[#FACC15]/60 bg-[#16200F] px-2 py-0.5 text-[10px] font-bold text-[#FACC15]">
+                      <span className="mt-2 inline-flex items-center gap-1 rounded-full border border-[#FACC15]/60 bg-[#16200F] px-2 py-0.5 text-[10px] font-bold text-[#FACC15]">
                         <Crown className="h-3 w-3" aria-hidden="true" />
                         <span>المالك الرئيسي / Primary Admin</span>
                       </span>
                     ) : isAdminUser(currentUser) ? (
-                      <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#EEF2E9] px-2 py-0.5 text-[10px] font-bold text-[#2D3B22]">
+                      <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#EEF2E9] px-2 py-0.5 text-[10px] font-bold text-[#2D3B22]">
                         <ShieldCheck className="h-3 w-3 text-[#3B4D2B]" aria-hidden="true" />
                         <span>أدمن · Admin</span>
                       </span>
                     ) : currentUser.role === 'moderator' ? (
-                      <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#FBF3DC] px-2 py-0.5 text-[10px] font-bold text-[#9A6F14]">
+                      <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#FBF3DC] px-2 py-0.5 text-[10px] font-bold text-[#9A6F14]">
                         <span>مشرف · Moderator</span>
                       </span>
                     ) : (
-                      <p className="mt-1 font-arabic-cairo text-[11px] font-semibold text-[#9A6F14]">
+                      <p className="mt-1.5 font-arabic-cairo text-[11px] font-semibold text-[#9A6F14]">
                         {currentUser.isGuest
                           ? 'Guest Demo Session · جلسة تجريبية'
                           : 'طالب · Student Account'}
                       </p>
                     )}
                   </div>
+
+                  {/* Quick Profile Collectibles Switcher */}
+                  {(() => {
+                    const ownedCollectibles = REWARDS_SHOP_CATALOG.filter(
+                      (item) =>
+                        item.category === 'achievement_badge' &&
+                        ownedCollectibleIds.includes(item.id)
+                    );
+                    if (ownedCollectibles.length === 0 && !onOpenBadgesDrawer) return null;
+                    return (
+                      <div className="border-b border-[#EEF2E9] px-2.5 py-2 space-y-1.5">
+                        <div className="flex items-center justify-between text-[10.5px] font-bold text-[#5A6552]">
+                          <span className="font-arabic-cairo">أوسمتي وإطاري · Collectibles</span>
+                          {onOpenBadgesDrawer && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuOpen(false);
+                                onOpenBadgesDrawer();
+                              }}
+                              className="text-[#2D3B22] hover:underline cursor-pointer"
+                            >
+                              الملف الكامل · View All
+                            </button>
+                          )}
+                        </div>
+                        {ownedCollectibles.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {ownedCollectibles.map((col) => {
+                              const visual = getShopCollectibleVisual(col.id);
+                              if (!visual) return null;
+                              const isFrame = col.badgeKind === 'frame';
+                              const isEquipped = isFrame
+                                ? equippedProfileFrameId === col.id
+                                : equippedShopBadgeId === col.id;
+                              return (
+                                <button
+                                  key={col.id}
+                                  type="button"
+                                  title={`${col.titleAr} · ${col.titleEn} (${
+                                    isEquipped ? 'مفعّل — انقر للإزالة' : 'انقر للتفعيل'
+                                  })`}
+                                  aria-pressed={isEquipped}
+                                  onClick={() => {
+                                    if (isFrame) {
+                                      onEquipProfileFrame?.(isEquipped ? null : col.id);
+                                    } else {
+                                      onEquipShopBadge?.(isEquipped ? null : col.id);
+                                    }
+                                  }}
+                                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-all cursor-pointer ${
+                                    isEquipped
+                                      ? 'ring-2 ring-[#2D3B22] ring-offset-1 shadow-xs'
+                                      : 'opacity-75 hover:opacity-100'
+                                  } ${visual.badgeBgClass} ${visual.badgeBorderClass} ${visual.badgeTextClass}`}
+                                >
+                                  <CollectibleEmblemGlyph visual={visual} iconClassName="h-4 w-4" />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <p className="text-[10.5px] text-[#6B7861]">
+                            افتح أوسمة وإطارات من المتجر لتظهر هنا · Unlock badges in Store
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="pt-1.5 space-y-1">
                     {canAddContent && (
@@ -799,8 +919,8 @@ export function Navbar({
                             {canClaimDailyBonus
                               ? `متاحة للاستلام (+${dailyBonusPoints} نقطة)`
                               : dailyBonusHoursRemaining > 0
-                              ? `المكافأة القادمة بعد ${dailyBonusHoursRemaining} س`
-                              : 'تم استلام مكافأة اليوم'}
+                              ? `تم الاستلام اليوم · القادمة بعد ${dailyBonusHoursRemaining} س`
+                              : 'تم استلام مكافأة اليوم · Claimed'}
                           </p>
                         </div>
                         {canClaimDailyBonus && onClaimDailyBonus ? (
@@ -815,7 +935,7 @@ export function Navbar({
                           </button>
                         ) : (
                           <span className="shrink-0 rounded-md border border-[#B5D4A4] bg-white/70 px-2 py-0.5 text-[9.5px] font-bold text-[#2F6B2E]">
-                            تم الاستلام ✓
+                            تم الاستلام اليوم ✓
                           </span>
                         )}
                       </div>

@@ -20,6 +20,7 @@ import {
   Lock,
   MessageCircle,
   Mic,
+  Music2,
   NotebookPen,
   PenLine,
   Play,
@@ -28,6 +29,7 @@ import {
   RotateCcw,
   Sparkles,
   Square,
+  TextQuote,
   Trash2,
   Volume2,
   X,
@@ -35,6 +37,7 @@ import {
 } from 'lucide-react';
 import {
   REWARD_AUDIO_AUTO_LOOP_ID,
+  REWARD_AUDIO_CALM_CHIME_ID,
   REWARD_AUDIO_DICTATION_SENTENCE_ID,
   REWARD_AUDIO_DRILL_SENTENCES_ID,
   REWARD_AUDIO_EXTRA_PACK_ID,
@@ -43,6 +46,7 @@ import {
   REWARD_AUDIO_PAIRS_TEST_ME_ID,
   REWARD_AUDIO_REPEAT_SENTENCES_ID,
   REWARD_AUDIO_SENTENCE_EVAL_ID,
+  REWARD_AUDIO_SLOW_PHRASE_ID,
   REWARD_AUDIO_SLOW_SPEED_ID,
   REWARDS_SHOP_CATALOG,
 } from '../data/rewardsCatalog';
@@ -291,6 +295,8 @@ export function ListeningPronunciationView({
   const [generatingMoreFor, setGeneratingMoreFor] = useState<string | null>(null);
   const [genNotice, setGenNotice] = useState<string | null>(null);
   const [autoLoopEnabled, setAutoLoopEnabled] = useState(false);
+  const [slowPhraseEnabled, setSlowPhraseEnabled] = useState(false);
+  const [calmChimeEnabled, setCalmChimeEnabled] = useState(true);
   const studioUnlockNoticeRef = useRef<HTMLDivElement>(null);
   const [studioUnlockNotice, setStudioUnlockNotice] = useState<{
     ok: boolean;
@@ -307,6 +313,8 @@ export function ListeningPronunciationView({
   const hasSlowSpeed = ownedRewardSet.has(REWARD_AUDIO_SLOW_SPEED_ID);
   const hasAutoLoop = ownedRewardSet.has(REWARD_AUDIO_AUTO_LOOP_ID);
   const hasExtraPack = ownedRewardSet.has(REWARD_AUDIO_EXTRA_PACK_ID);
+  const hasSlowPhrase = ownedRewardSet.has(REWARD_AUDIO_SLOW_PHRASE_ID);
+  const hasCalmChime = ownedRewardSet.has(REWARD_AUDIO_CALM_CHIME_ID);
   const hasDrillSentences = ownedRewardSet.has(REWARD_AUDIO_DRILL_SENTENCES_ID);
   const hasSentenceEval = ownedRewardSet.has(REWARD_AUDIO_SENTENCE_EVAL_ID);
   const hasPairsTestMe = ownedRewardSet.has(REWARD_AUDIO_PAIRS_TEST_ME_ID);
@@ -318,12 +326,46 @@ export function ListeningPronunciationView({
   const slowSpeedPrice = getStudioItemPrice(REWARD_AUDIO_SLOW_SPEED_ID, 70);
   const autoLoopPrice = getStudioItemPrice(REWARD_AUDIO_AUTO_LOOP_ID, 60);
   const extraPackPrice = getStudioItemPrice(REWARD_AUDIO_EXTRA_PACK_ID, 85);
+  const slowPhrasePrice = getStudioItemPrice(REWARD_AUDIO_SLOW_PHRASE_ID, 90);
+  const calmChimePrice = getStudioItemPrice(REWARD_AUDIO_CALM_CHIME_ID, 75);
   const drillSentencesPrice = getStudioItemPrice(REWARD_AUDIO_DRILL_SENTENCES_ID, 35);
   const sentenceEvalPrice = getStudioItemPrice(REWARD_AUDIO_SENTENCE_EVAL_ID, 45);
   const pairsTestMePrice = getStudioItemPrice(REWARD_AUDIO_PAIRS_TEST_ME_ID, 30);
   const dictationSentencePrice = getStudioItemPrice(REWARD_AUDIO_DICTATION_SENTENCE_ID, 35);
   const genMoreSentencesPrice = getStudioItemPrice(REWARD_AUDIO_GEN_MORE_SENTENCES_ID, 30);
   const repeatSentencesPrice = getStudioItemPrice(REWARD_AUDIO_REPEAT_SENTENCES_ID, 40);
+
+  const playCalmChime = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const playTone = (freq: number, startOffset: number, duration: number, peakGain: number) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+        gain.gain.setValueAtTime(0.0001, now + startOffset);
+        gain.gain.exponentialRampToValueAtTime(peakGain, now + startOffset + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + duration + 0.02);
+      };
+      playTone(523.25, 0, 0.35, 0.08);
+      playTone(659.25, 0.11, 0.45, 0.07);
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 900);
+    } catch {
+      // Ignore Web Audio failures gracefully
+    }
+  };
 
   const handleAttemptUnlock = (itemId: string, onUnlocked?: () => void) => {
     if (!onUnlockFeatureInPlace) return;
@@ -355,6 +397,13 @@ export function ListeningPronunciationView({
     labelEn: string;
     scorePercent?: number;
   }) => {
+    if (
+      hasCalmChime &&
+      calmChimeEnabled &&
+      (params.scorePercent === undefined || params.scorePercent >= 70)
+    ) {
+      playCalmChime();
+    }
     if (!onAwardAudioPoints) return;
     const pts = onAwardAudioPoints(params);
     if (pts > 0) {
@@ -372,7 +421,10 @@ export function ListeningPronunciationView({
     if (!hasAutoLoop && autoLoopEnabled) {
       setAutoLoopEnabled(false);
     }
-  }, [hasAutoLoop, autoLoopEnabled]);
+    if (!hasSlowPhrase && slowPhraseEnabled) {
+      setSlowPhraseEnabled(false);
+    }
+  }, [hasAutoLoop, autoLoopEnabled, hasSlowPhrase, slowPhraseEnabled]);
 
   useEffect(() => {
     if (!hasSentenceEval) {
@@ -520,6 +572,30 @@ export function ListeningPronunciationView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const splitArabicIntoSlowPhrases = (text: string): string[] => {
+    const clauses = text
+      .split(/[،؛.!؟]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const chunks: string[] = [];
+    for (const clause of clauses) {
+      const words = clause.split(/\s+/).filter(Boolean);
+      if (words.length <= 3) {
+        chunks.push(words.join(' '));
+      } else {
+        for (let i = 0; i < words.length; i += 2) {
+          const slice = words.slice(i, i + 2);
+          if (slice.length === 1 && chunks.length > 0) {
+            chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${slice[0]}`;
+          } else {
+            chunks.push(slice.join(' '));
+          }
+        }
+      }
+    }
+    return chunks.length > 1 ? chunks : [text];
+  };
+
   const playClip = (
     id: string,
     textAr: string,
@@ -541,19 +617,35 @@ export function ListeningPronunciationView({
     const resolvedRate = !hasSlowSpeed && requestedRate <= 0.75 ? 0.8 : requestedRate;
     const sessionToken = loopSessionRef.current;
 
-    const launchPlay = (remainingLoops: number) => {
+    const usePhraseBreakdown =
+      hasSlowPhrase &&
+      slowPhraseEnabled &&
+      mode !== 'word' &&
+      cleanSpeech.trim().split(/\s+/).length >= 3;
+
+    const phraseChunks = usePhraseBreakdown ? splitArabicIntoSlowPhrases(cleanSpeech) : [cleanSpeech];
+    const effectiveRate = usePhraseBreakdown ? Math.min(resolvedRate, 0.8) : resolvedRate;
+
+    const launchPhraseChunk = (chunkIdx: number, remainingLoops: number) => {
       if (loopSessionRef.current !== sessionToken) return;
+      const chunkText = phraseChunks[chunkIdx] || cleanSpeech;
       setPlayingId(id);
-      speakArabic(cleanSpeech, {
-        rate: resolvedRate,
-        mode,
-        vocalizedText: options?.vocalizedText ?? textAr,
-        naturalPace: practiceLevel === 'advanced' && resolvedRate >= 1,
+      speakArabic(chunkText, {
+        rate: effectiveRate,
+        mode: usePhraseBreakdown ? 'example' : mode,
+        vocalizedText: usePhraseBreakdown ? chunkText : (options?.vocalizedText ?? textAr),
+        naturalPace: !usePhraseBreakdown && practiceLevel === 'advanced' && effectiveRate >= 1,
         onEnd: () => {
           if (loopSessionRef.current !== sessionToken) return;
+          if (chunkIdx + 1 < phraseChunks.length) {
+            loopTimerRef.current = window.setTimeout(() => {
+              launchPhraseChunk(chunkIdx + 1, remainingLoops);
+            }, 380);
+            return;
+          }
           if (hasAutoLoop && autoLoopEnabled && remainingLoops > 0) {
             loopTimerRef.current = window.setTimeout(() => {
-              launchPlay(remainingLoops - 1);
+              launchPhraseChunk(0, remainingLoops - 1);
             }, 450);
             return;
           }
@@ -566,7 +658,7 @@ export function ListeningPronunciationView({
       });
     };
 
-    launchPlay(hasAutoLoop && autoLoopEnabled ? 3 : 0);
+    launchPhraseChunk(0, hasAutoLoop && autoLoopEnabled ? 3 : 0);
   };
 
   const playSavedUserAudio = (recording: SavedPronunciationRecording) => {
@@ -2275,6 +2367,7 @@ export function ListeningPronunciationView({
   const [freeEvaluating, setFreeEvaluating] = useState(false);
   const [freeEvaluation, setFreeEvaluation] = useState<FreeSpeechEvaluation | null>(null);
   const [freeHintNotice, setFreeHintNotice] = useState<string | null>(null);
+  const [isStartingFreeSpeaking, setIsStartingFreeSpeaking] = useState(false);
   const waitingToEvaluateRef = useRef(false);
 
   const freeSpeech = useArabicSpeechRecognition({ continuous: true });
@@ -2284,6 +2377,13 @@ export function ListeningPronunciationView({
   const freeTargetId = selectedPromptId || 'general';
   const freeRecordingKey = makeRecordingKey('free', freeTargetId);
   const activeFreeSavedRecording = savedRecordings[freeRecordingKey] ?? null;
+
+  // Sync live recognized transcript directly into draft box as user speaks
+  useEffect(() => {
+    if (freeSpeech.combinedTranscript) {
+      setFreeManualDraft(freeSpeech.combinedTranscript);
+    }
+  }, [freeSpeech.combinedTranscript]);
 
   const runFreeEvaluation = async (textToEval: string) => {
     const trimmed = textToEval.trim();
@@ -2328,31 +2428,13 @@ export function ListeningPronunciationView({
     }
   };
 
-  useEffect(() => {
-    if (!freeSpeech.isListening && waitingToEvaluateRef.current) {
-      waitingToEvaluateRef.current = false;
-      const finalSpoken = (freeSpeech.combinedTranscript || freeManualDraft).trim();
-      const pendingTarget = activeCaptureTargetRef.current;
-      if (pendingTarget && pendingTarget.mode === 'free' && audioRecorder.isRecordingAudio) {
-        activeCaptureTargetRef.current = null;
-        void persistCapturedRecording(pendingTarget, undefined, finalSpoken || undefined);
-      }
-      if (finalSpoken) {
-        setFreeManualDraft(finalSpoken);
-        void runFreeEvaluation(finalSpoken);
-      } else if (!audioRecorder.isRecordingAudio) {
-        setFreeHintNotice('لم يتم التقاط كلام كافٍ. يمكنك إعادة المحاولة أو كتابة ما تريد قوله أدناه.');
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [freeSpeech.isListening]);
-
-  const handleStartFreeSpeaking = () => {
+  const handleStartFreeSpeaking = async () => {
     stopAllAudioPlayback();
     setFreeEvaluation(null);
     setFreeHintNotice(null);
     setFreeManualDraft('');
     waitingToEvaluateRef.current = false;
+    setIsStartingFreeSpeaking(true);
     activeCaptureTargetRef.current = {
       key: freeRecordingKey,
       mode: 'free',
@@ -2360,26 +2442,39 @@ export function ListeningPronunciationView({
       textAr: activePromptIdea?.titleAr || 'تحدّث بحرية بالعربية',
       english: activePromptIdea?.titleEn || 'Free Arabic Speaking',
     };
+
+    let startedRec = false;
     if (freeSpeech.isSupported) {
-      freeSpeech.start();
+      startedRec = freeSpeech.start();
     }
-    void audioRecorder.startRecording();
+    const startedAudio = await audioRecorder.startRecording();
+    setIsStartingFreeSpeaking(false);
+
+    if (!startedRec && !startedAudio && audioRecorder.recorderError) {
+      setFreeHintNotice(audioRecorder.recorderError);
+    }
   };
 
-  const handleFinishFreeSpeaking = () => {
-    const snapshot = (freeSpeech.combinedTranscript || freeManualDraft).trim();
-    if (freeSpeech.isListening) {
-      waitingToEvaluateRef.current = true;
-      freeSpeech.stop();
-    } else if (audioRecorder.isRecordingAudio) {
-      const pendingTarget = activeCaptureTargetRef.current;
+  const handleFinishFreeSpeaking = async () => {
+    setIsStartingFreeSpeaking(false);
+    waitingToEvaluateRef.current = false;
+    const capturedInterim = (freeSpeech.combinedTranscript || freeManualDraft).trim();
+    freeSpeech.stop();
+
+    const finalSpoken = (freeSpeech.combinedTranscript || capturedInterim || freeManualDraft).trim();
+    const pendingTarget = activeCaptureTargetRef.current;
+    if (pendingTarget && pendingTarget.mode === 'free') {
       activeCaptureTargetRef.current = null;
-      if (pendingTarget) {
-        void persistCapturedRecording(pendingTarget, undefined, snapshot || undefined);
-      }
+      void persistCapturedRecording(pendingTarget, undefined, finalSpoken || undefined);
+    } else if (audioRecorder.isRecordingAudio) {
+      void audioRecorder.stopRecording();
     }
-    if (snapshot) {
-      setFreeManualDraft(snapshot);
+
+    if (finalSpoken) {
+      setFreeManualDraft(finalSpoken);
+      void runFreeEvaluation(finalSpoken);
+    } else {
+      setFreeHintNotice('لم يتم التقاط كلام كافٍ. يمكنك إعادة المحاولة أو كتابة ما تريد قوله أدناه.');
     }
   };
 
@@ -2657,6 +2752,81 @@ export function ListeningPronunciationView({
               ) : (
                 <span className="text-[10px] font-bold tabular-nums">
                   {activeRate === 0.75 ? '0.75x' : '1x'}
+                </span>
+              )}
+            </button>
+
+            {/* Slow Phrase Breakdown (90 pts) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!hasSlowPhrase) {
+                  handleAttemptUnlock(REWARD_AUDIO_SLOW_PHRASE_ID, () => setSlowPhraseEnabled(true));
+                  return;
+                }
+                setSlowPhraseEnabled((prev) => !prev);
+              }}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hasSlowPhrase
+                  ? slowPhraseEnabled
+                    ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                    : 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316] hover:border-[#2D3B22]'
+                  : 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A5710] hover:border-[#D4A338]'
+              }`}
+            >
+              {hasSlowPhrase ? (
+                <TextQuote className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+              )}
+              <span className="font-arabic-cairo">تقطيع الجمل · Slow Phrases</span>
+              {!hasSlowPhrase ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#2D3B22] px-1.5 py-0.5 text-[10px] font-bold text-[#FACC15] tabular-nums">
+                  {slowPhrasePrice} · Unlock
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold uppercase opacity-90">
+                  {slowPhraseEnabled ? 'ON' : 'OFF'}
+                </span>
+              )}
+            </button>
+
+            {/* Calm Chime Feedback (75 pts) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!hasCalmChime) {
+                  handleAttemptUnlock(REWARD_AUDIO_CALM_CHIME_ID, () => {
+                    setCalmChimeEnabled(true);
+                    playCalmChime();
+                  });
+                  return;
+                }
+                const nextState = !calmChimeEnabled;
+                setCalmChimeEnabled(nextState);
+                if (nextState) playCalmChime();
+              }}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hasCalmChime
+                  ? calmChimeEnabled
+                    ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
+                    : 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316] hover:border-[#2D3B22]'
+                  : 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A5710] hover:border-[#D4A338]'
+              }`}
+            >
+              {hasCalmChime ? (
+                <Music2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+              )}
+              <span className="font-arabic-cairo">نغمات هادئة · Calm Chime</span>
+              {!hasCalmChime ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#2D3B22] px-1.5 py-0.5 text-[10px] font-bold text-[#FACC15] tabular-nums">
+                  {calmChimePrice} · Unlock
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold uppercase opacity-90">
+                  {calmChimeEnabled ? 'ON' : 'OFF'}
                 </span>
               )}
             </button>
@@ -5263,11 +5433,11 @@ export function ListeningPronunciationView({
           {/* Recording Stage */}
           <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 sm:p-7 space-y-5">
             <div className="flex flex-col items-center text-center gap-4">
-              {!(freeSpeech.isListening || audioRecorder.isRecordingAudio) ? (
+              {!(isStartingFreeSpeaking || freeSpeech.isListening || audioRecorder.isRecordingAudio) ? (
                 <button
                   type="button"
                   onClick={handleStartFreeSpeaking}
-                  disabled={freeEvaluating}
+                  disabled={freeEvaluating || isStartingFreeSpeaking}
                   className="inline-flex min-h-[52px] items-center gap-3 rounded-2xl bg-[#2D3B22] px-7 py-3.5 text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors shadow-md whitespace-nowrap cursor-pointer touch-manipulation"
                 >
                   <Mic className="h-5 w-5" aria-hidden="true" />
@@ -5277,7 +5447,9 @@ export function ListeningPronunciationView({
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   <div className="inline-flex items-center gap-2 rounded-xl border border-[#DCE5D3] bg-white px-4 py-2.5 text-xs font-semibold text-[#2D3B22]">
                     <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse" aria-hidden="true" />
-                    <span className="font-arabic-cairo">جارٍ الاستماع لك...</span>
+                    <span className="font-arabic-cairo">
+                      {isStartingFreeSpeaking ? 'جارٍ تهيئة الميكروفون...' : 'جارٍ الاستماع لك...'}
+                    </span>
                     <span className="font-mono tabular-nums text-[#9A6F14]">
                       {formatTimestamp(
                         freeSpeech.isListening
@@ -5299,27 +5471,39 @@ export function ListeningPronunciationView({
               )}
 
               {/* Live Transcript Preview while recording */}
-              {(freeSpeech.isListening || audioRecorder.isRecordingAudio) && (
-                <div className="w-full max-w-2xl rounded-2xl border border-[#DCE5D3] bg-white p-4 text-right min-h-[76px]">
+              {(isStartingFreeSpeaking || freeSpeech.isListening || audioRecorder.isRecordingAudio) && (
+                <div className="w-full max-w-2xl rounded-2xl border border-[#DCE5D3] bg-white p-4 text-right min-h-[76px] shadow-xs">
                   <p dir="rtl" lang="ar" className="font-arabic-scheherazade text-2xl text-[#1F2718] leading-relaxed">
-                    {freeSpeech.combinedTranscript || 'تحدّث بطبيعتك باللغة العربية... سيظهر كلامك هنا ويتم تسجيل صوتك للمقارنة.'}
+                    {freeSpeech.combinedTranscript ||
+                      (isStartingFreeSpeaking
+                        ? 'جارٍ تهيئة الميكروفون وبدء التسجيل...'
+                        : 'تحدّث بطبيعتك باللغة العربية... سيظهر كلامك هنا ويتم تسجيل صوتك للمقارنة.')}
                   </p>
                 </div>
               )}
             </div>
 
             {/* Graceful Error / Unsupported Mic Fallback */}
-            {(!freeSpeech.isSupported || freeSpeech.errorMessage || freeHintNotice) && (
+            {(!freeSpeech.isSupported || freeSpeech.errorMessage || audioRecorder.recorderError || freeHintNotice) && (
               <div role="status" className="rounded-2xl border border-[#E8C97A] bg-[#FEF9EC] p-4 space-y-2 text-xs text-[#6E4F0E]">
                 <div className="flex items-start gap-2.5">
                   <AlertCircle className="h-4 w-4 shrink-0 text-[#C2410C] mt-0.5" aria-hidden="true" />
                   <div className="space-y-1">
                     <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#1F2718]">
                       {freeSpeech.errorMessage?.ar ||
-                        freeHintNotice ||
-                        'التعرّف الصوتي غير مدعوم في هذا المتصفح — يمكنك تسجيل صوتك للمقارنة أو كتابة حديثك بالعربية أدناه للحصول على نفس التقييم اللطيف.'}
+                        (audioRecorder.recorderError?.toLowerCase().includes('denied')
+                          ? 'تم رفض إذن الميكروفون. يرجى السماح بالوصول للميكروفون من إعدادات المتصفح ثم إعادة المحاولة.'
+                          : audioRecorder.recorderError?.toLowerCase().includes('not found')
+                            ? 'لم يتم العثور على ميكروفون متصل بجهازك. تأكد من توصيل الميكروفون ثم حاول مجدداً.'
+                            : freeHintNotice ||
+                              audioRecorder.recorderError ||
+                              'التعرّف الصوتي غير مدعوم في هذا المتصفح — يمكنك تسجيل صوتك للمقارنة أو كتابة حديثك بالعربية أدناه للحصول على نفس التقييم اللطيف.')}
                     </p>
-                    {freeSpeech.errorMessage?.en && <p>{freeSpeech.errorMessage.en}</p>}
+                    {freeSpeech.errorMessage?.en ? (
+                      <p>{freeSpeech.errorMessage.en}</p>
+                    ) : audioRecorder.recorderError ? (
+                      <p>{audioRecorder.recorderError}</p>
+                    ) : null}
                   </div>
                 </div>
               </div>
