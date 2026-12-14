@@ -16,7 +16,6 @@ import { SrsRating, VocabCard } from '../types/arabic';
 import { enrichWordMeta, getLexiconSpeechText } from '../data/fallbackLexicon';
 import {
   applySmartPartialTashkeel,
-  getCardPhraseMeta,
   LEVEL_LABELS,
   speakArabic,
   stopArabicSpeech,
@@ -152,21 +151,19 @@ export function Flashcard3D({
     if (key === 'word') {
       const vocalizedText = card.hasCustomEdits
         ? card.wordWithTashkeel
-        : phraseMeta.isPhrase
-          ? card.vocalizedWord || card.wordWithTashkeel
-          : card.vocalizedWord ||
-            getLexiconSpeechText(
-              card.word,
-              card.wordWithTashkeel,
-              displayWordType,
-              card.partOfSpeech
-            );
+        : card.vocalizedWord ||
+          getLexiconSpeechText(
+            card.word,
+            card.wordWithTashkeel,
+            wordType,
+            card.partOfSpeech
+          );
       speakArabic(text, {
         rate: speechRate,
-        mode: phraseMeta.isPhrase ? 'example' : 'word',
+        mode: 'word',
         vocalizedText,
         meaningHint: card.englishMeaning,
-        wordType: displayWordType,
+        wordType,
         partOfSpeech: card.partOfSpeech,
         onLoading: () => {
           setSpeakingKey(key);
@@ -248,15 +245,12 @@ export function Flashcard3D({
     : 'h-[min(66dvh,450px)] sm:h-[440px]';
   const masteryInfo = computeSrsMastery(card);
   const cardTags = normalizeVocabTags(card.tags);
-  const phraseMeta = getCardPhraseMeta(card);
   const { wordType, root } = enrichWordMeta(
     card.wordWithTashkeel,
     card.partOfSpeech,
     card.wordType,
     card.root
   );
-  const displayWordType = wordType || (phraseMeta.isPhrase ? phraseMeta.labelAr : '');
-  const effectiveRoot = phraseMeta.isPhrase ? '' : root;
 
   const renderInlineCardNav = (compact = false) => {
     if (!hasCardNav) return null;
@@ -338,11 +332,6 @@ export function Flashcard3D({
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <SrsMasteryRing card={card} size="sm" showLabel showDetail />
               <VocabStatusBadge status={card.status} srsRating={card.srsRating} compact />
-              {phraseMeta.isPhrase && (
-                <span className="inline-flex items-center rounded-lg border border-[#E5CE8F] bg-[#FBF3DC] px-2 py-0.5 text-[11px] font-bold text-[#7A5B10]">
-                  عبارة · Phrase
-                </span>
-              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -408,14 +397,8 @@ export function Flashcard3D({
             className="flex-1 flex flex-col items-center justify-center py-4 text-center select-text"
           >
             <p
-              className={`font-arabic-scheherazade font-bold text-[#1F2718] break-words ${
-                phraseMeta.isPhrase
-                  ? large
-                    ? 'text-3xl sm:text-4xl leading-[1.75] px-2'
-                    : 'text-2xl sm:text-3xl leading-[1.75] px-2'
-                  : large
-                    ? 'text-5xl sm:text-6xl leading-[1.85]'
-                    : 'text-5xl leading-[1.85]'
+              className={`font-arabic-scheherazade font-bold text-[#1F2718] leading-[1.85] ${
+                large ? 'text-5xl sm:text-6xl' : 'text-5xl'
               }`}
             >
               {card.hasCustomEdits
@@ -423,22 +406,18 @@ export function Flashcard3D({
                 : applySmartPartialTashkeel(card.wordWithTashkeel)}
             </p>
 
-            {(displayWordType || effectiveRoot) && (
+            {(wordType || root) && (
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2 font-arabic-cairo">
-                {displayWordType && (
+                {wordType && (
                   <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#BBD0AA] bg-[#EEF2E9] px-3 py-1 text-xs font-bold tracking-wide text-[#2D3B22] shadow-2xs">
-                    <span className="text-[#4A5A3E] font-bold">
-                      {phraseMeta.isPhrase ? 'التصنيف:' : 'نوع الكلمة:'}
-                    </span>
-                    <span className="font-extrabold">{displayWordType}</span>
+                    <span className="text-[#4A5A3E] font-bold">نوع الكلمة:</span>
+                    <span className="font-extrabold">{wordType}</span>
                   </span>
                 )}
-                {effectiveRoot && (
+                {root && (
                   <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#FACC15]/55 bg-[#FEF9C3]/65 px-3 py-1 text-xs font-bold tracking-wide text-[#1F2718] shadow-2xs">
                     <span className="text-[#7A5B10] font-extrabold">الجذر:</span>
-                    <span className="font-mono tracking-widest font-extrabold text-[#2D3B22]">
-                      {effectiveRoot}
-                    </span>
+                    <span className="font-mono tracking-widest font-extrabold text-[#2D3B22]">{root}</span>
                   </span>
                 )}
               </div>
@@ -475,13 +454,8 @@ export function Flashcard3D({
           {/* Fixed Back Header */}
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE5D3] pb-2.5 select-none">
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#4A5543] min-w-0">
-              {phraseMeta.isPhrase && (
-                <span className="rounded-lg border border-[#E5CE8F] bg-[#FBF3DC] px-2 py-0.5 font-bold text-[#7A5B10]">
-                  عبارة · Phrase
-                </span>
-              )}
               <span className="rounded-lg border border-[#CDE0C4] bg-[#EEF2E9] px-2 py-0.5 font-bold text-[#2D3B22]">
-                {card.partOfSpeech || (phraseMeta.isPhrase ? phraseMeta.labelEn : 'Word')}
+                {card.partOfSpeech}
               </span>
               {card.transliteration && (
                 <span className="font-mono text-[11px] font-medium text-[#5A6552] break-words select-text">
@@ -523,7 +497,7 @@ export function Flashcard3D({
                   className="rounded-xl border border-[#E5CE8F] bg-[#FBF3DC]/65 px-3.5 py-2.5 text-right space-y-1 shadow-2xs"
                 >
                   <p className="font-arabic-cairo text-[11px] font-bold text-[#7A5B10]">
-                    {phraseMeta.isPhrase ? 'معنى العبارة' : 'معنى الكلمة'}
+                    معنى الكلمة
                   </p>
                   <p className="font-arabic-cairo text-sm sm:text-[15px] font-semibold text-[#1F2718] leading-relaxed select-text">
                     {card.simpleArabicMeaning.trim()}

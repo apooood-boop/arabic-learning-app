@@ -3,7 +3,6 @@ import {
   applySmartPartialTashkeel,
   countArabicWords,
   formatMinimalArabicRoot,
-  getCardPhraseMeta,
   inferArabicWordType,
   normalizeArabicWord,
   normalizeStandaloneArabicKey,
@@ -11,7 +10,6 @@ import {
   stripFinalIrabForSpeech,
   stripTashkeel,
 } from '../utils/arabic.ts';
-import { buildPhraseAnalysisFromCurated, findCuratedPhrase, getPhraseCategoryMeta } from './arabicPhrases.ts';
 
 type LexiconEntry = Omit<WordAnalysis, 'word' | 'source' | 'notice'>;
 
@@ -1170,27 +1168,6 @@ export function enrichWordMeta(
   existingWordType?: string,
   existingRoot?: string
 ): { wordType: string; root: string } {
-  const curatedPhrase = findCuratedPhrase(rawWord);
-  if (curatedPhrase) {
-    const meta = getPhraseCategoryMeta(curatedPhrase.category);
-    return {
-      wordType: existingWordType?.trim() ? inferArabicWordType(existingWordType) : meta.labelAr,
-      root: '',
-    };
-  }
-
-  const phraseMeta = getCardPhraseMeta({
-    word: rawWord,
-    wordType: existingWordType,
-    partOfSpeech,
-  });
-  if (phraseMeta.isPhrase) {
-    return {
-      wordType: existingWordType?.trim() ? inferArabicWordType(existingWordType) : phraseMeta.labelAr,
-      root: '',
-    };
-  }
-
   const exact = findExactLexiconMatch(rawWord);
   const wordType = existingWordType?.trim()
     ? inferArabicWordType(existingWordType)
@@ -1511,11 +1488,6 @@ export function lookupFallbackWord(
   level: ProficiencyLevel = 'intermediate'
 ): WordAnalysis | null {
   const cleanOriginal = rawWord.trim();
-  const phraseMatch = buildPhraseAnalysisFromCurated(cleanOriginal, contextSentence, notice, level);
-  if (phraseMatch) {
-    return phraseMatch;
-  }
-
   const match = findExactLexiconMatch(cleanOriginal);
 
   if (!match) {
@@ -1569,11 +1541,9 @@ export function buildResilientWordAnalysis(
   if (match) return match;
 
   const cleanOriginal = rawWord.trim();
-  const isMultiWord = stripTashkeel(cleanOriginal).replace(/\s+/g, ' ').trim().includes(' ');
-  const resolvedWordType = isMultiWord ? 'تركيب شائع' : inferArabicWordType(cleanOriginal);
-  const partOfSpeech = isMultiWord
-    ? 'Phrase'
-    : resolvedWordType === 'فعل'
+  const resolvedWordType = inferArabicWordType(cleanOriginal);
+  const partOfSpeech =
+    resolvedWordType === 'فعل'
       ? 'Verb'
       : resolvedWordType === 'حرف'
         ? 'Particle'
@@ -1599,7 +1569,7 @@ export function buildResilientWordAnalysis(
     }),
     partOfSpeech,
     wordType: resolvedWordType,
-    root: isMultiWord ? '' : formatMinimalArabicRoot(cleanOriginal),
+    root: formatMinimalArabicRoot(cleanOriginal),
     transliteration: '',
     englishMeaning:
       'الترجمة الآلية مشغولة مؤقتًا — Live AI translation is temporarily busy. Please try again shortly.',
@@ -1616,7 +1586,6 @@ export function buildResilientWordAnalysis(
         : [],
     level,
     source: 'lexicon',
-    ...(isMultiWord ? { isPhrase: true, phraseCategory: 'collocation' as const } : {}),
     notice:
       notice ||
       'الترجمة الآلية مشغولة مؤقتًا — Live AI translation is temporarily busy. Please try again shortly.',

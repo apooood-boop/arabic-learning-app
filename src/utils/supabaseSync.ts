@@ -26,7 +26,6 @@ import {
 } from './supabaseClient';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { isPrimaryOwnerEmail, resolveAccountRole } from './auth';
-import { getCardPhraseMeta } from './arabic';
 import { normalizeVocabTags } from './vocabTags';
 import { isValidUuid, toDeterministicUuid } from './uuid';
 
@@ -658,12 +657,6 @@ export async function fetchVocabCardsFromCloud(
 
     return data.map((row) => {
       const parsedTags = normalizeVocabTags(row.tags);
-      const phraseMeta = getCardPhraseMeta({
-        word: row.word,
-        wordWithTashkeel: row.word_with_tashkeel,
-        wordType: row.word_type || undefined,
-        partOfSpeech: row.part_of_speech || undefined,
-      });
       return {
         id: row.id,
         userId: row.user_id || resolved.userId || undefined,
@@ -679,17 +672,15 @@ export async function fetchVocabCardsFromCloud(
             : undefined,
         englishMeaning: row.english_meaning,
         transliteration: row.transliteration || '',
-        partOfSpeech: row.part_of_speech || (phraseMeta.isPhrase ? phraseMeta.labelEn : 'Noun'),
-        wordType: row.word_type || (phraseMeta.isPhrase ? phraseMeta.labelAr : undefined),
-        root: phraseMeta.isPhrase ? '' : row.root || undefined,
+        partOfSpeech: row.part_of_speech || 'Noun',
+        wordType: row.word_type || undefined,
+        root: row.root || undefined,
         level: row.level || 'beginner',
         status: row.status || 'needs_review',
         srsRating: row.srs_rating || undefined,
         examples: Array.isArray(row.examples) ? row.examples : [],
         tags: parsedTags.length > 0 ? parsedTags : undefined,
         hasCustomEdits: Boolean(row.has_custom_edits),
-        isPhrase: phraseMeta.isPhrase,
-        ...(phraseMeta.isPhrase ? { phraseCategory: phraseMeta.category } : {}),
         createdAt: Number(row.created_at) || Date.now(),
         lastReviewedAt: row.last_reviewed_at ? Number(row.last_reviewed_at) : undefined,
         nextReviewAt: row.next_review_at ? Number(row.next_review_at) : undefined,

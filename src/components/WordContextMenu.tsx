@@ -12,22 +12,8 @@ import {
   X,
 } from 'lucide-react';
 import { getLexiconSpeechText } from '../data/fallbackLexicon';
-import { getPhraseCategoryMeta } from '../data/arabicPhrases';
-import {
-  DetectedArabicPhrase,
-  PhraseCategory,
-  ProficiencyLevel,
-  VocabCard,
-  WordAnalysis,
-} from '../types/arabic';
-import {
-  applySmartPartialTashkeel,
-  getCardPhraseMeta,
-  speakArabic,
-  stopArabicSpeech,
-  stripTashkeel,
-  unlockArabicAudioContext,
-} from '../utils/arabic';
+import { ProficiencyLevel, VocabCard, WordAnalysis } from '../types/arabic';
+import { applySmartPartialTashkeel, speakArabic, stopArabicSpeech, unlockArabicAudioContext } from '../utils/arabic';
 import { stopAllAppAudio } from '../utils/audioManager';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 import { SrsMasteryRing } from './SrsMasteryRing';
@@ -36,9 +22,6 @@ export interface ActiveWordSelection {
   word: string;
   contextSentence: string;
   lessonLevel?: ProficiencyLevel;
-  isPhrase?: boolean;
-  phraseCategory?: PhraseCategory;
-  detectedPhrase?: DetectedArabicPhrase;
   anchorRect: {
     top: number;
     left: number;
@@ -211,34 +194,6 @@ export function WordContextMenu({
     onClose();
   };
 
-  const isPhraseSelection = Boolean(
-    selection.isPhrase ||
-      analysis?.isPhrase ||
-      stripTashkeel(selection.word).replace(/\s+/g, ' ').trim().includes(' ')
-  );
-
-  const phraseDisplayMeta = isPhraseSelection
-    ? selection.phraseCategory || analysis?.phraseCategory
-      ? getPhraseCategoryMeta(
-          (analysis?.phraseCategory || selection.phraseCategory) as PhraseCategory
-        )
-      : (() => {
-          const meta = getCardPhraseMeta({
-            word: selection.word,
-            wordWithTashkeel: analysis?.wordWithTashkeel,
-            wordType: analysis?.wordType,
-            partOfSpeech: analysis?.partOfSpeech,
-            isPhrase: true,
-          });
-          return {
-            category: meta.category,
-            labelAr: meta.labelAr,
-            labelEn: meta.labelEn,
-            partOfSpeech: meta.labelEn,
-          };
-        })()
-    : null;
-
   const handlePlayAudio = (text: string, target: string) => {
     unlockArabicAudioContext();
     setAudioError(null);
@@ -250,18 +205,17 @@ export function WordContextMenu({
       return;
     }
     if (target === 'word') {
-      const vocalizedText = isPhraseSelection
-        ? analysis?.vocalizedWord || analysis?.wordWithTashkeel || selection.word
-        : analysis?.vocalizedWord ||
-          getLexiconSpeechText(
-            analysis?.word || selection.word,
-            analysis?.wordWithTashkeel || selection.word,
-            analysis?.wordType,
-            analysis?.partOfSpeech
-          );
+      const vocalizedText =
+        analysis?.vocalizedWord ||
+        getLexiconSpeechText(
+          analysis?.word || selection.word,
+          analysis?.wordWithTashkeel || selection.word,
+          analysis?.wordType,
+          analysis?.partOfSpeech
+        );
       speakArabic(text, {
         rate: speechRate,
-        mode: isPhraseSelection ? 'example' : 'word',
+        mode: 'word',
         vocalizedText,
         meaningHint: analysis?.englishMeaning,
         wordType: analysis?.wordType,
@@ -349,16 +303,12 @@ export function WordContextMenu({
         )}
 
         {/* Header row */}
-        <div className="flex items-start justify-between gap-3 border-b border-[#DCE5D3] px-4 py-3 shrink-0">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <div className="flex items-center justify-between gap-3 border-b border-[#DCE5D3] px-4 py-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <span
               dir="rtl"
               lang="ar"
-              className={`font-arabic-scheherazade font-bold text-[#1F2718] ${
-                isPhraseSelection
-                  ? 'text-xl sm:text-2xl leading-[1.7] break-words'
-                  : 'text-2xl leading-normal truncate'
-              }`}
+              className="font-arabic-scheherazade text-2xl font-bold text-[#1F2718] leading-normal truncate"
             >
               {applySmartPartialTashkeel(analysis?.wordWithTashkeel || selection.word)}
             </span>
@@ -517,15 +467,7 @@ export function WordContextMenu({
 
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A6552]">
-                      {phraseDisplayMeta ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5CE8F] bg-[#FBF3DC] px-2.5 py-0.5 text-[11px] font-bold text-[#7A5B10]">
-                          <span className="font-arabic-cairo">{phraseDisplayMeta.labelAr}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{phraseDisplayMeta.labelEn}</span>
-                        </span>
-                      ) : (
-                        <span className="font-semibold text-[#2D3B22]">{analysis.partOfSpeech}</span>
-                      )}
+                      <span className="font-semibold text-[#2D3B22]">{analysis.partOfSpeech}</span>
                       {analysis.transliteration && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -534,17 +476,6 @@ export function WordContextMenu({
                       )}
                     </div>
 
-                    {analysis.simpleArabicMeaning &&
-                      (analysis.level === 'intermediate' || analysis.level === 'advanced') && (
-                        <p
-                          dir="rtl"
-                          lang="ar"
-                          className="font-arabic-cairo rounded-lg border border-[#E5CE8F]/70 bg-[#FBF3DC]/55 px-2.5 py-1.5 text-xs font-semibold text-[#2D3B22] text-right leading-relaxed"
-                        >
-                          {applySmartPartialTashkeel(analysis.simpleArabicMeaning)}
-                        </p>
-                      )}
-
                     <p className="text-base font-bold text-[#1F2718] leading-snug">
                       {analysis.englishMeaning}
                     </p>
@@ -552,13 +483,7 @@ export function WordContextMenu({
                     <div className="flex items-center justify-between gap-2 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-2">
                       <SrsMasteryRing card={savedCard} size="sm" showLabel showDetail />
                       <span className="text-[10px] font-semibold text-[#5A6552] shrink-0">
-                        {savedCard
-                          ? isPhraseSelection
-                            ? 'Saved Phrase Card'
-                            : 'In SRS Deck'
-                          : isPhraseSelection
-                            ? 'Single Phrase Unit'
-                            : 'SRS Progress'}
+                        {savedCard ? 'In SRS Deck' : 'SRS Progress'}
                       </span>
                     </div>
                   </div>
@@ -912,12 +837,11 @@ export function WordContextMenu({
                       <span dir="ltr" className="inline-flex items-center gap-2 min-w-0">
                         <BookmarkPlus className="h-3.5 w-3.5 shrink-0 text-[#E8B948]" aria-hidden="true" />
                         <span className="truncate">
-                          {isPhraseSelection ? 'Add Phrase' : 'Add to Flashcards'}
-                          {examplesList.length > 2 ? ` (${examplesList.length} examples)` : ''}
+                          Add to Flashcards{examplesList.length > 2 ? ` (${examplesList.length} examples)` : ''}
                         </span>
                       </span>
                       <span dir="rtl" lang="ar" className="font-arabic-cairo shrink-0 text-[11px] font-semibold text-[#FEF08A]">
-                        {isPhraseSelection ? 'إضافة للكروت' : 'أضف للبطاقات'}
+                        أضف للبطاقات
                       </span>
                     </>
                   )}

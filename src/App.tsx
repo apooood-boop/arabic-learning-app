@@ -4507,8 +4507,6 @@ export default function App() {
         word: selection.word,
         contextSentence: selection.contextSentence,
         level: targetLevel,
-        isPhrase: selection.isPhrase,
-        phraseCategory: selection.phraseCategory,
       });
 
       if (analysis.notice) {
@@ -4531,6 +4529,7 @@ export default function App() {
 
   const handleSelectWord = (selection: ActiveWordSelection) => {
     setWordSelection(selection);
+    setPopoverMode('menu');
     setAnalysisError(null);
     setJustSaved(false);
     setCompareState(INITIAL_COMPARE_STATE);
@@ -4539,122 +4538,8 @@ export default function App() {
 
     const targetLevel: ProficiencyLevel =
       selection.lessonLevel ?? activeLesson?.level ?? selectedLevel;
-    const isPhraseSelection = Boolean(
-      selection.isPhrase || stripTashkeel(selection.word).replace(/\s+/g, ' ').trim().includes(' ')
-    );
     const cacheKey = getCacheKey(selection.word, selection.contextSentence, targetLevel);
     const cached = analysisCache[cacheKey];
-
-    if (isPhraseSelection) {
-      recordStudyActivity('translated');
-      setPopoverMode('translation');
-      if (cached && !isFakePlaceholderTranslation(cached)) {
-        setWordAnalysis(cached);
-        setAnalysisLoading(false);
-        return;
-      }
-
-      // If we already have rich detectedPhrase data, show it instantaneously and enrich in background if needed
-      const dp = selection.detectedPhrase;
-      if (dp && dp.meaningEn) {
-        const metaCategoryAr = dp.categoryLabelAr;
-        const metaCategoryEn = dp.categoryLabelEn;
-        const instantDetected: WordAnalysis = {
-          word: stripTashkeel(dp.diacritizedAr || selection.word),
-          wordWithTashkeel: applySmartPartialTashkeel(dp.diacritizedAr || selection.word),
-          vocalizedWord: stripFinalIrabForSpeech(dp.diacritizedAr || selection.word),
-          partOfSpeech: metaCategoryEn,
-          wordType: metaCategoryAr,
-          root: '',
-          transliteration: dp.transliteration || '',
-          ...(dp.simpleArabicMeaning &&
-          (targetLevel === 'intermediate' || targetLevel === 'advanced')
-            ? { simpleArabicMeaning: dp.simpleArabicMeaning }
-            : {}),
-          englishMeaning: dp.meaningEn,
-          examples: [
-            ...(dp.exampleAr && dp.exampleEn
-              ? [
-                  {
-                    arabic: dp.exampleAr,
-                    english: dp.exampleEn,
-                    contextLabel: `${metaCategoryEn} · Example`,
-                  },
-                ]
-              : []),
-            ...(selection.contextSentence &&
-            normalizeArabicWord(selection.contextSentence) !== normalizeArabicWord(dp.exampleAr || '')
-              ? [
-                  {
-                    arabic: applySmartPartialTashkeel(selection.contextSentence),
-                    english: 'Original sentence from your lesson passage.',
-                    contextLabel: 'Lesson Context',
-                  },
-                ]
-              : []),
-          ],
-          level: targetLevel,
-          source: dp.source === 'gemini' ? 'gemini' : 'lexicon',
-          isPhrase: true,
-          phraseCategory: dp.category,
-        };
-        setWordAnalysis(instantDetected);
-        setAnalysisLoading(false);
-        setAnalysisCache((prev) => ({ ...prev, [cacheKey]: instantDetected }));
-        return;
-      }
-
-      // Curated phrase check (0ms) or live AI phrase analysis
-      const curated = lookupFallbackWord(
-        selection.word,
-        selection.contextSentence,
-        undefined,
-        targetLevel
-      );
-      if (curated) {
-        setWordAnalysis(curated);
-        setAnalysisLoading(false);
-        setAnalysisCache((prev) => ({ ...prev, [cacheKey]: curated }));
-        return;
-      }
-
-      setWordAnalysis(null);
-      setAnalysisLoading(true);
-      void fetchWordAnalysis(selection)
-        .then((res) => {
-          if (
-            activeWordSelectionRef.current?.word === selection.word &&
-            activeWordSelectionRef.current?.contextSentence === selection.contextSentence
-          ) {
-            setWordAnalysis(res);
-          }
-        })
-        .catch(() => {
-          const fallback = buildResilientWordAnalysis(
-            selection.word,
-            selection.contextSentence,
-            'Showing built-in Arabic phrase analysis.',
-            targetLevel
-          );
-          if (
-            activeWordSelectionRef.current?.word === selection.word &&
-            activeWordSelectionRef.current?.contextSentence === selection.contextSentence
-          ) {
-            setWordAnalysis(fallback);
-          }
-        })
-        .finally(() => {
-          if (
-            activeWordSelectionRef.current?.word === selection.word &&
-            activeWordSelectionRef.current?.contextSentence === selection.contextSentence
-          ) {
-            setAnalysisLoading(false);
-          }
-        });
-      return;
-    }
-
-    setPopoverMode('menu');
     if (cached && !isFakePlaceholderTranslation(cached)) {
       setWordAnalysis(cached);
     } else {
@@ -4993,43 +4878,20 @@ export default function App() {
     );
     const standaloneKey = normalizeStandaloneArabicKey(standaloneWordAr) || normalizedKey;
 
-    const isPhraseCard = Boolean(
-      wordSelection.isPhrase ||
-        resolvedBaseline?.isPhrase ||
-        stripTashkeel(wordSelection.word).replace(/\s+/g, ' ').trim().includes(' ')
-    );
-    const resolvedPhraseCategory =
-      resolvedBaseline?.phraseCategory ??
-      wordSelection.phraseCategory ??
-      (isPhraseCard ? 'collocation' : undefined);
-    const defaultPhraseLabelAr =
-      resolvedPhraseCategory === 'idiom'
-        ? 'تعبير اصطلاحي'
-        : resolvedPhraseCategory === 'connector'
-          ? 'أداة ربط'
-          : 'تركيب شائع';
-    const defaultPhraseLabelEn =
-      resolvedPhraseCategory === 'idiom'
-        ? 'Idiom'
-        : resolvedPhraseCategory === 'connector'
-          ? 'Connector'
-          : 'Phrase';
-
     const instantAnalysis: WordAnalysis = resolvedBaseline ?? {
       word: stripTashkeel(standaloneWordAr) || stripTashkeel(wordSelection.word),
       wordWithTashkeel: standaloneWordAr,
       vocalizedWord: stripFinalIrabForSpeech(standaloneWordAr, {
-        wordType: isPhraseCard ? defaultPhraseLabelAr : 'اسم',
-        partOfSpeech: isPhraseCard ? defaultPhraseLabelEn : 'Vocabulary',
+        wordType: 'اسم',
+        partOfSpeech: 'Vocabulary',
       }),
-      partOfSpeech: isPhraseCard ? defaultPhraseLabelEn : 'Vocabulary',
-      wordType: isPhraseCard ? defaultPhraseLabelAr : 'اسم',
+      partOfSpeech: 'Vocabulary',
+      wordType: 'اسم',
       root: '',
       transliteration: '',
       englishMeaning: 'Translation pending — tap Translate or Edit to retry',
       examples: [],
       level: sourceLevel,
-      ...(isPhraseCard ? { isPhrase: true, phraseCategory: resolvedPhraseCategory } : {}),
     };
 
     const newCardId = `vocab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -5053,11 +4915,6 @@ export default function App() {
       lessonTitle: activeLesson?.titleEn,
       level: resolvedCardLevel,
       simpleArabicMeaning: resolvedSimpleArMeaning,
-      isPhrase: isPhraseCard,
-      ...(isPhraseCard && resolvedPhraseCategory
-        ? { phraseCategory: resolvedPhraseCategory }
-        : {}),
-      root: isPhraseCard ? '' : instantAnalysis.root,
       vocalizedWord:
         instantAnalysis.vocalizedWord ||
         stripFinalIrabForSpeech(standaloneWordAr, {
@@ -5101,8 +4958,6 @@ export default function App() {
               prev.map((card) => {
                 if (card.id !== newCardId || card.hasCustomEdits) return card;
                 const finalLevel = enriched.level ?? card.level;
-                const finalIsPhrase = Boolean(card.isPhrase || enriched.isPhrase);
-                const finalPhraseCategory = enriched.phraseCategory ?? card.phraseCategory;
                 const finalSimpleAr =
                   finalLevel === 'intermediate' || finalLevel === 'advanced'
                     ? enriched.simpleArabicMeaning?.trim() || card.simpleArabicMeaning?.trim() || undefined
@@ -5118,11 +4973,6 @@ export default function App() {
                   lessonId: card.lessonId,
                   lessonTitle: card.lessonTitle,
                   level: finalLevel,
-                  isPhrase: finalIsPhrase,
-                  ...(finalIsPhrase && finalPhraseCategory
-                    ? { phraseCategory: finalPhraseCategory }
-                    : {}),
-                  root: finalIsPhrase ? '' : enriched.root,
                   simpleArabicMeaning: finalSimpleAr,
                   examples: mergeUniqueExamples(card.examples || [], enriched.examples || []),
                   status: card.status,
@@ -5138,9 +4988,6 @@ export default function App() {
                     ...enriched,
                     word: stripTashkeel(enrichedStandaloneAr) || enriched.word,
                     wordWithTashkeel: enrichedStandaloneAr,
-                    isPhrase: Boolean(curr.isPhrase || enriched.isPhrase),
-                    phraseCategory: enriched.phraseCategory ?? curr.phraseCategory,
-                    root: curr.isPhrase || enriched.isPhrase ? '' : enriched.root,
                   }
                 : curr
             );
