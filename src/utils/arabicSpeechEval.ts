@@ -1,6 +1,49 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FreeSpeechEvaluation } from '../types/arabic';
+import { FreeSpeechEvaluation, ProficiencyLevel } from '../types/arabic';
 import { applySmartPartialTashkeel, normalizeArabicWord, stripTashkeel } from './arabic';
+export { buildFallbackFreeSpeechEvaluation } from './freeSpeechFallback';
+
+export interface LevelEvalRubricMeta {
+  badgeAr: string;
+  badgeEn: string;
+  focusSummaryAr: string;
+  focusSummaryEn: string;
+  irabRuleAr: string;
+  irabRuleEn: string;
+}
+
+export const LISTENING_LEVEL_EVAL_RUBRIC: Record<ProficiencyLevel, LevelEvalRubricMeta> = {
+  beginner: {
+    badgeAr: 'محور التقييم: الكلمة والجملة',
+    badgeEn: 'Focus: Words & Meaning',
+    focusSummaryAr:
+      'نركّز على وضوح الكلمة وبناء الجملة وفهم المعنى العام بمرونة واسعة دون تشدد في الحركات والإعراب.',
+    focusSummaryEn:
+      'Focuses on clear words, basic sentence building, and general meaning — flexible on harakat & case endings.',
+    irabRuleAr: 'مرونة كاملة بدون خصم على الحركات والإعراب',
+    irabRuleEn: 'No penalty on diacritics or I’rab',
+  },
+  intermediate: {
+    badgeAr: 'محور التقييم: النطق والتركيب',
+    badgeEn: 'Focus: Articulation & Structure',
+    focusSummaryAr:
+      'دقة أعلى في مخارج الحروف وترابط الجملة، مع بقاء الإعراب ملاحظة إرشادية لطيفة لا تنقص الدرجة.',
+    focusSummaryEn:
+      'Sharper letter articulation and sentence flow; I’rab appears as a gentle advisory note with zero score deduction.',
+    irabRuleAr: 'الإعراب إرشادي فقط · لا ينقص الدرجة',
+    irabRuleEn: 'Advisory I’rab only · Zero score impact',
+  },
+  advanced: {
+    badgeAr: 'محور التقييم: النطق والتركيب والإعراب',
+    badgeEn: 'Focus: Articulation, Syntax & I’rab',
+    focusSummaryAr:
+      'تقييم متكامل لدقة النطق وسلامة التركيب اللغوي وصحة الإعراب وأواخر الكلمات ضمن الدرجة.',
+    focusSummaryEn:
+      'Integrated scoring across crisp articulation, eloquent syntax, and accurate word endings & I’rab.',
+    irabRuleAr: 'الإعراب وأواخر الكلمات مؤثر في التقييم',
+    irabRuleEn: 'Word endings & I’rab factored into score',
+  },
+};
 
 export type SpeechRecognitionErrorKind =
   | 'unsupported'
@@ -493,15 +536,106 @@ export interface PronunciationWordEval {
 
 export interface PronunciationEvalResult {
   scorePercent: number;
+  evaluationLevel?: ProficiencyLevel;
   spokenTextAr: string;
   tokens: PronunciationWordEval[];
+  strengthAr?: string;
+  strengthEn?: string;
   summaryAr: string;
   summaryEn: string;
+  advisoryIrabAr?: string;
+  advisoryIrabEn?: string;
+  nextStepTipAr?: string;
+  nextStepTipEn?: string;
+}
+
+const HARAKAT_MARKS_RE = /[\u064B-\u0652\u0670]/;
+const TANWEEN_OR_FINAL_CASE_RE = /[\u064B\u064C\u064D]/;
+
+function extractTrailingHarakat(word: string): string {
+  const cleaned = word.replace(/[«»"'()[\]{}.,،؛:؟!\-—…\u0640\u200B-\u200F\uFEFF]/g, '').trim();
+  const match = cleaned.match(/([\u064B-\u0652\u0670]+)$/);
+  return match ? match[1] : '';
+}
+
+function buildPronunciationIrabTip(
+  targetTokensRaw: string[],
+  spokenTokensRaw: string[],
+  level: ProficiencyLevel
+): {
+  advisoryIrabAr?: string;
+  advisoryIrabEn?: string;
+  deduction: number;
+} {
+  if (level === 'beginner' || targetTokensRaw.length === 0) {
+    return { deduction: 0 };
+  }
+
+  const tanweenWord = targetTokensRaw.find((tok) => TANWEEN_OR_FINAL_CASE_RE.test(tok));
+
+  if (level === 'intermediate') {
+    if (tanweenWord) {
+      return {
+        deduction: 0,
+        advisoryIrabAr: `ملاحظة إعرابية إرشادية (لا تؤثر على الدرجة): انتبه لحركة التنوين/أواخر الكلمات مثل «${tanweenWord}» عند الوصل.`,
+        advisoryIrabEn: `Advisory I’rab note (no score deduction): notice the ending tanween on «${tanweenWord}» in connected speech.`,
+      };
+    }
+    if (targetTokensRaw.length >= 3) {
+      const lastWord = targetTokensRaw[targetTokensRaw.length - 1];
+      return {
+        deduction: 0,
+        advisoryIrabAr: `ملاحظة إعرابية إرشادية (لا تؤثر على الدرجة): في الوصل تتحرك أواخر الكلمات، ويُخفَّف الوقف على الكلمة الأخيرة «${stripTashkeel(lastWord)}».`,
+        advisoryIrabEn: `Advisory I’rab note (no score deduction): keep smooth sentence linking while pausing gently on «${stripTashkeel(lastWord)}».`,
+      };
+    }
+    return { deduction: 0 };
+  }
+
+  // Advanced level: check explicit typed diacritics when provided, otherwise evaluate ending precision cues
+  const spokenHasHarakat = spokenTokensRaw.some((tok) => HARAKAT_MARKS_RE.test(tok));
+  if (spokenHasHarakat) {
+    let endingMismatchCount = 0;
+    let firstDiffTarget = '';
+    const pairCount = Math.min(targetTokensRaw.length, spokenTokensRaw.length);
+    for (let i = 0; i < pairCount; i++) {
+      const tEnd = extractTrailingHarakat(targetTokensRaw[i]);
+      const sEnd = extractTrailingHarakat(spokenTokensRaw[i]);
+      if (tEnd && sEnd && tEnd !== sEnd) {
+        endingMismatchCount++;
+        if (!firstDiffTarget) firstDiffTarget = targetTokensRaw[i];
+      }
+    }
+    if (endingMismatchCount > 0) {
+      return {
+        deduction: Math.min(8, endingMismatchCount * 4),
+        advisoryIrabAr: `تقييم الإعراب وأواخر الكلمات (مؤثر في الدرجة): اختلف ضبط آخر الكلمة عند «${firstDiffTarget}» — راجع الحركة الإعرابية المناسبة للموقع.`,
+        advisoryIrabEn: `I’rab & word-ending check (counted in score): ending vowel differed near «${firstDiffTarget}».`,
+      };
+    }
+    return {
+      deduction: 0,
+      advisoryIrabAr: 'تقييم الإعراب وأواخر الكلمات: ضبط أواخر الكلمات وحركات الوصل سليم وموافق للموقع الإعرابي.',
+      advisoryIrabEn: 'I’rab & word-ending check: final vowels and endings match the grammatical role cleanly.',
+    };
+  }
+
+  if (tanweenWord || targetTokensRaw.length >= 3) {
+    const focusTok = tanweenWord || targetTokensRaw[targetTokensRaw.length - 1];
+    return {
+      deduction: 0,
+      advisoryIrabAr: `معيار المتقدّم (الإعراب والوصل): حافظ على ضبط آخر الكلمة «${focusTok}» عند القراءة المتصلة مع استيفاء مخارج الحروف.`,
+      advisoryIrabEn: `Advanced focus (I’rab & flow): keep exact case timing around «${focusTok}» during connected speech.`,
+    };
+  }
+
+  return { deduction: 0 };
 }
 
 export function evaluatePronunciationAttempt(
   targetAr: string,
-  spokenRawAr: string
+  spokenRawAr: string,
+  level: ProficiencyLevel = 'intermediate'
 ): PronunciationEvalResult {
   // Ignore standalone punctuation-only tokens so punctuation never counts as missed words
   const targetTokensRaw = targetAr
@@ -516,6 +650,7 @@ export function evaluatePronunciationAttempt(
   if (spokenTokensRaw.length === 0) {
     return {
       scorePercent: 0,
+      evaluationLevel: level,
       spokenTextAr: '',
       tokens: targetTokensRaw.map((w) => ({
         targetWordAr: w,
@@ -523,6 +658,8 @@ export function evaluatePronunciationAttempt(
       })),
       summaryAr: 'لم يصل نصّ صوتي واضح. جرّب التسجيل مرة أخرى.',
       summaryEn: 'No speech transcript captured yet. Try recording again.',
+      nextStepTipAr: 'اقترب من الميكروفون قليلاً وابدأ بنطق الكلمة الأولى بهدوء ووضوح.',
+      nextStepTipEn: 'Move closer to your mic and articulate the first word steadily.',
     };
   }
 
@@ -536,18 +673,56 @@ export function evaluatePronunciationAttempt(
     joinedTargetFair.length > 0 &&
     (joinedTargetFair === joinedSpokenFair || joinedTargetRelaxed === joinedSpokenRelaxed)
   ) {
+    const irabCheck = buildPronunciationIrabTip(targetTokensRaw, spokenTokensRaw, level);
+    const exactScore = Math.max(85, 100 - irabCheck.deduction);
     return {
-      scorePercent: 100,
+      scorePercent: exactScore,
+      evaluationLevel: level,
       spokenTextAr: spokenRawAr.trim(),
       tokens: targetTokensRaw.map((targetWord, idx) => ({
         targetWordAr: targetWord,
         spokenWordAr: spokenTokensRaw[Math.min(idx, spokenTokensRaw.length - 1)] || targetWord,
         status: 'matched',
       })),
-      summaryAr: 'ممتاز! نطقك واضح ومطابق تماماً للنص الهدف.',
-      summaryEn: 'Excellent! All words matched cleanly and accurately.',
+      strengthAr:
+        level === 'beginner'
+          ? 'أتقنت وضوح الكلمات وبناء الجملة بشكل مفهوم ومتسق.'
+          : level === 'advanced'
+            ? 'أتقنت مخارج الحروف وترابط التركيب اللغوي بدقة عالية.'
+            : 'أتقنت وضوح النطق ومخارج الحروف الأساسية في جميع الكلمات.',
+      strengthEn:
+        level === 'beginner'
+          ? 'Clear words and natural sentence phrasing mastered.'
+          : level === 'advanced'
+            ? 'Crisp letter articulation and cohesive structure mastered.'
+            : 'Clear articulation and accurate word flow across the target.',
+      summaryAr:
+        irabCheck.deduction > 0
+          ? 'نطق ممتاز للكلمات! راجع ضبط آخر الكلمة لإتقان التقييم المتقدّم.'
+          : 'ممتاز! نطقك واضح ومطابق تماماً للنص الهدف.',
+      summaryEn:
+        irabCheck.deduction > 0
+          ? 'Great pronunciation! Refine final case endings for full Advanced precision.'
+          : 'Excellent! All words matched cleanly and accurately.',
+      advisoryIrabAr: irabCheck.advisoryIrabAr,
+      advisoryIrabEn: irabCheck.advisoryIrabEn,
+      nextStepTipAr:
+        level === 'beginner'
+          ? 'رائع! انتقل للتمرين التالي أو جرّب قراءة الجملة كاملة بنفس الهدوء.'
+          : level === 'advanced'
+            ? 'حافظ على هذا الاتزان بين مخارج الحروف وضبط أواخر الكلمات عند الوصل.'
+            : 'جرّب الآن إطالة المدود وتثبيت الحروف الحلقية والمفخمة في جملة أطول.',
+      nextStepTipEn:
+        level === 'beginner'
+          ? 'Great pace! Try the next target or read a short phrase with the same clarity.'
+          : level === 'advanced'
+            ? 'Keep this balance of crisp articulation and accurate connected word endings.'
+            : 'Next, practice keeping the same clarity across longer connected clauses.',
     };
   }
+
+  const matchedThreshold = level === 'beginner' ? 0.78 : level === 'advanced' ? 0.9 : 0.85;
+  const minCandidateSim = level === 'beginner' ? 0.4 : level === 'advanced' ? 0.5 : 0.45;
 
   const usedSpoken = new Set<number>();
   let earnedPoints = 0;
@@ -626,21 +801,33 @@ export function evaluatePronunciationAttempt(
       }
     }
 
-    if (bestIdx !== -1 && bestSim >= 0.45) {
+    if (bestIdx !== -1 && bestSim >= minCandidateSim) {
       usedSpoken.add(bestIdx);
       const spokenWord = spokenTokensRaw[bestIdx];
       const contrast = findFirstLetterContrast(targetWord, spokenWord);
-      if (bestSim >= 0.85) {
+      const hasConfusedContrast = Boolean(contrast.hintAr);
+
+      if (bestSim >= matchedThreshold && (level === 'beginner' || !hasConfusedContrast)) {
         earnedPoints += 1;
-      } else if (bestSim >= 0.72) {
-        earnedPoints += Math.max(0.78, bestSim);
+      } else if (level === 'beginner') {
+        earnedPoints += bestSim >= 0.65 ? 0.9 : Math.max(0.64, bestSim);
+      } else if (level === 'advanced') {
+        earnedPoints += hasConfusedContrast
+          ? Math.min(0.72, Math.max(0.45, bestSim * 0.85))
+          : bestSim >= 0.72
+            ? Math.max(0.74, bestSim * 0.95)
+            : Math.max(0.42, bestSim * 0.9);
       } else {
-        earnedPoints += Math.max(0.5, bestSim);
+        earnedPoints += bestSim >= 0.72 ? Math.max(0.78, bestSim) : Math.max(0.52, bestSim);
       }
+
+      const isMatched =
+        bestSim >= matchedThreshold && (level === 'beginner' || !hasConfusedContrast);
+
       return {
         targetWordAr: targetWord,
         spokenWordAr: spokenWord,
-        status: bestSim >= 0.85 ? 'matched' : 'near',
+        status: isMatched ? 'matched' : 'near',
         hintAr: contrast.hintAr,
         hintEn: contrast.hintEn,
       };
@@ -669,8 +856,14 @@ export function evaluatePronunciationAttempt(
       }
       const baseTarget = toHamzaSeatRelaxedWord(targetTokensRaw[0]);
       const maxLen = Math.max(baseTarget.length, sRelaxed.length, 1);
-      const sim = Math.round((1 - levenshteinDistance(baseTarget, sRelaxed) / maxLen) * 100);
-      return Math.max(best, sim);
+      const rawSim = (1 - levenshteinDistance(baseTarget, sRelaxed) / maxLen) * 100;
+      const adjustedSim =
+        level === 'beginner'
+          ? Math.min(100, rawSim + 8)
+          : level === 'advanced'
+            ? rawSim * 0.95
+            : rawSim;
+      return Math.max(best, Math.round(adjustedSim));
     }, 0);
     scorePercent = Math.max(0, Math.min(100, bestCharSim));
   } else {
@@ -680,25 +873,98 @@ export function evaluatePronunciationAttempt(
     );
   }
 
+  const irabCheck = buildPronunciationIrabTip(targetTokensRaw, spokenTokensRaw, level);
+  if (irabCheck.deduction > 0) {
+    scorePercent = Math.max(40, scorePercent - irabCheck.deduction);
+  }
+
+  const matchedCount = evalTokens.filter((t) => t.status === 'matched').length;
+  const nearCount = evalTokens.filter((t) => t.status === 'near').length;
+
+  let strengthAr: string;
+  let strengthEn: string;
+  if (matchedCount === targetTokensRaw.length) {
+    strengthAr =
+      level === 'beginner'
+        ? 'أتقنت وضوح جميع الكلمات وبناء العبارة بشكل مفهوم.'
+        : level === 'advanced'
+          ? 'أتقنت نطق الكلمات بدقة وتماسك تركيبي عالٍ.'
+          : 'أتقنت نطق جميع الكلمات ومخارجها بوضوح.';
+    strengthEn =
+      level === 'beginner'
+        ? 'All words came through clearly with solid sentence phrasing.'
+        : level === 'advanced'
+          ? 'High articulation accuracy and cohesive phrasing across every word.'
+          : 'Clean articulation and steady pacing across every word.';
+  } else if (matchedCount > 0) {
+    strengthAr = `أتقنت نطق ${matchedCount} من أصل ${targetTokensRaw.length} ${targetTokensRaw.length === 1 ? 'كلمة' : 'كلمات'} بوضوح${nearCount > 0 ? '، مع تقارب جيد في البقية' : ''}.`;
+    strengthEn = `You nailed ${matchedCount}/${targetTokensRaw.length} word(s) clearly${nearCount > 0 ? ' with close sound alignment on the rest' : ''}.`;
+  } else if (nearCount > 0) {
+    strengthAr = 'محاولة واضحة — بنية الكلمة الأساسية مفهومة وقريبة جداً من الهدف.';
+    strengthEn = 'Good clear attempt — your core word shape is very close to the target.';
+  } else {
+    strengthAr = 'مبادرة طيبة بالتسجيل — الاستماع السريع قبل الإعادة يرفع الوضوح فوراً.';
+    strengthEn = 'Great initiative speaking aloud — one quick listen before retrying lifts clarity fast.';
+  }
+
   let summaryAr = 'أحسنت! نطقك واضح وقريب جداً من الهدف.';
   let summaryEn = 'Great job! Your pronunciation is clear and accurate.';
-  if (scorePercent === 100) {
-    summaryAr = 'ممتاز! نطقك واضح ومطابق تماماً للنص الهدف.';
-    summaryEn = 'Excellent! All words matched cleanly and accurately.';
+  if (scorePercent >= 96) {
+    summaryAr = 'ممتاز! نطقك واضح ومطابق للنص الهدف.';
+    summaryEn = 'Excellent! Clean, accurate pronunciation.';
   } else if (scorePercent < 60) {
-    summaryAr = 'بداية طيبة! استمع للنطق الأبطأ ثم أعد المحاولة بهدوء.';
-    summaryEn = 'Good effort! Listen at a slower speed and try repeating steadily.';
+    summaryAr =
+      level === 'beginner'
+        ? 'بداية طيبة! ركّز على وضوح كل كلمة منفردة ثم اربطها بهدوء.'
+        : 'بداية طيبة! استمع للنطق الأبطأ ثم أعد المحاولة مع إبراز مخارج الحروف.';
+    summaryEn =
+      level === 'beginner'
+        ? 'Good start! Focus on one clear word at a time, then link calmly.'
+        : 'Good effort! Listen at a slower speed and focus on crisp letter articulation.';
   } else if (scorePercent < 88) {
-    summaryAr = 'نطق جيد جداً! راجع الكلمات المظلّلة لإتقان مخارج الحروف بدقة.';
-    summaryEn = 'Very good! Check the highlighted parts to sharpen sound clarity.';
+    summaryAr =
+      level === 'beginner'
+        ? 'جيد جداً! نطقك مفهوم، وراجع فقط الكلمات المظلّلة لزيادة الوضوح.'
+        : level === 'advanced'
+          ? 'أداء متقدم جيد! راجع الحروف المظلّلة ودقة أواخر الكلمات للوصول للإتقان الكامل.'
+          : 'نطق جيد جداً! راجع الكلمات المظلّلة لإتقان مخارج الحروف وترابط الجملة.';
+    summaryEn =
+      level === 'beginner'
+        ? 'Very good! Your meaning is clear — polish the highlighted words for extra clarity.'
+        : level === 'advanced'
+          ? 'Solid advanced delivery! Sharpen the highlighted consonants and word endings.'
+          : 'Very good! Check the highlighted letters to sharpen articulation and flow.';
   }
+
+  const firstHintToken = evalTokens.find((t) => t.status !== 'matched' && t.hintAr);
+  const nextStepTipAr = firstHintToken?.hintAr
+    ? `${firstHintToken.hintAr} أعد الاستماع مرة ثم سجّل بهدوء.`
+    : level === 'beginner'
+      ? 'واصل بنفس الثقة؛ ركّز على وضوح الكلمة الأولى والوقفة الهادئة.'
+      : level === 'advanced'
+        ? 'حافظ على ثبات مخارج الحروف المتقاربة وضبط أواخر الكلمات في الوصل.'
+        : 'أبرز الحروف المفخمة والحلقية مع ربط كلمات الجملة بسلاسة.';
+  const nextStepTipEn = firstHintToken?.hintEn
+    ? `${firstHintToken.hintEn} Replay once, then re-record steadily.`
+    : level === 'beginner'
+      ? 'Keep up the confidence — aim for clear individual words first.'
+      : level === 'advanced'
+        ? 'Maintain crisp consonant contrasts and accurate connected endings.'
+        : 'Project emphatic/throat letters clearly while keeping smooth sentence flow.';
 
   return {
     scorePercent,
+    evaluationLevel: level,
     spokenTextAr: spokenRawAr.trim(),
     tokens: evalTokens,
+    strengthAr,
+    strengthEn,
     summaryAr,
     summaryEn,
+    advisoryIrabAr: irabCheck.advisoryIrabAr,
+    advisoryIrabEn: irabCheck.advisoryIrabEn,
+    nextStepTipAr,
+    nextStepTipEn,
   };
 }
 
@@ -719,11 +985,18 @@ export interface DictationSoundFinding {
 export interface DictationEvalResult {
   isExact: boolean;
   accuracyPercent: number;
+  evaluationLevel?: ProficiencyLevel;
   typedDiff: DictationCharDiff[];
   targetChars: Array<{ char: string; matched: boolean }>;
   findings: DictationSoundFinding[];
+  strengthAr?: string;
+  strengthEn?: string;
   summaryAr: string;
   summaryEn: string;
+  advisoryIrabAr?: string;
+  advisoryIrabEn?: string;
+  nextStepTipAr?: string;
+  nextStepTipEn?: string;
 }
 
 interface AlignOp {
@@ -769,12 +1042,22 @@ function alignArabicStrings(target: string, typed: string): AlignOp[] {
   return ops.reverse();
 }
 
-export function evaluateDictationInput(targetAr: string, typedRawAr: string): DictationEvalResult {
-  // Normalize alif-hamza variations softly for fair matching unless hamza vs ayn
-  const normalizeForDictation = (s: string) =>
-    toExactBareArabic(s)
-      .replace(/ى/g, 'ي')
-      .replace(/[أإآ]/g, 'ا');
+export function evaluateDictationInput(
+  targetAr: string,
+  typedRawAr: string,
+  level: ProficiencyLevel = 'intermediate'
+): DictationEvalResult {
+  // Beginner softens أ/إ/آ->ا, ى->ي, ة->ه; Intermediate keeps ة/ه exact; Advanced checks أ/إ/آ hamza placement too
+  const normalizeForDictation = (s: string) => {
+    const bare = toExactBareArabic(s).replace(/ى/g, 'ي');
+    if (level === 'beginner') {
+      return bare.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+    }
+    if (level === 'intermediate') {
+      return bare.replace(/[أإآ]/g, 'ا');
+    }
+    return bare;
+  };
 
   const targetBare = normalizeForDictation(targetAr);
   const typedBare = normalizeForDictation(typedRawAr);
@@ -783,6 +1066,7 @@ export function evaluateDictationInput(targetAr: string, typedRawAr: string): Di
     return {
       isExact: false,
       accuracyPercent: 0,
+      evaluationLevel: level,
       typedDiff: [],
       targetChars: [...toExactBareArabic(targetAr)].map((char) => ({ char, matched: false })),
       findings: [],
@@ -863,70 +1147,115 @@ export function evaluateDictationInput(targetAr: string, typedRawAr: string): Di
   }
 
   const dist = levenshteinDistance(targetBare, typedBare);
-  const accuracyPercent = Math.max(
+  let accuracyPercent = Math.max(
     0,
     Math.min(100, Math.round((1 - dist / Math.max(targetBare.length, typedBare.length, 1)) * 100))
   );
   const isExact = targetBare === typedBare && matchedCount === targetBare.length;
 
+  // Check optional harakat / case endings for intermediate (advisory only) vs advanced (scored if provided)
+  let advisoryIrabAr: string | undefined;
+  let advisoryIrabEn: string | undefined;
+  const typedHasHarakat = HARAKAT_MARKS_RE.test(typedRawAr);
+  const targetTokens = targetAr.trim().split(/\s+/).filter(Boolean);
+  const typedTokens = typedRawAr.trim().split(/\s+/).filter(Boolean);
+  const tanweenTarget = targetTokens.find((t) => TANWEEN_OR_FINAL_CASE_RE.test(t));
+
+  if (level === 'intermediate') {
+    if (typedHasHarakat) {
+      let diffWord = '';
+      for (let i = 0; i < Math.min(targetTokens.length, typedTokens.length); i++) {
+        const tEnd = extractTrailingHarakat(targetTokens[i]);
+        const uEnd = extractTrailingHarakat(typedTokens[i]);
+        if (tEnd && uEnd && tEnd !== uEnd) {
+          diffWord = targetTokens[i];
+          break;
+        }
+      }
+      if (diffWord) {
+        advisoryIrabAr = `ملاحظة إعرابية إرشادية (لا تؤثر على الدرجة): انتبه لحركة آخر الكلمة «${diffWord}» دون قلق على درجتك.`;
+        advisoryIrabEn = `Advisory I’rab note (no score deduction): check the ending vowel on «${diffWord}».`;
+      }
+    } else if (tanweenTarget) {
+      advisoryIrabAr = `ملاحظة إعرابية إرشادية (لا تؤثر على الدرجة): وجود التنوين في «${tanweenTarget}» يثبت ألف التنوين في الرسم الإملائي.`;
+      advisoryIrabEn = `Advisory I’rab note (no score deduction): tanween on «${tanweenTarget}» retains its trailing alif in spelling.`;
+    }
+  } else if (level === 'advanced') {
+    if (typedHasHarakat) {
+      let endingDiffs = 0;
+      let firstWord = '';
+      for (let i = 0; i < Math.min(targetTokens.length, typedTokens.length); i++) {
+        const tEnd = extractTrailingHarakat(targetTokens[i]);
+        const uEnd = extractTrailingHarakat(typedTokens[i]);
+        if (tEnd && uEnd && tEnd !== uEnd) {
+          endingDiffs++;
+          if (!firstWord) firstWord = targetTokens[i];
+        }
+      }
+      if (endingDiffs > 0) {
+        accuracyPercent = Math.max(40, accuracyPercent - Math.min(8, endingDiffs * 4));
+        advisoryIrabAr = `دقة الإعراب وأواخر الكلمات (مؤثر في التقييم): راجع حركة آخر «${firstWord}» لمطابقة الموقع الإعرابي.`;
+        advisoryIrabEn = `I’rab & endings check (counted in score): check the final vowel on «${firstWord}».`;
+      }
+    } else if (tanweenTarget) {
+      advisoryIrabAr = `معيار المتقدّم: راعِ كتابة الهمزات وأواخر الكلمات والتنوين مثل «${tanweenTarget}» بدقة تامة.`;
+      advisoryIrabEn = `Advanced check: verify hamza placement and word endings such as «${tanweenTarget}».`;
+    }
+  }
+
+  const strengthAr =
+    isExact
+      ? 'أتقنت التمييز السمعي وكتابة حروف الكلمة/الجملة بدقة كاملة.'
+      : matchedCount >= Math.ceil(targetBare.length * 0.7)
+        ? `أتقنت كتابة ${matchedCount} من أصل ${targetBare.length} حرفاً في مواضعها الصحيحة.`
+        : 'محاولة طيبة في التقاط الحروف الأساسية للكلمة المسموعة.';
+  const strengthEn =
+    isExact
+      ? 'Spot-on listening and accurate Arabic spelling.'
+      : matchedCount >= Math.ceil(targetBare.length * 0.7)
+        ? `You captured ${matchedCount}/${targetBare.length} letters accurately.`
+        : 'Good start capturing the core Arabic letters you heard.';
+
+  const findings = Array.from(findingsMap.values());
+  const nextStepTipAr =
+    findings.length > 0
+      ? `ركّز في المرة القادمة على: ${findings[0].titleAr}`
+      : level === 'beginner'
+        ? 'استمر بالتدرب على الكلمات الشائعة بالسرعة المريحة لك.'
+        : level === 'advanced'
+          ? 'انتبه لمواضع الهمزة والتاء المربوطة وأواخر الكلمات أثناء الإملاء.'
+          : 'قارن بين الحروف المفخمة والمرققة وحافظ على التمييز بين «ة» و«هـ».';
+  const nextStepTipEn =
+    findings.length > 0
+      ? `Next try focus: ${findings[0].titleEn}.`
+      : level === 'beginner'
+        ? 'Keep practicing core words at a steady listening speed.'
+        : level === 'advanced'
+          ? 'Watch hamza seats, tāʾ marbūṭa, and word endings carefully.'
+          : 'Listen closely for emphatic contrasts and ة vs. هـ word endings.';
+
   return {
     isExact,
     accuracyPercent,
+    evaluationLevel: level,
     typedDiff,
     targetChars,
-    findings: Array.from(findingsMap.values()),
+    findings,
+    strengthAr,
+    strengthEn,
     summaryAr: isExact
       ? 'ممتاز! إملاؤك مطابق تماماً للنص المسموع.'
       : accuracyPercent >= 80
-        ? 'قريب جداً! راجع الحروف المظلّلة بالبرتقالي لملاحظة الفروق الصوتية الدقيقة.'
+        ? 'قريب جداً! راجع الحروف المظلّلة لملاحظة الفروق الصوتية الدقيقة.'
         : 'محاولة طيبة! استمع بسرعة أبطأ (0.75x) وراقب الحروف المتقاربة والمدود.',
     summaryEn: isExact
       ? 'Exact match! Great listening and Arabic spelling.'
       : accuracyPercent >= 80
         ? 'Very close! Review the highlighted letters to sharpen subtle sound distinctions.'
         : 'Good effort! Replay at 0.75x speed and compare the highlighted consonants and vowel lengths.',
-  };
-}
-
-export function buildFallbackFreeSpeechEvaluation(
-  transcriptRaw: string,
-  notice?: string
-): FreeSpeechEvaluation {
-  const trimmed = transcriptRaw.trim();
-  const words = trimmed.split(/\s+/).filter(Boolean);
-  const arabicWords = words.filter((w) => /[\u0600-\u06FF]/.test(w));
-
-  const issues: FreeSpeechEvaluation['pronunciationIssues'] = [];
-  // Check conservatively for mixed non-Arabic latin tokens or stray single-letter fragments
-  const nonArabicTokens = words.filter((w) => /[A-Za-z]/.test(w));
-  if (nonArabicTokens.length > 0) {
-    issues.push({
-      spokenWordAr: nonArabicTokens[0],
-      targetWordAr: arabicWords[0] || 'العربية',
-      noteAr: 'التُقطت كلمة بغير العربية — جرّب نطقها بوضوح بالعربية.',
-      noteEn: 'A non-Arabic word was picked up here — try pronouncing it cleanly in Arabic.',
-    });
-  }
-
-  const clarityScore =
-    arabicWords.length === 0
-      ? 60
-      : Math.max(76, Math.min(96, 86 + Math.min(8, Math.floor(arabicWords.length / 3)) - issues.length * 6));
-
-  return {
-    transcriptAr: applySmartPartialTashkeel(trimmed),
-    clarityScore,
-    encouragementAr:
-      arabicWords.length >= 4
-        ? 'رائع! حديثك باللغة العربية متدفق ومفهوم. استمر في التدرّب بحرية وثقة.'
-        : 'بداية جميلة! عبّرت بوضوح، ويمكنك إضافة جملة أخرى لتوسيع الفكرة.',
-    encouragementEn:
-      arabicWords.length >= 4
-        ? 'Wonderful! Your spoken Arabic flows clearly and naturally. Keep expressing yourself with confidence.'
-        : 'Nice start! You spoke clearly — feel free to add another sentence to expand your thought.',
-    pronunciationIssues: issues,
-    sentenceSuggestions: [],
-    source: 'fallback',
-    notice,
+    advisoryIrabAr,
+    advisoryIrabEn,
+    nextStepTipAr,
+    nextStepTipEn,
   };
 }

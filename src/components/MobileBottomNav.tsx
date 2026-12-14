@@ -11,6 +11,7 @@ import {
   Home,
   Layers,
   LayoutGrid,
+  MessageSquareHeart,
   NotebookPen,
   Plus,
   X,
@@ -53,6 +54,7 @@ export interface MobileBottomNavProps {
   onExitLesson?: () => void;
   rewardPoints?: number;
   onOpenRewardsShop?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 export function MobileBottomNav({
@@ -78,6 +80,7 @@ export function MobileBottomNav({
   onExitLesson,
   rewardPoints = 0,
   onOpenRewardsShop,
+  onOpenFeedback,
 }: MobileBottomNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -283,6 +286,22 @@ export function MobileBottomNav({
               >
                 <Plus className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
                 <span className="font-arabic-cairo leading-tight">إضافة نص · Add</span>
+              </button>
+            )}
+
+            {onOpenFeedback && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenFeedback();
+                }}
+                className="flex min-h-[44px] items-center gap-2 rounded-xl border border-white/15 bg-[#16200F]/80 px-3 py-2 text-left text-xs font-semibold text-[#FAFBF8] hover:border-[#FACC15]/60 transition-colors cursor-pointer touch-manipulation col-span-full"
+              >
+                <MessageSquareHeart className="h-4 w-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
+                <span className="font-arabic-cairo leading-tight">
+                  إرسال اقتراح أو بلاغ · Feedback
+                </span>
               </button>
             )}
           </div>

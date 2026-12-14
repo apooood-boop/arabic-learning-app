@@ -32,6 +32,24 @@ export interface AdminManagedAccount {
   spendableBalance?: number;
 }
 
+export type PhraseCategory = 'idiom' | 'connector' | 'collocation';
+
+export interface DetectedArabicPhrase {
+  id?: string;
+  phraseAr: string;
+  diacritizedAr: string;
+  normalizedKey: string;
+  category: PhraseCategory;
+  categoryLabelAr: string;
+  categoryLabelEn: string;
+  meaningEn: string;
+  simpleArabicMeaning?: string;
+  transliteration?: string;
+  exampleAr?: string;
+  exampleEn?: string;
+  source?: 'curated' | 'gemini' | 'cache';
+}
+
 export interface SentencePair {
   arabic: string;
   english: string;
@@ -52,6 +70,8 @@ export interface WordAnalysis {
   level?: ProficiencyLevel;
   source?: 'gemini' | 'lexicon' | 'cache';
   notice?: string;
+  isPhrase?: boolean;
+  phraseCategory?: PhraseCategory;
 }
 
 export interface VocabCard extends WordAnalysis {
@@ -212,13 +232,27 @@ export interface FreeSpeechSentenceSuggestion {
   explanationEn: string;
 }
 
+export interface FreeSpeechIrabAdvisory {
+  phraseAr: string;
+  suggestedFormAr: string;
+  noteAr: string;
+  noteEn: string;
+  affectedScore: boolean;
+}
+
 export interface FreeSpeechEvaluation {
   transcriptAr: string;
   clarityScore: number;
+  evaluationLevel?: ProficiencyLevel;
+  strengthsAr?: string[];
+  strengthsEn?: string[];
   encouragementAr: string;
   encouragementEn: string;
   pronunciationIssues: FreeSpeechPronunciationIssue[];
   sentenceSuggestions: FreeSpeechSentenceSuggestion[];
+  irabAdvisoryNotes?: FreeSpeechIrabAdvisory[];
+  nextStepTipAr?: string;
+  nextStepTipEn?: string;
   source: 'gemini' | 'fallback';
   notice?: string;
 }
@@ -396,5 +430,22 @@ export interface RewardsWalletState {
   rewardedAudioKeys?: string[];
   rewardedExamKeys?: string[];
   recentEarnings?: PointEarningEntry[];
+}
+
+export type FeedbackType = 'suggestion' | 'bug' | 'note';
+export type FeedbackStatus = 'new' | 'resolved';
+
+export interface UserFeedbackItem {
+  id: string;
+  userId?: string | null;
+  userName: string;
+  userEmail?: string | null;
+  userRole?: UserRole | 'visitor';
+  type: FeedbackType;
+  message: string;
+  pageContext: string;
+  status: FeedbackStatus;
+  createdAt: number;
+  updatedAt: number;
 }
 

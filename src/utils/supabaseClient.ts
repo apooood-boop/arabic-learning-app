@@ -19,6 +19,7 @@ export const TABLE_STUDY_NOTES = 'study_notes';
 export const TABLE_USER_PROGRESS = 'user_progress';
 export const TABLE_LESSONS = 'lessons';
 export const TABLE_ADMIN_POINT_GRANTS = 'admin_point_grants';
+export const TABLE_USER_FEEDBACK = 'user_feedback';
 
 export interface SupabaseConfigStatus {
   isConfigured: boolean;

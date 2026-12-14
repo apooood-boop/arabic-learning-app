@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BookOpenText,
   CheckCircle2,
+  MessageSquareText,
   ShieldCheck,
   Users,
   Wrench,
@@ -27,9 +28,10 @@ import {
   listAccountsForAdmin,
   listAccountsForAdminAsync,
 } from '../utils/auth';
-import { getGeminiApiKeyInfo, type GeminiApiKeyInfo } from '../utils/geminiAuth';
+import { fetchUserFeedbackForAdmin } from '../utils/feedbackStore';
 import { AdminDiagnosticsTab } from './admin/AdminDiagnosticsTab';
 import { AdminDraftsTab } from './admin/AdminDraftsTab';
+import { AdminFeedbackTab } from './admin/AdminFeedbackTab';
 import { AdminUsersTab } from './admin/AdminUsersTab';
 
 interface UserManagementModalProps {
@@ -54,7 +56,7 @@ interface UserManagementModalProps {
   onCurrentUserSynced?: (user: AuthUser | null) => void;
 }
 
-type AdminTab = 'users' | 'drafts' | 'diagnostics';
+type AdminTab = 'users' | 'drafts' | 'feedback' | 'diagnostics';
 
 export function UserManagementModal({
   isOpen,
@@ -82,20 +84,12 @@ export function UserManagementModal({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Primary Admin Gemini API Key Manager state
-  const isPrimaryAdmin =
-    currentUser?.email?.toLowerCase() === 'apooood@gmail.com' && currentUser?.role === 'admin';
-  const [apiKeyInfo, setApiKeyInfo] = useState<GeminiApiKeyInfo>(() => getGeminiApiKeyInfo());
-
   // Smart Diagnostics & SQL modal state
   const [health, setHealth] = useState<AdminHealthSnapshot | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [lastScannedAt, setLastScannedAt] = useState<number | null>(null);
   const [showSqlViewer, setShowSqlViewer] = useState(false);
-
-  const refreshApiKeyInfo = () => {
-    setApiKeyInfo(getGeminiApiKeyInfo());
-  };
+  const [newFeedbackCount, setNewFeedbackCount] = useState(0);
 
   const loadList = async () => {
     if (!currentUser || !isAdminUser(currentUser)) {
@@ -166,7 +160,11 @@ export function UserManagementModal({
     setResetSignal((n) => n + 1);
     loadList();
     refreshHealth();
-    refreshApiKeyInfo();
+    void fetchUserFeedbackForAdmin(currentUser).then((res) => {
+      if (res.ok) {
+        setNewFeedbackCount(res.items.filter((i) => i.status === 'new').length);
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, currentUser?.id, currentUser?.role]);
 
@@ -324,6 +322,40 @@ export function UserManagementModal({
             <button
               type="button"
               role="tab"
+              aria-selected={activeAdminTab === 'feedback'}
+              title="رسائل واقتراحات المستخدمين · User Feedback"
+              onClick={() => handleSwitchAdminTab('feedback')}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap touch-manipulation ${
+                activeAdminTab === 'feedback'
+                  ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] shadow-xs'
+                  : 'border-[#DCE5D3] bg-white text-[#4A5543] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9]/70 hover:text-[#1F2718]'
+              }`}
+            >
+              <MessageSquareText
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  activeAdminTab === 'feedback' ? 'text-[#FACC15]' : 'text-[#9A6F14]'
+                }`}
+                aria-hidden="true"
+              />
+              <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                رسائل واقتراحات المستخدمين
+              </span>
+              {newFeedbackCount > 0 && (
+                <span
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
+                    activeAdminTab === 'feedback'
+                      ? 'bg-[#FACC15] text-[#1F2718]'
+                      : 'bg-[#2D3B22] text-[#FACC15]'
+                  }`}
+                >
+                  {newFeedbackCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeAdminTab === 'diagnostics'}
               title="الأداة الذكية للفحص والإصلاح والاختبار · Smart Diagnostics, Repair & Live Tester"
               onClick={() => handleSwitchAdminTab('diagnostics')}
@@ -414,7 +446,18 @@ export function UserManagementModal({
           />
         )}
 
-        {/* TAB 3: Smart Diagnostics, Data Repair & Live Tool Tester */}
+        {/* TAB 3: User Feedback & Suggestions */}
+        {activeAdminTab === 'feedback' && (
+          <AdminFeedbackTab
+            currentUser={currentUser}
+            resetSignal={resetSignal}
+            onNotice={setNotice}
+            onError={setError}
+            onNewCountChange={setNewFeedbackCount}
+          />
+        )}
+
+        {/* TAB 4: Smart Diagnostics, Data Repair & Live Tool Tester */}
         {activeAdminTab === 'diagnostics' && health && (
           <AdminDiagnosticsTab
             currentUser={currentUser}
@@ -424,11 +467,8 @@ export function UserManagementModal({
             isScanning={isScanning}
             lastScannedAt={lastScannedAt}
             resetSignal={resetSignal}
-            isPrimaryAdmin={isPrimaryAdmin}
-            apiKeyInfo={apiKeyInfo}
             showSqlViewer={showSqlViewer}
             onShowSqlViewerChange={setShowSqlViewer}
-            onRefreshApiKeyInfo={refreshApiKeyInfo}
             onRefreshHealth={refreshHealth}
             onFullReScan={handleFullReScan}
             onHealthSnapshotUpdate={handleHealthSnapshotUpdate}

@@ -1,19 +1,15 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Check,
   CheckCircle2,
   ClipboardCopy,
   Database,
-  Eye,
-  EyeOff,
   FileCode,
-  KeyRound,
   Languages,
   Loader2,
   RefreshCw,
   Sparkles,
-  Trash2,
   Volume2,
   Wrench,
   X,
@@ -38,11 +34,7 @@ import {
 } from '../../utils/adminDiagnostics';
 import { clearAllArabicAudioCaches } from '../../utils/arabic';
 import { stopAllAppAudio } from '../../utils/audioManager';
-import {
-  setAdminGeminiApiKeyOverride,
-  type GeminiApiKeyInfo,
-} from '../../utils/geminiAuth';
-import { clearGeminiCooldowns, clearGeminiResponseCaches } from '../../utils/geminiClient';
+import { clearGeminiResponseCaches } from '../../utils/geminiClient';
 import { isCardMissingOrPlaceholderTranslation } from '../../utils/vocabTranslationRepair';
 
 interface AdminDiagnosticsTabProps {
@@ -53,11 +45,8 @@ interface AdminDiagnosticsTabProps {
   isScanning: boolean;
   lastScannedAt: number | null;
   resetSignal: number;
-  isPrimaryAdmin: boolean;
-  apiKeyInfo: GeminiApiKeyInfo;
   showSqlViewer: boolean;
   onShowSqlViewerChange: (open: boolean) => void;
-  onRefreshApiKeyInfo: () => void;
   onRefreshHealth: () => void;
   onFullReScan: () => Promise<void>;
   onHealthSnapshotUpdate: (snap: AdminHealthSnapshot) => void;
@@ -74,11 +63,8 @@ export function AdminDiagnosticsTab({
   isScanning,
   lastScannedAt,
   resetSignal,
-  isPrimaryAdmin,
-  apiKeyInfo,
   showSqlViewer,
   onShowSqlViewerChange,
-  onRefreshApiKeyInfo,
   onRefreshHealth,
   onFullReScan,
   onHealthSnapshotUpdate,
@@ -100,11 +86,6 @@ export function AdminDiagnosticsTab({
   const [copiedReport, setCopiedReport] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
   const [copiedLessonsRlsSql, setCopiedLessonsRlsSql] = useState(false);
-
-  const [customApiKeyInput, setCustomApiKeyInput] = useState('');
-  const [showCustomApiKey, setShowCustomApiKey] = useState(false);
-  const [savingApiKey, setSavingApiKey] = useState(false);
-  const [apiKeyMessage, setApiKeyMessage] = useState<string | null>(null);
 
   useEffect(() => {
     setRepairReport(null);
@@ -172,56 +153,14 @@ export function AdminDiagnosticsTab({
     }
   };
 
-  const handleSaveApiKeyOverride = (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = customApiKeyInput.trim();
-    if (!trimmed) {
-      setApiKeyMessage('الرجاء إدخال مفتاح صالح · Please enter a valid API key.');
-      return;
-    }
-    setSavingApiKey(true);
-    setApiKeyMessage(null);
-    try {
-      setAdminGeminiApiKeyOverride(trimmed);
-      clearGeminiCooldowns();
-      clearAllArabicAudioCaches();
-      onRefreshApiKeyInfo();
-      setCustomApiKeyInput('');
-      setApiKeyMessage('تم حفظ مفتاح Gemini المخصص بنجاح! · Custom Gemini API key saved successfully.');
-      onRefreshHealth();
-    } catch (err) {
-      setApiKeyMessage(err instanceof Error ? err.message : 'Failed to save API key override.');
-    } finally {
-      setSavingApiKey(false);
-    }
-  };
-
-  const handleResetToEnvApiKey = () => {
-    setApiKeyMessage(null);
-    try {
-      setAdminGeminiApiKeyOverride(null);
-      clearGeminiCooldowns();
-      clearAllArabicAudioCaches();
-      onRefreshApiKeyInfo();
-      setCustomApiKeyInput('');
-      setApiKeyMessage('تم العودة إلى مفتاح البيئة الافتراضي · Reset to environment variable key.');
-      onRefreshHealth();
-    } catch (err) {
-      setApiKeyMessage(err instanceof Error ? err.message : 'Failed to reset API key.');
-    }
-  };
-
   const handleResetCooldownAndTest = async () => {
-    setApiKeyMessage(null);
     try {
       clearGeminiResponseCaches();
       clearAllArabicAudioCaches();
-      onRefreshApiKeyInfo();
-      setApiKeyMessage('تم مسح وقت الانتظار (Cooldown) وجاري اختبار الاتصال...');
       onRefreshHealth();
       await handleRunGeminiPing();
-    } catch (err) {
-      setApiKeyMessage(err instanceof Error ? err.message : 'Failed to reset cooldown & test.');
+    } catch {
+      // handled cleanly in test result state
     }
   };
 
@@ -606,7 +545,7 @@ export function AdminDiagnosticsTab({
               </h4>
               <p className="mt-0.5 text-[11px] text-[#4A5543]">
                 Detects missing or placeholder translations (e.g. &ldquo;Translation pending&rdquo;),
-                fetches live translations via <span className="font-mono">/api/gemini/generateContent</span>,
+                fetches live translations via <span className="font-mono">/api/word/analyze</span>,
                 normalizes cards, and syncs updates to Supabase.
               </p>
             </div>
@@ -781,8 +720,8 @@ export function AdminDiagnosticsTab({
           )}
         </div>
 
-        {/* Live Tool Testers + Primary Admin Gemini API Key Manager Side-by-Side */}
-        <div className={isPrimaryAdmin ? 'grid grid-cols-1 lg:grid-cols-2 gap-4 items-start' : ''}>
+        {/* Live Tool Testers */}
+        <div>
           {/* Live Tool Testers */}
           <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -834,6 +773,20 @@ export function AdminDiagnosticsTab({
                   <Activity className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
                 )}
                 <span>فحص الذكاء · Ping AI</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={runningTest !== null}
+                title="Clear AI & audio caches then test server AI"
+                onClick={() => void handleResetCooldownAndTest()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3B22] hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer whitespace-nowrap touch-manipulation"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-[#9A6F14] ${runningTest === 'gemini_ping' ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>تصفير واختبار · Reset &amp; Test AI</span>
               </button>
 
               <button
@@ -913,124 +866,6 @@ export function AdminDiagnosticsTab({
               </div>
             )}
           </div>
-
-          {/* Primary Admin Only: Gemini API Key Manager Card */}
-          {isPrimaryAdmin && (
-            <div className="rounded-2xl border-2 border-[#D4A338]/60 bg-gradient-to-br from-white via-[#FAFBF8] to-[#FBF3DC]/40 p-4 space-y-3.5 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#DCE5D3] pb-3">
-                <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#16200F] text-[#FACC15] shadow-2xs">
-                    <KeyRound className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-xs sm:text-sm font-bold text-[#1F2718] flex flex-wrap items-center gap-1.5">
-                      <span>Gemini API Key Manager</span>
-                      <span className="rounded-md bg-[#16200F] px-2 py-0.5 font-mono text-[10px] text-[#FEF08A]">
-                        Primary Admin Only
-                      </span>
-                    </h4>
-                    <p className="text-[11px] text-[#4A5543]">
-                      Source: <strong className="text-[#2D3B22]">{apiKeyInfo.source}</strong> · Length:{' '}
-                      <span className="font-mono font-semibold">{apiKeyInfo.length}</span> chars
-                    </p>
-                  </div>
-                </div>
-
-                <span className="rounded-lg bg-[#EEF2E9] px-2.5 py-1 font-mono text-[11px] font-bold text-[#2D3B22] border border-[#DCE5D3] shrink-0">
-                  {apiKeyInfo.masked}
-                </span>
-              </div>
-
-              {apiKeyMessage && (
-                <div className="rounded-xl border border-[#3B4D2B]/30 bg-[#EEF2E9] px-3 py-2 text-xs font-medium text-[#2D3B22]">
-                  {apiKeyMessage}
-                </div>
-              )}
-
-              <form onSubmit={handleSaveApiKeyOverride} className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor="custom-gemini-key" className="text-xs font-semibold text-[#1F2718]">
-                    Custom API Key Override (localStorage):
-                  </label>
-                  <button
-                    type="button"
-                    aria-label={showCustomApiKey ? 'Hide API key' : 'Show API key'}
-                    onClick={() => setShowCustomApiKey((prev) => !prev)}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#2D3B22] cursor-pointer"
-                  >
-                    {showCustomApiKey ? (
-                      <>
-                        <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>إخفاء · Hide</span>
-                      </>
-                    ) : (
-                      <>
-                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>إظهار · Show</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <KeyRound
-                      className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6B7861]"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="custom-gemini-key"
-                      type={showCustomApiKey ? 'text' : 'password'}
-                      value={customApiKeyInput}
-                      onChange={(e) => setCustomApiKeyInput(e.target.value)}
-                      placeholder="Paste Gemini API key (e.g. AIza... or AQ...)"
-                      className="min-h-[38px] w-full rounded-xl border border-[#DCE5D3] bg-white pl-8 pr-3 py-2 font-mono text-xs text-[#1F2718] focus:border-[#3B4D2B] focus:outline-none focus:ring-2 focus:ring-[#FACC15]/40"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={savingApiKey || !customApiKeyInput.trim()}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[linear-gradient(135deg,#2D3B22_0%,#3B4D2B_100%)] px-3.5 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer whitespace-nowrap touch-manipulation"
-                  >
-                    {savingApiKey ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FACC15]" aria-hidden="true" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                    )}
-                    <span>{savingApiKey ? 'حفظ... · Saving' : 'حفظ · Save Key'}</span>
-                  </button>
-                </div>
-              </form>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE5D3]/80 pt-3">
-                <div>
-                  {apiKeyInfo.hasOverride && (
-                    <button
-                      type="button"
-                      onClick={handleResetToEnvApiKey}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-300 bg-[#FEF7E6] px-3 py-1.5 text-xs font-semibold text-[#7C4A03] hover:bg-amber-100 whitespace-nowrap cursor-pointer touch-manipulation"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>الافتراضي · Reset</span>
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={runningTest !== null}
-                  onClick={() => void handleResetCooldownAndTest()}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3.5 py-1.5 text-xs font-bold text-[#FACC15] hover:brightness-110 disabled:opacity-60 shadow-xs whitespace-nowrap cursor-pointer touch-manipulation"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${runningTest === 'gemini_ping' ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span>تصفير واختبار · Test AI</span>
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </div>
 

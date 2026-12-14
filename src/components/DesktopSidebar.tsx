@@ -10,6 +10,7 @@ import {
   History,
   Home,
   Layers,
+  MessageSquareHeart,
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
@@ -55,6 +56,7 @@ export interface DesktopSidebarProps {
   isViewingLesson?: boolean;
   rewardPoints?: number;
   onOpenRewardsShop?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 export function DesktopSidebar({
@@ -79,6 +81,7 @@ export function DesktopSidebar({
   isViewingLesson = false,
   rewardPoints = 0,
   onOpenRewardsShop,
+  onOpenFeedback,
 }: DesktopSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useLocalStorage<boolean>(
     SIDEBAR_COLLAPSED_STORAGE_KEY,
@@ -677,6 +680,36 @@ export function DesktopSidebar({
                 {rewardPoints}
               </span>
             )}
+          </button>
+        )}
+
+        {/* Feedback / Suggestions */}
+        {onOpenFeedback && (
+          <button
+            type="button"
+            onClick={onOpenFeedback}
+            title="إرسال اقتراح أو بلاغ · Feedback"
+            className={`group relative flex w-full items-center rounded-xl transition-all cursor-pointer text-[#2D3B22] hover:bg-[#E7EDE0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${
+              isCollapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-2.5 px-3 py-2.5'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <MessageSquareHeart className="h-4.5 w-4.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
+              {!isCollapsed && (
+                <span className="flex flex-col items-start min-w-0">
+                  <span
+                    dir="rtl"
+                    lang="ar"
+                    className="font-arabic-cairo text-[13px] font-bold leading-tight text-[#1F2718] truncate"
+                  >
+                    اقتراح أو بلاغ
+                  </span>
+                  <span className="text-[10px] leading-tight text-[#5A6552] truncate">
+                    Feedback &amp; Report
+                  </span>
+                </span>
+              )}
+            </span>
           </button>
         )}
       </nav>

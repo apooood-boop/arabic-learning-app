@@ -15,6 +15,7 @@ import {
   History,
   Layers,
   LogIn,
+  MessageSquareHeart,
   NotebookPen,
   Pencil,
   Plus,
@@ -35,6 +36,7 @@ import { DailyMissionsModal } from './components/DailyMissionsModal';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { EditLessonModal, type EditLessonSaveResult } from './components/EditLessonModal';
 import { ExamsView } from './components/ExamsView';
+import { FeedbackModal } from './components/FeedbackModal';
 import { LandingPage } from './components/LandingPage';
 import { LessonReader } from './components/LessonReader';
 import { ListeningPronunciationView } from './components/ListeningPronunciationView';
@@ -685,6 +687,7 @@ export default function App() {
   const [isRewardsShopOpen, setIsRewardsShopOpen] = useState(false);
   const [isDailyMissionsOpen, setIsDailyMissionsOpen] = useState(false);
   const [isUserManagementOpen, setIsUserManagementOpen] = useState(false);
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const handleSplashComplete = useCallback(() => {
     setShowSplash(false);
@@ -1606,6 +1609,31 @@ export default function App() {
       ) ?? null
     );
   }, [allLessons, activeLessonId]);
+
+  const currentFeedbackPageContext = useMemo(() => {
+    if (!currentUser) {
+      return 'الصفحة الرئيسية · Landing Page';
+    }
+    if (activeLesson) {
+      return `الدرس · Lesson: ${activeLesson.titleAr || activeLesson.titleEn}`;
+    }
+    if (activeTab === 'vocabulary') {
+      return 'كروت الكلمات · Vocabulary';
+    }
+    if (activeTab === 'exams') {
+      return 'الامتحانات · Exams';
+    }
+    if (activeTab === 'listening') {
+      return 'الاستماع والنطق · Listening & Pronunciation';
+    }
+    if (activeTab === 'history') {
+      return 'سجل القراءة · Reading History';
+    }
+    if (activeNavSection === 'levels') {
+      return `الدروس (${LEVEL_LABELS[selectedLevel].ar}) · Lessons`;
+    }
+    return 'الرئيسية · Dashboard Home';
+  }, [currentUser, activeLesson, activeTab, activeNavSection, selectedLevel]);
 
   // Restore scroll position once after reload layout settles
   useEffect(() => {
@@ -4479,6 +4507,8 @@ export default function App() {
         word: selection.word,
         contextSentence: selection.contextSentence,
         level: targetLevel,
+        isPhrase: selection.isPhrase,
+        phraseCategory: selection.phraseCategory,
       });
 
       if (analysis.notice) {
@@ -4501,7 +4531,6 @@ export default function App() {
 
   const handleSelectWord = (selection: ActiveWordSelection) => {
     setWordSelection(selection);
-    setPopoverMode('menu');
     setAnalysisError(null);
     setJustSaved(false);
     setCompareState(INITIAL_COMPARE_STATE);
@@ -4510,8 +4539,122 @@ export default function App() {
 
     const targetLevel: ProficiencyLevel =
       selection.lessonLevel ?? activeLesson?.level ?? selectedLevel;
+    const isPhraseSelection = Boolean(
+      selection.isPhrase || stripTashkeel(selection.word).replace(/\s+/g, ' ').trim().includes(' ')
+    );
     const cacheKey = getCacheKey(selection.word, selection.contextSentence, targetLevel);
     const cached = analysisCache[cacheKey];
+
+    if (isPhraseSelection) {
+      recordStudyActivity('translated');
+      setPopoverMode('translation');
+      if (cached && !isFakePlaceholderTranslation(cached)) {
+        setWordAnalysis(cached);
+        setAnalysisLoading(false);
+        return;
+      }
+
+      // If we already have rich detectedPhrase data, show it instantaneously and enrich in background if needed
+      const dp = selection.detectedPhrase;
+      if (dp && dp.meaningEn) {
+        const metaCategoryAr = dp.categoryLabelAr;
+        const metaCategoryEn = dp.categoryLabelEn;
+        const instantDetected: WordAnalysis = {
+          word: stripTashkeel(dp.diacritizedAr || selection.word),
+          wordWithTashkeel: applySmartPartialTashkeel(dp.diacritizedAr || selection.word),
+          vocalizedWord: stripFinalIrabForSpeech(dp.diacritizedAr || selection.word),
+          partOfSpeech: metaCategoryEn,
+          wordType: metaCategoryAr,
+          root: '',
+          transliteration: dp.transliteration || '',
+          ...(dp.simpleArabicMeaning &&
+          (targetLevel === 'intermediate' || targetLevel === 'advanced')
+            ? { simpleArabicMeaning: dp.simpleArabicMeaning }
+            : {}),
+          englishMeaning: dp.meaningEn,
+          examples: [
+            ...(dp.exampleAr && dp.exampleEn
+              ? [
+                  {
+                    arabic: dp.exampleAr,
+                    english: dp.exampleEn,
+                    contextLabel: `${metaCategoryEn} · Example`,
+                  },
+                ]
+              : []),
+            ...(selection.contextSentence &&
+            normalizeArabicWord(selection.contextSentence) !== normalizeArabicWord(dp.exampleAr || '')
+              ? [
+                  {
+                    arabic: applySmartPartialTashkeel(selection.contextSentence),
+                    english: 'Original sentence from your lesson passage.',
+                    contextLabel: 'Lesson Context',
+                  },
+                ]
+              : []),
+          ],
+          level: targetLevel,
+          source: dp.source === 'gemini' ? 'gemini' : 'lexicon',
+          isPhrase: true,
+          phraseCategory: dp.category,
+        };
+        setWordAnalysis(instantDetected);
+        setAnalysisLoading(false);
+        setAnalysisCache((prev) => ({ ...prev, [cacheKey]: instantDetected }));
+        return;
+      }
+
+      // Curated phrase check (0ms) or live AI phrase analysis
+      const curated = lookupFallbackWord(
+        selection.word,
+        selection.contextSentence,
+        undefined,
+        targetLevel
+      );
+      if (curated) {
+        setWordAnalysis(curated);
+        setAnalysisLoading(false);
+        setAnalysisCache((prev) => ({ ...prev, [cacheKey]: curated }));
+        return;
+      }
+
+      setWordAnalysis(null);
+      setAnalysisLoading(true);
+      void fetchWordAnalysis(selection)
+        .then((res) => {
+          if (
+            activeWordSelectionRef.current?.word === selection.word &&
+            activeWordSelectionRef.current?.contextSentence === selection.contextSentence
+          ) {
+            setWordAnalysis(res);
+          }
+        })
+        .catch(() => {
+          const fallback = buildResilientWordAnalysis(
+            selection.word,
+            selection.contextSentence,
+            'Showing built-in Arabic phrase analysis.',
+            targetLevel
+          );
+          if (
+            activeWordSelectionRef.current?.word === selection.word &&
+            activeWordSelectionRef.current?.contextSentence === selection.contextSentence
+          ) {
+            setWordAnalysis(fallback);
+          }
+        })
+        .finally(() => {
+          if (
+            activeWordSelectionRef.current?.word === selection.word &&
+            activeWordSelectionRef.current?.contextSentence === selection.contextSentence
+          ) {
+            setAnalysisLoading(false);
+          }
+        });
+      return;
+    }
+
+    setPopoverMode('menu');
     if (cached && !isFakePlaceholderTranslation(cached)) {
       setWordAnalysis(cached);
     } else {
@@ -4850,20 +4993,43 @@ export default function App() {
     );
     const standaloneKey = normalizeStandaloneArabicKey(standaloneWordAr) || normalizedKey;
 
+    const isPhraseCard = Boolean(
+      wordSelection.isPhrase ||
+        resolvedBaseline?.isPhrase ||
+        stripTashkeel(wordSelection.word).replace(/\s+/g, ' ').trim().includes(' ')
+    );
+    const resolvedPhraseCategory =
+      resolvedBaseline?.phraseCategory ??
+      wordSelection.phraseCategory ??
+      (isPhraseCard ? 'collocation' : undefined);
+    const defaultPhraseLabelAr =
+      resolvedPhraseCategory === 'idiom'
+        ? 'تعبير اصطلاحي'
+        : resolvedPhraseCategory === 'connector'
+          ? 'أداة ربط'
+          : 'تركيب شائع';
+    const defaultPhraseLabelEn =
+      resolvedPhraseCategory === 'idiom'
+        ? 'Idiom'
+        : resolvedPhraseCategory === 'connector'
+          ? 'Connector'
+          : 'Phrase';
+
     const instantAnalysis: WordAnalysis = resolvedBaseline ?? {
       word: stripTashkeel(standaloneWordAr) || stripTashkeel(wordSelection.word),
       wordWithTashkeel: standaloneWordAr,
       vocalizedWord: stripFinalIrabForSpeech(standaloneWordAr, {
-        wordType: 'اسم',
-        partOfSpeech: 'Vocabulary',
+        wordType: isPhraseCard ? defaultPhraseLabelAr : 'اسم',
+        partOfSpeech: isPhraseCard ? defaultPhraseLabelEn : 'Vocabulary',
       }),
-      partOfSpeech: 'Vocabulary',
-      wordType: 'اسم',
+      partOfSpeech: isPhraseCard ? defaultPhraseLabelEn : 'Vocabulary',
+      wordType: isPhraseCard ? defaultPhraseLabelAr : 'اسم',
       root: '',
       transliteration: '',
       englishMeaning: 'Translation pending — tap Translate or Edit to retry',
       examples: [],
       level: sourceLevel,
+      ...(isPhraseCard ? { isPhrase: true, phraseCategory: resolvedPhraseCategory } : {}),
     };
 
     const newCardId = `vocab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -4887,6 +5053,11 @@ export default function App() {
       lessonTitle: activeLesson?.titleEn,
       level: resolvedCardLevel,
       simpleArabicMeaning: resolvedSimpleArMeaning,
+      isPhrase: isPhraseCard,
+      ...(isPhraseCard && resolvedPhraseCategory
+        ? { phraseCategory: resolvedPhraseCategory }
+        : {}),
+      root: isPhraseCard ? '' : instantAnalysis.root,
       vocalizedWord:
         instantAnalysis.vocalizedWord ||
         stripFinalIrabForSpeech(standaloneWordAr, {
@@ -4930,6 +5101,8 @@ export default function App() {
               prev.map((card) => {
                 if (card.id !== newCardId || card.hasCustomEdits) return card;
                 const finalLevel = enriched.level ?? card.level;
+                const finalIsPhrase = Boolean(card.isPhrase || enriched.isPhrase);
+                const finalPhraseCategory = enriched.phraseCategory ?? card.phraseCategory;
                 const finalSimpleAr =
                   finalLevel === 'intermediate' || finalLevel === 'advanced'
                     ? enriched.simpleArabicMeaning?.trim() || card.simpleArabicMeaning?.trim() || undefined
@@ -4945,6 +5118,11 @@ export default function App() {
                   lessonId: card.lessonId,
                   lessonTitle: card.lessonTitle,
                   level: finalLevel,
+                  isPhrase: finalIsPhrase,
+                  ...(finalIsPhrase && finalPhraseCategory
+                    ? { phraseCategory: finalPhraseCategory }
+                    : {}),
+                  root: finalIsPhrase ? '' : enriched.root,
                   simpleArabicMeaning: finalSimpleAr,
                   examples: mergeUniqueExamples(card.examples || [], enriched.examples || []),
                   status: card.status,
@@ -4960,6 +5138,9 @@ export default function App() {
                     ...enriched,
                     word: stripTashkeel(enrichedStandaloneAr) || enriched.word,
                     wordWithTashkeel: enrichedStandaloneAr,
+                    isPhrase: Boolean(curr.isPhrase || enriched.isPhrase),
+                    phraseCategory: enriched.phraseCategory ?? curr.phraseCategory,
+                    root: curr.isPhrase || enriched.isPhrase ? '' : enriched.root,
                   }
                 : curr
             );
@@ -5586,6 +5767,7 @@ export default function App() {
         onEquipShopBadge={handleEquipShopBadge}
         onEquipProfileFrame={handleEquipProfileFrame}
         onOpenBadgesDrawer={() => setIsBadgesOpen(true)}
+        onOpenFeedback={() => setIsFeedbackOpen(true)}
         onExitLesson={() => {
           setActiveLessonId(null);
           setActiveNavSection('levels');
@@ -5614,7 +5796,15 @@ export default function App() {
                   &copy; {new Date().getFullYear()} Qalam (قَلَم). Original Arabic lessons, exercises, and study prompts. All rights reserved.
                 </p>
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setIsFeedbackOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1.5 font-semibold text-[#2D3B22] hover:border-[#D4A338] hover:bg-[#FBF3DC]/60 transition-colors cursor-pointer"
+                >
+                  <MessageSquareHeart className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                  <span className="font-arabic-cairo">إرسال اقتراح أو بلاغ · Feedback</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleOpenAuth('login')}
@@ -5715,6 +5905,7 @@ export default function App() {
               isViewingLesson={isViewingLesson}
               rewardPoints={rewardsWallet.balance}
               onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
+              onOpenFeedback={() => setIsFeedbackOpen(true)}
             />
 
             <div className="flex min-w-0 flex-1 flex-col">
@@ -6770,7 +6961,17 @@ export default function App() {
                       &copy; {new Date().getFullYear()} Qalam (قلم). Original Arabic learning content, exercises, and study prompts. All rights reserved.
                     </p>
                   </div>
-                  <span>Click or right-click any Arabic word in a lesson to translate or save</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span>Click or right-click any Arabic word in a lesson to translate or save</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsFeedbackOpen(true)}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-1.5 text-xs font-bold text-[#2D3B22] hover:border-[#D4A338] hover:bg-[#FBF3DC]/65 transition-colors cursor-pointer touch-manipulation"
+                    >
+                      <MessageSquareHeart className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                      <span className="font-arabic-cairo">إرسال اقتراح أو بلاغ · Feedback</span>
+                    </button>
+                  </div>
                 </div>
               </footer>
             </div>
@@ -6796,6 +6997,7 @@ export default function App() {
             onOpenBadges={() => setIsBadgesOpen(true)}
             rewardPoints={rewardsWallet.balance}
             onOpenRewardsShop={() => setIsRewardsShopOpen(true)}
+            onOpenFeedback={() => setIsFeedbackOpen(true)}
             canAddContent={canAddContent}
             onOpenAddLesson={() => {
               if (canAddContent) {
@@ -7287,6 +7489,13 @@ export default function App() {
 
         </>
       )}
+
+      <FeedbackModal
+        isOpen={isFeedbackOpen}
+        currentUser={currentUser}
+        pageContext={currentFeedbackPageContext}
+        onClose={() => setIsFeedbackOpen(false)}
+      />
     </div>
   );
 }

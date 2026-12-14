@@ -18,7 +18,6 @@ interface WorkerAssetsBinding {
 
 interface WorkerEnv {
   GEMINI_API_KEY?: string;
-  VITE_GEMINI_API_KEY?: string;
   SUPABASE_URL?: string;
   VITE_SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
@@ -61,10 +60,10 @@ function getDateKey(): string {
 }
 
 const WORKER_TEXT_MODEL_FALLBACK_ORDER = [
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
 ];
 
 async function generateDailyCurriculumDraftsOnWorker(params: {
@@ -81,12 +80,9 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
   modelUsed?: string;
   notice?: string;
 }> {
-  const { env, dateKey, missingCounts, existingTopics, clientApiKey } = params;
+  const { env, dateKey, missingCounts, existingTopics } = params;
   const seenTopics = buildExistingTopicSet(existingTopics);
-  const apiKey =
-    getTrimmedKey(clientApiKey) ||
-    getTrimmedKey(env.GEMINI_API_KEY) ||
-    getTrimmedKey(env.VITE_GEMINI_API_KEY);
+  const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
 
   const generatedLessons: Lesson[] = [];
   const filledCounts: Record<ProficiencyLevel, number> = {
@@ -110,18 +106,27 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
       headers['x-goog-api-key'] = apiKey;
     }
 
-    const payload = {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.7,
-        maxOutputTokens: 8192,
-        responseMimeType: 'application/json',
-      },
-    };
-
     for (const modelName of WORKER_TEXT_MODEL_FALLBACK_ORDER) {
       const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
       let succeeded = false;
+
+      const generationConfig: Record<string, unknown> = {
+        maxOutputTokens: 8192,
+        responseMimeType: 'application/json',
+      };
+      if (modelName.startsWith('gemini-4')) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
+      } else {
+        generationConfig.temperature = 0.7;
+        if (modelName.startsWith('gemini-3')) {
+          generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+        }
+      }
+
+      const payload = {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig,
+      };
 
       for (let attempt = 0; attempt < 2; attempt++) {
         if (attempt > 0) {
@@ -391,17 +396,13 @@ export default {
         return jsonResponse({ error: { message: 'Invalid JSON request body.' } }, 400);
       }
 
-      const apiKey =
-        getTrimmedKey(env.GEMINI_API_KEY) ||
-        getTrimmedKey(env.VITE_GEMINI_API_KEY) ||
-        getTrimmedKey(rawBody.apiKey);
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
 
       if (!apiKey) {
         return jsonResponse(
           {
             error: {
-              message:
-                'Gemini API key is not configured on Worker (GEMINI_API_KEY / VITE_GEMINI_API_KEY).',
+              message: 'Gemini API key is not configured on Worker (GEMINI_API_KEY).',
             },
           },
           500

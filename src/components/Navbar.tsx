@@ -14,6 +14,7 @@ import {
   History,
   LogIn,
   LogOut,
+  MessageSquareHeart,
   Minus,
   NotebookPen,
   Plus,
@@ -101,6 +102,7 @@ interface NavbarProps {
   onEquipShopBadge?: (badgeId: string | null) => void;
   onEquipProfileFrame?: (frameId: string | null) => void;
   onOpenBadgesDrawer?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 export function Navbar({
@@ -142,6 +144,7 @@ export function Navbar({
   onEquipShopBadge,
   onEquipProfileFrame,
   onOpenBadgesDrawer,
+  onOpenFeedback,
 }: NavbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [goalPopoverOpen, setGoalPopoverOpen] = useState(false);
@@ -315,10 +318,10 @@ export function Navbar({
         dir="ltr"
         className="sticky top-0 z-40 pt-[env(safe-area-inset-top)] border-b border-[#3E522D]/80 bg-[linear-gradient(135deg,#24301B_0%,#3E522D_100%)] text-[#FAFBF8] shadow-[0_4px_20px_-6px_rgba(36,48,27,0.45)]"
       >
-        {/* Single-Row Sticky Header: Utility Controls (Left) + Brand Logo (Right) */}
-        <div className="mx-auto flex min-h-[3.75rem] sm:min-h-[4rem] max-w-full flex-wrap md:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1.5 sm:gap-3 px-3 sm:px-5 lg:px-8 py-1.5">
+        {/* Single-Row Sticky Header on Large Desktop, Clean Multi-Row Wrap on Smaller Viewports */}
+        <div className="mx-auto flex min-h-[3.5rem] sm:min-h-[4rem] max-w-full flex-wrap xl:flex-nowrap items-center justify-between gap-x-3 gap-y-1.5 px-3 sm:px-5 lg:px-8 py-1.5">
           {/* Left Zone: Account Menu + "الهدف اليومي" + Points + Rank + "الإدارة" + PWA + Connection */}
-          <div className="flex flex-wrap md:flex-nowrap items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0">
             {/* Account Menu */}
             <div className="relative flex items-center gap-1.5 shrink-0" ref={menuRef}>
               <button
@@ -526,6 +529,23 @@ export function Navbar({
                         </span>
                       )}
                     </button>
+
+                    {onOpenFeedback && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenFeedback();
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-[#1F2718] hover:bg-[#EEF2E9] transition-colors cursor-pointer"
+                      >
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#FBF3DC] text-[#9A6F14]">
+                          <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                        <span>إرسال اقتراح أو بلاغ · Feedback</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -1060,7 +1080,7 @@ export function Navbar({
               </div>
             )}
 
-            {/* Compact Qalam Rank Pill (visible cleanly on desktop & mobile) */}
+            {/* Compact Qalam Rank Pill (visible cleanly on desktop & mobile without overflowing) */}
             <button
               type="button"
               onClick={() => {
@@ -1071,16 +1091,18 @@ export function Navbar({
               }}
               title={`رتبة قلم: ${resolvedRank.titleAr} · ${resolvedRank.titleEn}`}
               aria-label={`رتبة قلم الحالية: ${resolvedRank.titleAr} · ${resolvedRank.titleEn}`}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#FACC15]/45 bg-[#16200F]/90 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-[#FEF08A] hover:border-[#FEF08A] hover:bg-[#233018] shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+              className="inline-flex max-w-full items-center gap-1 sm:gap-1.5 rounded-xl border border-[#FACC15]/45 bg-[#16200F]/90 px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#FEF08A] hover:border-[#FEF08A] hover:bg-[#233018] shadow-xs transition-colors whitespace-nowrap cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
             >
               <Award className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
               <span dir="rtl" lang="ar" className="font-arabic-cairo leading-none">
                 {resolvedRank.titleAr}
               </span>
-              <span className="text-[#DCE5D3] opacity-75" aria-hidden="true">
+              <span className="hidden min-[420px]:inline text-[#DCE5D3] opacity-75" aria-hidden="true">
                 ·
               </span>
-              <span className="font-semibold leading-none text-[#FEF08A]">{resolvedRank.titleEn}</span>
+              <span className="hidden min-[420px]:inline font-semibold leading-none text-[#FEF08A]">
+                {resolvedRank.titleEn}
+              </span>
             </button>
 
             {isAdminUser(currentUser) && onOpenUserManagement && (
@@ -1178,27 +1200,54 @@ export function Navbar({
             </div>
           </div>
 
-          {/* Right Zone: Brand Wordmark */}
-          <button
-            type="button"
-            onClick={onSelectHome}
-            aria-label="Qalam Arabic Home"
-            className="inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] rounded-xl px-1 py-1"
-          >
-            <span
-              dir="rtl"
-              lang="ar"
-              className="font-arabic-scheherazade text-xl sm:text-2xl font-bold text-[#FACC15] leading-none"
+          {/* Right Zone: Standalone Pinned Notes Icon + Hairline Divider + Brand Wordmark */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 ml-auto">
+            <div className="relative group/notes flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={onOpenNotes}
+                aria-label={`ملاحظاتي · Notes${notesCount > 0 ? ` (${notesCount})` : ''}`}
+                title="ملاحظاتي · Notes"
+                className="inline-flex h-8 sm:h-9 min-w-[2.25rem] items-center justify-center gap-1 rounded-xl border border-[#FACC15]/55 bg-[#16200F] px-2 text-[#FACC15] hover:border-[#FEF08A] hover:bg-[#233018] shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+              >
+                <NotebookPen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {notesCount > 0 && (
+                  <span className="inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-full bg-[#FACC15] px-1 font-mono text-[9.5px] font-extrabold leading-none tabular-nums text-[#16200F]">
+                    {notesCount > 99 ? '99+' : notesCount}
+                  </span>
+                )}
+              </button>
+              <span
+                role="tooltip"
+                className="pointer-events-none hidden md:block absolute right-0 top-full mt-2 z-50 whitespace-nowrap rounded-lg border border-[#3E522D] bg-[#16200F] px-2.5 py-1 text-[11px] font-bold text-[#FEF08A] shadow-lg opacity-0 translate-y-0.5 transition-all duration-150 group-hover/notes:opacity-100 group-hover/notes:translate-y-0 group-focus-within/notes:opacity-100 group-focus-within/notes:translate-y-0"
+              >
+                ملاحظاتي · Notes
+              </span>
+            </div>
+
+            <span aria-hidden="true" className="h-5 w-px bg-white/20 shrink-0" />
+
+            <button
+              type="button"
+              onClick={onSelectHome}
+              aria-label="Qalam Arabic Home"
+              className="inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] rounded-xl px-1.5 py-1"
             >
-              قلم
-            </span>
-            <span className="hidden sm:inline font-display text-lg font-bold tracking-tight text-white">
-              Qalam
-            </span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#D4A338] to-[#E8B948] text-[#1F2718] shadow-xs">
-              <Feather className="h-4 w-4" aria-hidden="true" />
-            </span>
-          </button>
+              <span
+                dir="rtl"
+                lang="ar"
+                className="font-arabic-scheherazade text-xl sm:text-2xl font-bold text-[#FACC15] leading-none"
+              >
+                قلم
+              </span>
+              <span className="hidden sm:inline font-display text-lg font-bold tracking-tight text-white">
+                Qalam
+              </span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#D4A338] to-[#E8B948] text-[#1F2718] shadow-xs">
+                <Feather className="h-4 w-4" aria-hidden="true" />
+              </span>
+            </button>
+          </div>
         </div>
       </header>
     </>

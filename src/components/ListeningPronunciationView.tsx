@@ -85,6 +85,7 @@ import {
   DictationEvalResult,
   evaluateDictationInput,
   evaluatePronunciationAttempt,
+  LISTENING_LEVEL_EVAL_RUBRIC,
   PronunciationEvalResult,
   useArabicSpeechRecognition,
 } from '../utils/arabicSpeechEval';
@@ -1132,7 +1133,11 @@ export function ListeningPronunciationView({
     if (!repeatSpeech.isListening && activeMode === 'repeat') {
       let evalScore: number | undefined;
       if (captured) {
-        const evaluated = evaluatePronunciationAttempt(activeRepeatItem.textAr, captured);
+        const evaluated = evaluatePronunciationAttempt(
+          activeRepeatItem.textAr,
+          captured,
+          practiceLevel
+        );
         setRepeatEval(evaluated);
         evalScore = evaluated.scorePercent;
         recordPronunciationOutcome(activeRepeatItem.id, activeRepeatItem.textAr, evalScore);
@@ -1187,7 +1192,8 @@ export function ListeningPronunciationView({
       activeCaptureTargetRef.current = null;
       const captured = repeatSpeech.combinedTranscript.trim();
       const score = captured
-        ? evaluatePronunciationAttempt(activeRepeatItem.textAr, captured).scorePercent
+        ? evaluatePronunciationAttempt(activeRepeatItem.textAr, captured, practiceLevel)
+            .scorePercent
         : undefined;
       if (typeof score === 'number') {
         recordPronunciationOutcome(activeRepeatItem.id, activeRepeatItem.textAr, score);
@@ -1399,7 +1405,7 @@ export function ListeningPronunciationView({
   }, [practiceLevel, dictationKind]);
 
   const handleCheckDictation = () => {
-    const res = evaluateDictationInput(activeDictation.textAr, dictationInput);
+    const res = evaluateDictationInput(activeDictation.textAr, dictationInput, practiceLevel);
     setDictationResult(res);
     setDictationReveal(true);
     recordDictationOutcome(activeDictation.id, activeDictation.textAr, res.accuracyPercent);
@@ -1884,7 +1890,11 @@ export function ListeningPronunciationView({
     if (!srSpeech.isListening && activeMode === 'drills' && drillSubTab === 'sentence_reading') {
       let evalScore: number | undefined;
       if (captured) {
-        const evaluated = evaluatePronunciationAttempt(activeSrItem.sentenceAr, captured);
+        const evaluated = evaluatePronunciationAttempt(
+          activeSrItem.sentenceAr,
+          captured,
+          practiceLevel
+        );
         setSrEval(evaluated);
         evalScore = evaluated.scorePercent;
         recordPronunciationOutcome(activeSrItem.id, activeSrItem.sentenceAr, evalScore);
@@ -1942,7 +1952,8 @@ export function ListeningPronunciationView({
       activeCaptureTargetRef.current = null;
       const captured = srSpeech.combinedTranscript.trim();
       const score = captured
-        ? evaluatePronunciationAttempt(activeSrItem.sentenceAr, captured).scorePercent
+        ? evaluatePronunciationAttempt(activeSrItem.sentenceAr, captured, practiceLevel)
+            .scorePercent
         : undefined;
       if (typeof score === 'number') {
         recordPronunciationOutcome(activeSrItem.id, activeSrItem.sentenceAr, score);
@@ -2583,6 +2594,32 @@ export function ListeningPronunciationView({
                 )}
               </button>
             )}
+          </div>
+
+          {/* Active Level Evaluation Axis Banner */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border border-[#E5CE8F]/90 bg-[#FAFBF8] px-4 py-3.5 text-[#1F2718] shadow-md">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#2D3B22] px-2.5 py-1 font-arabic-cairo text-xs font-bold text-[#FACC15]">
+                  <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].badgeAr}</span>
+                </span>
+                <span className="text-[11px] font-semibold text-[#5A6552]">
+                  {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].badgeEn}
+                </span>
+              </div>
+              <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs sm:text-[13px] font-medium text-[#2D3B22] leading-relaxed">
+                {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].focusSummaryAr}
+              </p>
+            </div>
+            <div className="shrink-0 rounded-xl border border-[#E5CE8F] bg-[#FBF3DC] px-3.5 py-2 text-[#1F2718]">
+              <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#7A560B]">
+                {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].irabRuleAr}
+              </p>
+              <p className="text-[11px] font-medium text-[#5A6552] mt-0.5">
+                {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].irabRuleEn}
+              </p>
+            </div>
           </div>
         </div>
       </section>
@@ -3464,7 +3501,8 @@ export function ListeningPronunciationView({
                         if (repeatManualInput.trim()) {
                           const evaluated = evaluatePronunciationAttempt(
                             activeRepeatItem.textAr,
-                            repeatManualInput
+                            repeatManualInput,
+                            practiceLevel
                           );
                           setRepeatEval(evaluated);
                           recordPronunciationOutcome(
@@ -3489,12 +3527,15 @@ export function ListeningPronunciationView({
               )}
 
               {/* Evaluation Breakdown */}
-              {repeatEval && (
+              {repeatEval && (() => {
+                const evalLvl = repeatEval.evaluationLevel || practiceLevel;
+                const evalRubric = LISTENING_LEVEL_EVAL_RUBRIC[evalLvl];
+                return (
                 <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <div
-                        className={`flex h-12 w-12 items-center justify-center rounded-2xl font-mono text-base font-bold tabular-nums ${
+                        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl font-mono text-base font-bold tabular-nums ${
                           repeatEval.scorePercent >= 85
                             ? 'bg-[#EEF5E8] text-[#244316] border border-[#C6D9B7]'
                             : repeatEval.scorePercent >= 60
@@ -3504,7 +3545,12 @@ export function ListeningPronunciationView({
                       >
                         {repeatEval.scorePercent}%
                       </div>
-                      <div className="space-y-0.5">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-[#EEF5E8] border border-[#C6D9B7] px-2 py-0.5 font-arabic-cairo text-[10px] font-bold text-[#244316]">
+                            {LEVEL_LABELS[evalLvl].ar} · {evalRubric.badgeAr}
+                          </span>
+                        </div>
                         <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#1F2718]">
                           {repeatEval.summaryAr}
                         </p>
@@ -3530,6 +3576,21 @@ export function ListeningPronunciationView({
                       </div>
                     )}
                   </div>
+
+                  {/* Strengths first */}
+                  {repeatEval.strengthAr && (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-[#C6D9B7] bg-[#EEF5E8] px-3.5 py-2.5 text-xs text-[#244316]">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="space-y-0.5 min-w-0">
+                        <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold">
+                          ما أتقنته أولاً: {repeatEval.strengthAr}
+                        </p>
+                        {repeatEval.strengthEn && (
+                          <p className="text-[11px] text-[#355A23]">{repeatEval.strengthEn}</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Word-by-word highlight */}
                   <div className="space-y-2">
@@ -3567,8 +3628,54 @@ export function ListeningPronunciationView({
                       ))}
                     </div>
                   </div>
+
+                  {/* Level-calibrated I'rab advisory / check */}
+                  {repeatEval.advisoryIrabAr && (
+                    <div
+                      className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-0.5 ${
+                        evalLvl === 'intermediate'
+                          ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#6E4F0E]'
+                          : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-arabic-cairo font-bold">
+                          {evalLvl === 'intermediate'
+                            ? 'ملاحظة إعرابية إرشادية · بدون خصم على الدرجة'
+                            : 'تقييم الإعراب وأواخر الكلمات'}
+                        </span>
+                        <span className="text-[10px] font-semibold opacity-80">
+                          {evalLvl === 'intermediate'
+                            ? 'Advisory only · Zero score impact'
+                            : 'Scored I’rab & Endings'}
+                        </span>
+                      </div>
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo">
+                        {repeatEval.advisoryIrabAr}
+                      </p>
+                      {repeatEval.advisoryIrabEn && (
+                        <p className="text-[11px] opacity-80">{repeatEval.advisoryIrabEn}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Next step practical tip */}
+                  {repeatEval.nextStepTipAr && (
+                    <div className="flex items-start gap-2 rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3.5 py-2.5 text-xs text-[#3F4A37]">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[#9A6F14]" aria-hidden="true" />
+                      <div className="space-y-0.5 min-w-0">
+                        <p dir="rtl" lang="ar" className="font-arabic-cairo font-semibold text-[#2D3B22]">
+                          نصيحة للارتقاء: {repeatEval.nextStepTipAr}
+                        </p>
+                        {repeatEval.nextStepTipEn && (
+                          <p className="text-[11px] text-[#5A6552]">{repeatEval.nextStepTipEn}</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
+                );
+              })()}
 
               {/* Replay My Recording & Side-by-Side Comparison with AI Model */}
               {activeRepeatSavedRecording && !(repeatSpeech.isListening || audioRecorder.isRecordingAudio) && (
@@ -3953,12 +4060,15 @@ export function ListeningPronunciationView({
               </div>
 
               {/* Smart Dictation Diff Feedback */}
-              {dictationResult && (
+              {dictationResult && (() => {
+                const dictLvl = dictationResult.evaluationLevel || practiceLevel;
+                const dictRubric = LISTENING_LEVEL_EVAL_RUBRIC[dictLvl];
+                return (
                 <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <div
-                        className={`flex h-12 w-12 items-center justify-center rounded-2xl font-mono text-base font-bold tabular-nums ${
+                        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl font-mono text-base font-bold tabular-nums ${
                           dictationResult.isExact
                             ? 'bg-[#EEF5E8] text-[#244316] border border-[#C6D9B7]'
                             : dictationResult.accuracyPercent >= 75
@@ -3968,7 +4078,12 @@ export function ListeningPronunciationView({
                       >
                         {dictationResult.accuracyPercent}%
                       </div>
-                      <div className="space-y-0.5">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-[#EEF5E8] border border-[#C6D9B7] px-2 py-0.5 font-arabic-cairo text-[10px] font-bold text-[#244316]">
+                            {LEVEL_LABELS[dictLvl].ar} · {dictRubric.badgeAr}
+                          </span>
+                        </div>
                         <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#1F2718]">
                           {dictationResult.summaryAr}
                         </p>
@@ -3983,6 +4098,21 @@ export function ListeningPronunciationView({
                       </div>
                     </div>
                   </div>
+
+                  {/* Strengths first */}
+                  {dictationResult.strengthAr && (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-[#C6D9B7] bg-[#EEF5E8] px-3.5 py-2.5 text-xs text-[#244316]">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="space-y-0.5 min-w-0">
+                        <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold">
+                          ما أتقنته أولاً: {dictationResult.strengthAr}
+                        </p>
+                        {dictationResult.strengthEn && (
+                          <p className="text-[11px] text-[#355A23]">{dictationResult.strengthEn}</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Letter-level diff */}
                   {dictationResult.typedDiff.length > 0 && (
@@ -4065,15 +4195,53 @@ export function ListeningPronunciationView({
                     </div>
                   )}
 
-                  <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3.5 py-2.5 text-xs text-[#3F4A37]">
-                    <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold text-[#2D3B22]">
-                      {activeDictation.focusNoteAr}
-                    </span>
-                    <span className="mx-1.5 text-[#9A6F14]">·</span>
-                    <span>{activeDictation.focusNoteEn}</span>
+                  {/* Level-calibrated I'rab / endings check */}
+                  {dictationResult.advisoryIrabAr && (
+                    <div
+                      className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-0.5 ${
+                        dictLvl === 'intermediate'
+                          ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#6E4F0E]'
+                          : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-arabic-cairo font-bold">
+                          {dictLvl === 'intermediate'
+                            ? 'ملاحظة إعرابية إرشادية · بدون خصم على الدرجة'
+                            : 'دقة الإعراب وأواخر الكلمات'}
+                        </span>
+                        <span className="text-[10px] font-semibold opacity-80">
+                          {dictLvl === 'intermediate'
+                            ? 'Advisory only · Zero score impact'
+                            : 'Scored endings & hamza'}
+                        </span>
+                      </div>
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo">
+                        {dictationResult.advisoryIrabAr}
+                      </p>
+                      {dictationResult.advisoryIrabEn && (
+                        <p className="text-[11px] opacity-80">{dictationResult.advisoryIrabEn}</p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3.5 py-2.5 text-xs text-[#3F4A37] space-y-1">
+                    <div>
+                      <span dir="rtl" lang="ar" className="font-arabic-cairo font-semibold text-[#2D3B22]">
+                        {activeDictation.focusNoteAr}
+                      </span>
+                      <span className="mx-1.5 text-[#9A6F14]">·</span>
+                      <span>{activeDictation.focusNoteEn}</span>
+                    </div>
+                    {dictationResult.nextStepTipAr && (
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] font-semibold text-[#2D3B22] pt-1 border-t border-[#E6ECE0]">
+                        نصيحة للارتقاء: {dictationResult.nextStepTipAr}
+                      </p>
+                    )}
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
           )}
 
@@ -4819,10 +4987,37 @@ export function ListeningPronunciationView({
                   })}
                 </div>
 
-                {lcSelectedOpt !== null && (
+                {lcSelectedOpt !== null && (() => {
+                  const isLcCorrect = lcSelectedOpt === activeLcItem.correctIndex;
+                  const lcMasteryNoteAr = isLcCorrect
+                    ? practiceLevel === 'beginner'
+                      ? 'أحسنت! التقطت الفكرة الرئيسية والمعنى العام من الاستماع بوضوح.'
+                      : practiceLevel === 'advanced'
+                        ? 'ممتاز! ميّزت الدلالة الدقيقة وترابط التركيب في المقطع الصوتي.'
+                        : 'رائع! ربطت بين نطق العبارة وسياقها اللغوي بدقة.'
+                    : practiceLevel === 'beginner'
+                      ? 'محاولة طيبة! أعد الاستماع للتركيز على الكلمة المفتاحية وفهم المعنى العام دون قلق من التفاصيل.'
+                      : practiceLevel === 'advanced'
+                        ? 'راجع السياق الدقيق وأواخر الكلمات في الجملة المسموعة لتحديد المعنى المقصود.'
+                        : 'أعد الاستماع ببطء لربط الكلمات الأساسية وفهم تركيب الجملة في سياقها.';
+                  return (
                   <div className="rounded-2xl border border-[#DCE5D3] bg-white p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    <div className="space-y-0.5 min-w-0 flex-1">
-                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#2D3B22]">
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-md border px-2 py-0.5 font-arabic-cairo text-[10px] font-bold ${
+                            isLcCorrect
+                              ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                              : 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A540E]'
+                          }`}
+                        >
+                          {LEVEL_LABELS[practiceLevel].ar} · {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].badgeAr}
+                        </span>
+                      </div>
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#244316]">
+                        {lcMasteryNoteAr}
+                      </p>
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-semibold text-[#2D3B22]">
                         {activeLcItem.explanationAr}
                       </p>
                       <p className="text-xs text-[#5A6552]">{activeLcItem.explanationEn}</p>
@@ -4843,7 +5038,8 @@ export function ListeningPronunciationView({
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
-                )}
+                  );
+                })()}
               </div>
             )
           ) : (
@@ -5089,7 +5285,8 @@ export function ListeningPronunciationView({
                           if (srManualInput.trim()) {
                             const evaluated = evaluatePronunciationAttempt(
                               activeSrItem.sentenceAr,
-                              srManualInput
+                              srManualInput,
+                              practiceLevel
                             );
                             setSrEval(evaluated);
                             recordPronunciationOutcome(
@@ -5113,11 +5310,14 @@ export function ListeningPronunciationView({
                   </div>
                 )}
 
-                {srEval && (
+                {srEval && (() => {
+                  const srLvl = srEval.evaluationLevel || practiceLevel;
+                  const srRubric = LISTENING_LEVEL_EVAL_RUBRIC[srLvl];
+                  return (
                   <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-3">
                     <div className="flex items-center gap-3">
                       <span
-                        className={`rounded-xl border px-3 py-1.5 font-mono text-base font-bold tabular-nums ${
+                        className={`rounded-xl border px-3 py-1.5 font-mono text-base font-bold tabular-nums shrink-0 ${
                           srEval.scorePercent >= 85
                             ? 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
                             : srEval.scorePercent >= 60
@@ -5127,7 +5327,12 @@ export function ListeningPronunciationView({
                       >
                         {srEval.scorePercent}%
                       </span>
-                      <div className="space-y-0.5">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-[#EEF5E8] border border-[#C6D9B7] px-2 py-0.5 font-arabic-cairo text-[10px] font-bold text-[#244316]">
+                            {LEVEL_LABELS[srLvl].ar} · {srRubric.badgeAr}
+                          </span>
+                        </div>
                         <p dir="rtl" lang="ar" className="font-arabic-cairo text-sm font-bold text-[#1F2718]">
                           {srEval.summaryAr}
                         </p>
@@ -5143,6 +5348,21 @@ export function ListeningPronunciationView({
                         </p>
                       </div>
                     </div>
+
+                    {srEval.strengthAr && (
+                      <div className="flex items-start gap-2.5 rounded-xl border border-[#C6D9B7] bg-[#EEF5E8] px-3.5 py-2.5 text-xs text-[#244316]">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                        <div className="space-y-0.5 min-w-0">
+                          <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold">
+                            ما أتقنته أولاً: {srEval.strengthAr}
+                          </p>
+                          {srEval.strengthEn && (
+                            <p className="text-[11px] text-[#355A23]">{srEval.strengthEn}</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     <div dir="rtl" className="flex flex-wrap gap-2">
                       {srEval.tokens.map((tok, i) => (
                         <span
@@ -5159,8 +5379,52 @@ export function ListeningPronunciationView({
                         </span>
                       ))}
                     </div>
+
+                    {srEval.advisoryIrabAr && (
+                      <div
+                        className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-0.5 ${
+                          srLvl === 'intermediate'
+                            ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#6E4F0E]'
+                            : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-arabic-cairo font-bold">
+                            {srLvl === 'intermediate'
+                              ? 'ملاحظة إعرابية إرشادية · بدون خصم على الدرجة'
+                              : 'تقييم الإعراب وأواخر الكلمات'}
+                          </span>
+                          <span className="text-[10px] font-semibold opacity-80">
+                            {srLvl === 'intermediate'
+                              ? 'Advisory only · Zero score impact'
+                              : 'Scored I’rab & Endings'}
+                          </span>
+                        </div>
+                        <p dir="rtl" lang="ar" className="font-arabic-cairo">
+                          {srEval.advisoryIrabAr}
+                        </p>
+                        {srEval.advisoryIrabEn && (
+                          <p className="text-[11px] opacity-80">{srEval.advisoryIrabEn}</p>
+                        )}
+                      </div>
+                    )}
+
+                    {srEval.nextStepTipAr && (
+                      <div className="flex items-start gap-2 rounded-xl border border-[#EEF2E9] bg-[#FAFBF8] px-3.5 py-2.5 text-xs text-[#3F4A37]">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[#9A6F14]" aria-hidden="true" />
+                        <div className="space-y-0.5 min-w-0">
+                          <p dir="rtl" lang="ar" className="font-arabic-cairo font-semibold text-[#2D3B22]">
+                            نصيحة للارتقاء: {srEval.nextStepTipAr}
+                          </p>
+                          {srEval.nextStepTipEn && (
+                            <p className="text-[11px] text-[#5A6552]">{srEval.nextStepTipEn}</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
+                  );
+                })()}
 
                 {activeSrSavedRecording && !(srSpeech.isListening || audioRecorder.isRecordingAudio) && (
                   <PronunciationComparePanel
@@ -5302,64 +5566,69 @@ export function ListeningPronunciationView({
                     {FREE_SPEAK_STARTER_PHRASES.map((phrase) => (
                       <div
                         key={phrase.id}
-                        className="rounded-xl border border-[#DCE5D3] bg-white p-3 space-y-1.5"
+                        className="rounded-xl border border-[#DCE5D3] bg-white p-3.5 space-y-2.5"
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="w-full space-y-1">
                           <p
                             dir="rtl"
                             lang="ar"
-                            className="font-arabic-scheherazade text-xl font-bold text-[#1F2718] leading-snug min-w-0 flex-1"
+                            className="w-full font-arabic-scheherazade text-2xl font-bold text-[#1F2718] leading-relaxed text-right break-words"
                           >
                             {phrase.ar}
                           </p>
-                          <div className="flex flex-wrap items-center gap-1 shrink-0">
-                            <SpeechSpeedControl
-                              rate={activeRate}
-                              onChange={handleStudioSpeedChange}
-                              variant="compact"
-                              lockedRates={!hasSlowSpeed ? [0.75] : []}
-                              lockedRateCost={slowSpeedPrice}
-                              onLockedRateSelect={() =>
-                                handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
-                                  handleStudioSpeedChange(0.75)
-                                )
-                              }
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                playClip(`guide-${phrase.id}`, phrase.speechAr, {
-                                  rate: activeRate,
-                                  mode: 'sentence',
-                                  vocalizedText: phrase.ar,
-                                })
-                              }
-                              title="Listen to starter phrase"
-                              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                                playingId === `guide-${phrase.id}`
-                                  ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
-                                  : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
-                              }`}
-                            >
-                              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>اسمع · Play</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setFreeManualDraft((prev) =>
-                                  prev.trim() ? `${prev.trim()} ${phrase.speechAr}` : phrase.speechAr
-                                );
-                              }}
-                              title="Insert phrase into draft box"
-                              className="inline-flex h-8 items-center rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] px-2 text-[11px] font-semibold text-[#2D3B22] hover:bg-[#DCE5D3] whitespace-nowrap cursor-pointer"
-                            >
-                              استخدمها · Use
-                            </button>
-                          </div>
+                          <p className="w-full font-mono text-[11px] text-[#9A6F14] break-words">
+                            {phrase.translit}
+                          </p>
+                          <p className="w-full text-xs text-[#5A6552] leading-snug">
+                            {phrase.en}
+                          </p>
                         </div>
-                        <p className="font-mono text-[11px] text-[#9A6F14]">{phrase.translit}</p>
-                        <p className="text-xs text-[#5A6552]">{phrase.en}</p>
+
+                        <div className="flex flex-wrap items-center gap-2 border-t border-[#EEF2E9] pt-2">
+                          <SpeechSpeedControl
+                            rate={activeRate}
+                            onChange={handleStudioSpeedChange}
+                            variant="compact"
+                            lockedRates={!hasSlowSpeed ? [0.75] : []}
+                            lockedRateCost={slowSpeedPrice}
+                            onLockedRateSelect={() =>
+                              handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () =>
+                                handleStudioSpeedChange(0.75)
+                              )
+                            }
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              playClip(`guide-${phrase.id}`, phrase.speechAr, {
+                                rate: activeRate,
+                                mode: 'sentence',
+                                vocalizedText: phrase.ar,
+                              })
+                            }
+                            title="Listen to starter phrase"
+                            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
+                              playingId === `guide-${phrase.id}`
+                                ? 'border-[#D4A338] bg-[#D4A338] text-[#1F2718]'
+                                : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
+                            }`}
+                          >
+                            <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>اسمع · Play</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFreeManualDraft((prev) =>
+                                prev.trim() ? `${prev.trim()} ${phrase.speechAr}` : phrase.speechAr
+                              );
+                            }}
+                            title="Insert phrase into draft box"
+                            className="inline-flex min-h-[36px] items-center rounded-lg border border-[#DCE5D3] bg-[#EEF2E9] px-3 py-1 text-xs font-semibold text-[#2D3B22] hover:bg-[#DCE5D3] whitespace-nowrap cursor-pointer touch-manipulation"
+                          >
+                            استخدمها · Use
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -5621,7 +5890,10 @@ export function ListeningPronunciationView({
           </div>
 
           {/* Balanced Evaluation Output */}
-          {freeEvaluation && (
+          {freeEvaluation && (() => {
+            const freeLvl = freeEvaluation.evaluationLevel || practiceLevel;
+            const freeRubric = LISTENING_LEVEL_EVAL_RUBRIC[freeLvl];
+            return (
             <div className="space-y-5">
               {freeEvaluation.notice && (
                 <div className="rounded-xl border border-[#E8C97A] bg-[#FEF9EC] px-4 py-2.5 text-xs text-[#6E4F0E]">
@@ -5629,7 +5901,7 @@ export function ListeningPronunciationView({
                 </div>
               )}
 
-              {/* Encouragement + Clarity Score */}
+              {/* Encouragement + Clarity Score + Strengths First */}
               <div className="rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5">
@@ -5639,7 +5911,13 @@ export function ListeningPronunciationView({
                       </span>
                       <span className="text-[10px] font-semibold mt-0.5">وضوح</span>
                     </div>
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-[#EEF5E8] border border-[#C6D9B7] px-2 py-0.5 font-arabic-cairo text-[10px] font-bold text-[#244316]">
+                          {LEVEL_LABELS[freeLvl].ar} · {freeRubric.badgeAr}
+                        </span>
+                        <span className="text-[11px] text-[#5A6552]">{freeRubric.irabRuleAr}</span>
+                      </div>
                       <p dir="rtl" lang="ar" className="font-arabic-cairo text-base font-bold text-[#2D3B22]">
                         {freeEvaluation.encouragementAr}
                       </p>
@@ -5647,6 +5925,30 @@ export function ListeningPronunciationView({
                     </div>
                   </div>
                 </div>
+
+                {/* Strengths mastered first */}
+                {freeEvaluation.strengthsAr && freeEvaluation.strengthsAr.length > 0 && (
+                  <div className="rounded-xl border border-[#C6D9B7] bg-[#EEF5E8] p-3.5 space-y-1.5">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#244316]">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="font-arabic-cairo">ما أتقنته أولاً · What You Mastered First</span>
+                    </div>
+                    <ul className="space-y-1 text-xs text-[#244316]">
+                      {freeEvaluation.strengthsAr.map((item, idx) => (
+                        <li key={`str-${idx}`} className="space-y-0.5">
+                          <p dir="rtl" lang="ar" className="font-arabic-cairo font-semibold">
+                            • {item}
+                          </p>
+                          {freeEvaluation.strengthsEn?.[idx] && (
+                            <p className="text-[11px] text-[#355A23] pl-2">
+                              {freeEvaluation.strengthsEn[idx]}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 {/* Transcribed Speech */}
                 <div className="rounded-xl border border-[#DCE5D3] bg-white p-4 space-y-2">
@@ -5907,8 +6209,85 @@ export function ListeningPronunciationView({
                   </div>
                 )}
               </div>
+
+              {/* Level-Calibrated I'rab & Endings Feedback (Advisory-only in Intermediate, Scored in Advanced) */}
+              {freeLvl !== 'beginner' && (
+                <div className="rounded-2xl border border-[#DCE5D3] bg-white p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 dir="rtl" lang="ar" className="font-arabic-cairo text-base font-bold text-[#2D3B22]">
+                      الإعراب وأواخر الكلمات · I&apos;rab &amp; Endings
+                    </h3>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11px] font-bold ${
+                        freeLvl === 'intermediate'
+                          ? 'border-[#E8C97A] bg-[#FEF9EC] text-[#7A5710]'
+                          : 'border-[#C6D9B7] bg-[#EEF5E8] text-[#244316]'
+                      }`}
+                    >
+                      {freeLvl === 'intermediate'
+                        ? 'ملاحظة إرشادية · بدون خصم على الدرجة'
+                        : 'مؤثر في الدرجة · Scored in Advanced'}
+                    </span>
+                  </div>
+
+                  {!freeEvaluation.irabAdvisoryNotes || freeEvaluation.irabAdvisoryNotes.length === 0 ? (
+                    <div className="flex items-center gap-2.5 rounded-xl border border-[#C6D9B7] bg-[#EEF5E8] px-4 py-3 text-xs text-[#244316]">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo font-semibold">
+                        {freeLvl === 'intermediate'
+                          ? 'تراكيبك وأواخر كلماتك سليمة — ولا يُخصم أي جزء من الدرجة على الإعراب في المستوى المتوسط.'
+                          : 'أواخر الكلمات والتطابق الإعرابي منضبطة وجميلة في كلامك.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {freeEvaluation.irabAdvisoryNotes.map((item, idx) => (
+                        <div
+                          key={`irab-${idx}`}
+                          className={`rounded-xl border p-3.5 space-y-1.5 ${
+                            freeLvl === 'intermediate'
+                              ? 'border-[#E8C97A] bg-[#FEF9EC]'
+                              : 'border-[#DCE5D3] bg-[#FAFBF8]'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div dir="rtl" className="flex flex-wrap items-center gap-2 font-arabic-scheherazade text-xl font-bold">
+                              <span className="text-[#7A540E]">{item.phraseAr}</span>
+                              <span className="text-xs text-[#5A6552]">←</span>
+                              <span className="text-[#244316]">{item.suggestedFormAr}</span>
+                            </div>
+                            <span className="text-[10px] font-semibold text-[#6E4F0E]">
+                              {item.affectedScore ? 'مؤثر في التقييم' : 'إرشادية فقط · بدون خصم'}
+                            </span>
+                          </div>
+                          <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-semibold text-[#2D3B22]">
+                            {item.noteAr}
+                          </p>
+                          <p className="text-[11px] text-[#5A6552]">{item.noteEn}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Compact Practical Next Step Tip */}
+              {freeEvaluation.nextStepTipAr && (
+                <div className="flex items-start gap-2.5 rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] px-4 py-3 text-xs text-[#3F4A37]">
+                  <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-[#9A6F14]" aria-hidden="true" />
+                  <div className="space-y-0.5 min-w-0">
+                    <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#2D3B22]">
+                      نصيحة عملية للارتقاء: {freeEvaluation.nextStepTipAr}
+                    </p>
+                    {freeEvaluation.nextStepTipEn && (
+                      <p className="text-[11px] text-[#5A6552]">{freeEvaluation.nextStepTipEn}</p>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+            );
+          })()}
         </section>
       )}
     </div>

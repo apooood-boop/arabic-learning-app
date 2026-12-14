@@ -442,5 +442,63 @@ USING (
 );
 
 -- ==============================================================================
+-- 8. Table & RLS: user_feedback (Any user submits; ONLY Admins read/update/delete)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.user_feedback (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  user_name TEXT NOT NULL DEFAULT 'زائر · Guest',
+  user_email TEXT,
+  user_role TEXT NOT NULL DEFAULT 'visitor',
+  type TEXT NOT NULL CHECK (type IN ('suggestion', 'bug', 'note')),
+  message TEXT NOT NULL CHECK (char_length(trim(message)) BETWEEN 2 AND 3000),
+  page_context TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'resolved')),
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_feedback_created_at
+  ON public.user_feedback(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_feedback_status
+  ON public.user_feedback(status, created_at DESC);
+
+ALTER TABLE public.user_feedback ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Anyone can submit feedback" ON public.user_feedback;
+CREATE POLICY "Anyone can submit feedback"
+ON public.user_feedback FOR INSERT
+WITH CHECK (
+  status = 'new'
+  AND type IN ('suggestion', 'bug', 'note')
+  AND char_length(trim(message)) BETWEEN 2 AND 3000
+);
+
+DROP POLICY IF EXISTS "Only admins can view feedback" ON public.user_feedback;
+CREATE POLICY "Only admins can view feedback"
+ON public.user_feedback FOR SELECT
+USING (
+  public.is_admin_user()
+);
+
+DROP POLICY IF EXISTS "Only admins can update feedback" ON public.user_feedback;
+CREATE POLICY "Only admins can update feedback"
+ON public.user_feedback FOR UPDATE
+USING (
+  public.is_admin_user()
+)
+WITH CHECK (
+  public.is_admin_user()
+  AND status IN ('new', 'resolved')
+);
+
+DROP POLICY IF EXISTS "Only admins can delete feedback" ON public.user_feedback;
+CREATE POLICY "Only admins can delete feedback"
+ON public.user_feedback FOR DELETE
+USING (
+  public.is_admin_user()
+);
+
+-- ==============================================================================
 -- Schema setup complete. All tables and RLS policies are active.
 -- ==============================================================================

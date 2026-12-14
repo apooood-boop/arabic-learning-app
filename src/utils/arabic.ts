@@ -1,11 +1,5 @@
 import type { ArabicFontStyle, ProficiencyLevel, TranscriptSegment } from '../types/arabic.ts';
 import {
-  fetchGeminiGenerateContent,
-  getClientGeminiApiKey as getSharedClientGeminiApiKey,
-  notifyGeminiQuotaNotice,
-  parseGeminiQuotaInfo,
-} from './geminiAuth.ts';
-import {
   beginAudioSession,
   endAudioSession,
   registerArabicTtsStopper,
@@ -781,7 +775,11 @@ export function inferArabicWordType(wordTypeOrPos?: string): string {
   if (!raw) return 'اسم';
 
   const normalizedAr = stripTashkeel(raw);
-  if (/^(فعل|اسم|حرف|ظرف|صفة|ضمير)$/.test(normalizedAr)) {
+  if (normalizedAr.includes('اصطلاح') || normalizedAr.includes('مأثور')) return 'تعبير اصطلاحي';
+  if (normalizedAr.includes('ربط')) return 'أداة ربط';
+  if (normalizedAr.includes('تركيب') || normalizedAr.includes('عبارة')) return 'تركيب شائع';
+
+  if (/^(فعل|اسم|حرف|ظرف|صفة|ضمير|تعبير اصطلاحي|أداة ربط|تركيب شائع)$/.test(normalizedAr)) {
     return normalizedAr;
   }
   if (normalizedAr.includes('فعل')) return 'فعل';
@@ -792,6 +790,13 @@ export function inferArabicWordType(wordTypeOrPos?: string): string {
   if (normalizedAr.includes('اسم') || normalizedAr.includes('مصدر')) return 'اسم';
 
   const lower = raw.toLowerCase();
+  if (lower.includes('idiom')) return 'تعبير اصطلاحي';
+  if (lower.includes('connector') || lower.includes('transition') || lower.includes('discourse')) {
+    return 'أداة ربط';
+  }
+  if (lower.includes('phrase') || lower.includes('collocation') || lower.includes('expression')) {
+    return 'تركيب شائع';
+  }
   if (lower.includes('verb')) return 'فعل';
   if (
     lower.includes('preposition') ||
@@ -805,6 +810,68 @@ export function inferArabicWordType(wordTypeOrPos?: string): string {
   if (lower.includes('adjective')) return 'صفة';
   if (lower.includes('pronoun')) return 'ضمير';
   return 'اسم';
+}
+
+export function getCardPhraseMeta(card: {
+  word?: string;
+  wordWithTashkeel?: string;
+  wordType?: string;
+  partOfSpeech?: string;
+  isPhrase?: boolean;
+  phraseCategory?: 'idiom' | 'connector' | 'collocation';
+}): {
+  isPhrase: boolean;
+  category: 'idiom' | 'connector' | 'collocation';
+  labelAr: string;
+  labelEn: string;
+} {
+  const bareText = stripTashkeel(card.wordWithTashkeel || card.word || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const hasMultipleWords = bareText.split(' ').filter(Boolean).length >= 2;
+  const arType = stripTashkeel(card.wordType || '');
+  const pos = (card.partOfSpeech || '').toLowerCase();
+
+  const isIdiom =
+    card.phraseCategory === 'idiom' ||
+    arType.includes('اصطلاح') ||
+    pos.includes('idiom');
+  const isConnector =
+    card.phraseCategory === 'connector' ||
+    arType.includes('ربط') ||
+    pos.includes('connector');
+  const isGenericPhrase =
+    card.phraseCategory === 'collocation' ||
+    arType.includes('تركيب') ||
+    arType.includes('عبارة') ||
+    pos.includes('phrase') ||
+    pos.includes('collocation') ||
+    pos.includes('expression');
+
+  const isPhrase = Boolean(card.isPhrase || hasMultipleWords || isIdiom || isConnector || isGenericPhrase);
+
+  if (isIdiom) {
+    return {
+      isPhrase: true,
+      category: 'idiom',
+      labelAr: 'تعبير اصطلاحي',
+      labelEn: 'Idiom',
+    };
+  }
+  if (isConnector) {
+    return {
+      isPhrase: true,
+      category: 'connector',
+      labelAr: 'أداة ربط',
+      labelEn: 'Connector',
+    };
+  }
+  return {
+    isPhrase,
+    category: 'collocation',
+    labelAr: 'تركيب شائع',
+    labelEn: 'Phrase',
+  };
 }
 
 function parseTimestampToken(token: string): number | null {
@@ -1655,12 +1722,6 @@ export function clearArabicAudioCooldowns(): void {
   }
 }
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('qalam:gemini-key-changed', () => {
-    clearArabicAudioCooldowns();
-  });
-}
-
 export function clearAllArabicAudioCaches(): { clearedMemory: number; clearedPersistent: number } {
   stopArabicSpeech();
   const clearedMemory = clientTtsAudioCache.size;
@@ -1750,22 +1811,6 @@ function getClientGeminiRejectedReason(): string | null {
   return null;
 }
 
-function setClientGeminiCooldown(durationMs: number, rejectedReason?: string): void {
-  const until = Date.now() + durationMs;
-  clientGeminiTtsCooldownUntil = until;
-  if (rejectedReason) {
-    clientGeminiRejectedReason = rejectedReason;
-  }
-  try {
-    window.sessionStorage?.setItem(CLIENT_GEMINI_COOLDOWN_KEY, String(until));
-    if (rejectedReason) {
-      window.sessionStorage?.setItem(CLIENT_GEMINI_REJECTED_KEY, rejectedReason);
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
 function setClientTtsCache(
   key: string,
   value: { buffer: ArrayBuffer; contentType: string; dataB64?: string }
@@ -1799,10 +1844,6 @@ function setClientTtsCache(
   };
   clientTtsAudioCache.set(key, entry);
   return entry;
-}
-
-function getClientViteGeminiApiKey(): string | null {
-  return getSharedClientGeminiApiKey();
 }
 
 function getOrCreateAudioContext(): AudioContext | null {
@@ -1952,59 +1993,6 @@ export function playQuizFeedbackSound(kind: 'success' | 'error'): void {
   } catch {
     // Non-fatal
   }
-}
-
-function decodeBase64AudioToWavBuffer(base64Data: string, mimeType?: string): ArrayBuffer {
-  const binary = window.atob(base64Data);
-  const rawBytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    rawBytes[i] = binary.charCodeAt(i);
-  }
-
-  // Already a WAV container (starts with 'RIFF') or MP3/OGG audio
-  const hasRiffHeader =
-    rawBytes.length >= 4 &&
-    rawBytes[0] === 0x52 &&
-    rawBytes[1] === 0x49 &&
-    rawBytes[2] === 0x46 &&
-    rawBytes[3] === 0x46;
-
-  if (hasRiffHeader || (mimeType && !/l16|pcm/i.test(mimeType) && /wav|mpeg|mp3|ogg|webm/i.test(mimeType))) {
-    return rawBytes.buffer;
-  }
-
-  // Raw 16-bit mono PCM (audio/L16 or audio/pcm): prepend a 44-byte RIFF/WAVE header
-  const rateMatch = mimeType?.match(/rate=(\d+)/i);
-  const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
-  const numChannels = 1;
-  const bitsPerSample = 16;
-  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
-  const blockAlign = numChannels * (bitsPerSample / 8);
-
-  const wavBuffer = new ArrayBuffer(44 + rawBytes.byteLength);
-  const view = new DataView(wavBuffer);
-  const writeAscii = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i++) {
-      view.setUint8(offset + i, str.charCodeAt(i));
-    }
-  };
-
-  writeAscii(0, 'RIFF');
-  view.setUint32(4, 36 + rawBytes.byteLength, true);
-  writeAscii(8, 'WAVE');
-  writeAscii(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, byteRate, true);
-  view.setUint16(32, blockAlign, true);
-  view.setUint16(34, bitsPerSample, true);
-  writeAscii(36, 'data');
-  view.setUint32(40, rawBytes.byteLength, true);
-
-  new Uint8Array(wavBuffer, 44).set(rawBytes);
-  return wavBuffer;
 }
 
 if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -2651,122 +2639,6 @@ export function speakArabic(
     return true;
   };
 
-  const requestGeminiTtsAudio = async (
-    apiKey: string,
-    textToSpeak: string,
-    signal: AbortSignal
-  ): Promise<{ buffer: ArrayBuffer; contentType: string; isEnhanced: boolean } | null> => {
-    const requestModelAudio = async (model: string, promptStyle: boolean) => {
-      const partPayload = promptStyle
-        ? {
-            text:
-              mode === 'word'
-                ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form without trailing case-ending vowels (سكون الوقف): ${textToSpeak}`
-                : `Read this Arabic text naturally and fluently at normal conversational native Arabic pace, respecting every diacritic: ${textToSpeak}`,
-          }
-        : {
-            text: textToSpeak,
-            speechMetadata: {
-              style: naturalStyleHint,
-            },
-          };
-
-      return fetchGeminiGenerateContent({
-        model,
-        apiKey,
-        signal,
-        logPrefix: 'Qalam Audio',
-        payload: {
-          contents: [
-            {
-              role: 'user',
-              parts: [partPayload],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: 'Kore' },
-              },
-            },
-          },
-        },
-      });
-    };
-
-    let result = await requestModelAudio('gemini-3.8-flash-lite-tts', false);
-    if (result.response.status === 400 || result.response.status === 503) {
-      result = await requestModelAudio('gemini-3.8-flash-lite-tts', true);
-    }
-    if (result.response.status === 404 || result.response.status === 503) {
-      result = await requestModelAudio('gemini-2.5-flash-preview-tts', true);
-    }
-
-    const geminiRes = result.response;
-    const errText = result.errorBody;
-
-    if (!geminiRes.ok) {
-      if (/PROXY_GENERATION_DISABLED|generateContent is not supported|401|403|API_KEY_SERVICE_BLOCKED|API keys are not supported/i.test(errText)) {
-        geminiDiag = 'Gemini audio model disabled by environment / proxy; using web TTS fallback.';
-        console.info('[Qalam Audio]', geminiDiag);
-        setClientGeminiCooldown(10 * 60 * 1000, geminiDiag);
-      } else {
-        console.warn(
-          `[Qalam Audio] Gemini TTS failed (HTTP ${geminiRes.status} ${geminiRes.statusText}):`,
-          errText
-        );
-      }
-      if (geminiRes.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(errText)) {
-        const quota = parseGeminiQuotaInfo(errText, 'audio');
-        geminiDiag = quota.userMessage;
-        setClientGeminiCooldown(quota.cooldownMs, quota.userMessage);
-        notifyGeminiQuotaNotice(quota.userMessage);
-      } else if (
-        geminiRes.status === 401 ||
-        geminiRes.status === 403 ||
-        /API_KEY_INVALID|PERMISSION_DENIED|API_KEY_SERVICE_BLOCKED|API keys are not supported|PROXY_GENERATION_DISABLED/i.test(errText)
-      ) {
-        geminiDiag = `Gemini audio model restricted or disabled (HTTP ${geminiRes.status})`;
-        setClientGeminiCooldown(10 * 60 * 1000, geminiDiag);
-      } else {
-        geminiDiag = `Gemini TTS returned HTTP ${geminiRes.status}: ${errText.slice(0, 140)}`;
-      }
-      return null;
-    }
-
-    const rawAudioText = await geminiRes.text().catch(() => '');
-    let json: {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            inlineData?: { data?: string; mimeType?: string };
-          }>;
-        };
-      }>;
-    } | null = null;
-    if (rawAudioText && !/^\s*(?:<!doctype\b|<html\b)/i.test(rawAudioText)) {
-      try {
-        json = JSON.parse(rawAudioText);
-      } catch {
-        json = null;
-      }
-    }
-    const inlineData = json?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-    if (!inlineData?.data) {
-      geminiDiag = 'Gemini API responded without audio inlineData';
-      console.warn(`[Qalam Audio] ${geminiDiag}; switching to fallback audio.`);
-      return null;
-    }
-
-    geminiDiag = 'Gemini TTS succeeded';
-    return {
-      buffer: decodeBase64AudioToWavBuffer(inlineData.data, inlineData.mimeType),
-      contentType: 'audio/wav',
-      isEnhanced: true,
-    };
-  };
-
   const requestAiAudioOrServerCache = async (
     cleanForUrl: string,
     cacheKey: string
@@ -2790,7 +2662,7 @@ export function speakArabic(
       );
 
       try {
-        // 1. Primary backend `/api/tts` (Gemini Neural TTS on Node server)
+        // Primary backend `/api/tts` (Gemini Neural TTS on Node server)
         if (!isStaticApiTtsUnavailable()) {
           try {
             const params = new URLSearchParams({
@@ -2810,8 +2682,10 @@ export function speakArabic(
                 resolvedEnhanced = ttsSource === 'gemini' || ct.includes('wav');
                 return { buffer: buf, contentType: ct };
               }
-            } else if (res.status === 404 || res.status === 405 || !ct.startsWith('audio/')) {
+            } else if (res.status === 404 || res.status === 405 || ct.includes('text/html')) {
               markStaticApiTtsUnavailable();
+            } else {
+              geminiDiag = `Server TTS returned HTTP ${res.status}`;
             }
           } catch (serverErr) {
             const errName = (serverErr as Error)?.name;
@@ -2822,43 +2696,6 @@ export function speakArabic(
               );
             }
           }
-        }
-
-        // 2. Direct Gemini TTS when VITE_GEMINI_API_KEY is present and not cooling down
-        const clientGeminiKey = getClientViteGeminiApiKey();
-        if (!clientGeminiKey) {
-          geminiDiag = 'VITE_GEMINI_API_KEY is missing in environment';
-          return null;
-        }
-
-        const cooldownUntil = getClientGeminiCooldownUntil();
-        if (Date.now() < cooldownUntil) {
-          const secsLeft = Math.max(5, Math.ceil((cooldownUntil - Date.now()) / 1000));
-          geminiDiag =
-            secsLeft <= 120
-              ? `Free audio quota is temporarily cooling down — please retry in ~${secsLeft} seconds.`
-              : getClientGeminiRejectedReason() ||
-                'Free audio quota is temporarily cooling down — please retry in 30–60 seconds.';
-          return null;
-        }
-
-        try {
-          const geminiAudio = await requestGeminiTtsAudio(
-            clientGeminiKey,
-            cleanForUrl,
-            genController.signal
-          );
-          if (geminiAudio) {
-            resolvedEnhanced = true;
-            return { buffer: geminiAudio.buffer, contentType: geminiAudio.contentType };
-          }
-        } catch (geminiErr) {
-          if ((geminiErr as Error)?.name === 'AbortError') {
-            geminiDiag = `Direct Gemini TTS timed out after ${genTimeoutMs}ms`;
-          } else {
-            geminiDiag = `Direct Gemini TTS network error (${geminiErr instanceof Error ? geminiErr.message : String(geminiErr)})`;
-          }
-          console.warn(`[Qalam Audio] ${geminiDiag}`);
         }
 
         return null;

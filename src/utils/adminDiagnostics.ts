@@ -13,7 +13,7 @@ import {
   type AudioDiagnosticsSnapshot,
 } from './arabic';
 import { isAdminUser } from './auth';
-import { fetchGeminiGenerateContent, getClientGeminiApiKey } from './geminiAuth';
+import { fetchServerGeminiStatus, pingServerGeminiHealth } from './geminiAuth';
 import {
   analyzeArabicWordClient,
   clearGeminiResponseCaches,
@@ -63,7 +63,7 @@ export interface AdminHealthSnapshot {
   checkedAt: number;
   apiKeyConfigured: boolean;
   apiKeyMasked: string;
-  apiKeyFormat: 'AQ. Auth Token (Bearer)' | 'Standard Key (x-goog-api-key)' | 'Missing';
+  apiKeyFormat: 'Server-Side (GEMINI_API_KEY)' | 'Missing';
   geminiStatusSummary: string;
   geminiText: GeminiTextDiagnosticsSnapshot;
   audio: AudioDiagnosticsSnapshot;
@@ -105,7 +105,6 @@ function createEmptyAudioSnapshot(): AudioDiagnosticsSnapshot {
 }
 
 function runGeminiAndKeyCheck(): {
-  apiKey: string | null;
   apiKeyConfigured: boolean;
   apiKeyMasked: string;
   apiKeyFormat: AdminHealthSnapshot['apiKeyFormat'];
@@ -114,31 +113,21 @@ function runGeminiAndKeyCheck(): {
   error?: string;
 } {
   try {
-    const apiKey = getClientGeminiApiKey();
-    const apiKeyFormat: AdminHealthSnapshot['apiKeyFormat'] = !apiKey
-      ? 'Missing'
-      : apiKey.startsWith('ya29.')
-        ? 'AQ. Auth Token (Bearer)'
-        : 'Standard Key (x-goog-api-key)';
     const geminiText = getGeminiTextDiagnosticsSnapshot();
-    const geminiStatusSummary = !apiKey
-      ? 'VITE_GEMINI_API_KEY not configured'
-      : geminiText.cooldownActive
-        ? `Cooldown active (${geminiText.cooldownRemainingSec}s remaining)`
-        : `Key ready (${apiKeyFormat})`;
+    const geminiStatusSummary = geminiText.cooldownActive
+      ? `Cooldown active (${geminiText.cooldownRemainingSec}s remaining)`
+      : 'Server-side AI endpoints (/api/*)';
 
     return {
-      apiKey,
-      apiKeyConfigured: Boolean(apiKey),
-      apiKeyMasked: maskApiKey(apiKey),
-      apiKeyFormat,
+      apiKeyConfigured: true,
+      apiKeyMasked: 'Managed server-side (GEMINI_API_KEY)',
+      apiKeyFormat: 'Server-Side (GEMINI_API_KEY)',
       geminiText,
       geminiStatusSummary,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to inspect Gemini API key/status.';
+    const msg = err instanceof Error ? err.message : 'Failed to inspect Gemini AI status.';
     return {
-      apiKey: null,
       apiKeyConfigured: false,
       apiKeyMasked: 'Check Error',
       apiKeyFormat: 'Missing',
@@ -149,38 +138,46 @@ function runGeminiAndKeyCheck(): {
   }
 }
 
-async function probeGeminiEndpointMetadata(apiKey: string): Promise<string | null> {
+async function probeGeminiEndpointMetadata(): Promise<{
+  configured: boolean;
+  summary: string;
+}> {
   const controller = new AbortController();
   const timer = window.setTimeout(
     () => controller.abort(new DOMException('Request timed out', 'TimeoutError')),
     12000
   );
   try {
-    const { response, modelUsed } = await fetchGeminiGenerateContent({
-      model: 'gemini-2.5-flash',
-      apiKey: apiKey.trim(),
-      signal: controller.signal,
-      logPrefix: 'Admin Diagnostics Probe',
-      payload: {
-        contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
-        generationConfig: { maxOutputTokens: 4 },
-      },
-    });
-    if (response.ok) {
-      return `Proxy reachable (HTTP ${response.status} · ${modelUsed || 'gemini-2.5-flash'})`;
+    const serverStatus = await fetchServerGeminiStatus(controller.signal);
+    if (!serverStatus.configured) {
+      return {
+        configured: false,
+        summary: `Server key missing (${serverStatus.source}) — set GEMINI_API_KEY in Settings > Secrets`,
+      };
     }
-    if (response.status === 429) {
-      return 'Endpoint rate-limited (HTTP 429)';
+
+    const ping = await pingServerGeminiHealth(controller.signal);
+    if (ping.ok) {
+      return {
+        configured: true,
+        summary: `Server AI reachable (HTTP ${ping.status} · ${ping.modelUsed || 'gemini-4-hydrogen'})`,
+      };
     }
-    if (response.status === 401 || response.status === 403) {
-      return `Auth rejected (HTTP ${response.status})`;
+    if (ping.status === 429) {
+      return { configured: true, summary: 'Server AI rate-limited (HTTP 429)' };
     }
-    return `Endpoint responded HTTP ${response.status}`;
+    if (ping.status === 401 || ping.status === 403) {
+      return { configured: true, summary: `Server AI auth rejected (HTTP ${ping.status})` };
+    }
+    return { configured: true, summary: ping.message || `Server AI responded HTTP ${ping.status}` };
   } catch (err) {
     if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
-      return 'Connectivity probe timed out';
+      return { configured: true, summary: 'Server AI connectivity probe timed out' };
     }
-    return err instanceof Error ? `Network check: ${err.message}` : 'Network check failed';
+    return {
+      configured: true,
+      summary: err instanceof Error ? `Network check: ${err.message}` : 'Network check failed',
+    };
   } finally {
     window.clearTimeout(timer);
   }
@@ -488,12 +485,16 @@ export async function runFullAdminReScan(
   const [geminiSettled, voicesSettled, cardsSettled, supabaseSettled] = await Promise.allSettled([
     (async () => {
       const base = runGeminiAndKeyCheck();
-      if (!base.error && base.apiKey && !base.geminiText.cooldownActive && typeof window !== 'undefined') {
+      if (!base.error && !base.geminiText.cooldownActive && typeof window !== 'undefined') {
         try {
-          const probeStatus = await probeGeminiEndpointMetadata(base.apiKey);
-          if (probeStatus) {
-            return { ...base, geminiStatusSummary: probeStatus };
-          }
+          const probe = await probeGeminiEndpointMetadata();
+          return {
+            ...base,
+            apiKeyConfigured: probe.configured,
+            apiKeyFormat: (probe.configured ? 'Server-Side (GEMINI_API_KEY)' : 'Missing') as AdminHealthSnapshot['apiKeyFormat'],
+            apiKeyMasked: probe.configured ? 'Managed server-side (GEMINI_API_KEY)' : 'Missing GEMINI_API_KEY on server',
+            geminiStatusSummary: probe.summary,
+          };
         } catch (err) {
           return {
             ...base,
@@ -512,7 +513,6 @@ export async function runFullAdminReScan(
     geminiSettled.status === 'fulfilled'
       ? geminiSettled.value
       : {
-          apiKey: null,
           apiKeyConfigured: false,
           apiKeyMasked: 'Check Error',
           apiKeyFormat: 'Missing' as const,
@@ -802,78 +802,55 @@ export async function pingGeminiApiStatus(
   actorUser: AuthUser | null
 ): Promise<LiveToolTestResult> {
   assertAdminActor(actorUser);
-  const apiKey = getClientGeminiApiKey();
-  if (!apiKey) {
-    return {
-      tool: 'gemini_ping',
-      ok: false,
-      durationMs: 0,
-      summary: 'VITE_GEMINI_API_KEY is missing',
-      details: 'No client Gemini API key found in import.meta.env.VITE_GEMINI_API_KEY.',
-    };
-  }
-
   const started = performance.now();
   const controller = new AbortController();
   const timer = window.setTimeout(
     () => controller.abort(new DOMException('Request timed out', 'TimeoutError')),
     30000
   );
-  const authMode = apiKey.startsWith('ya29.') ? 'Authorization: Bearer' : 'x-goog-api-key';
 
   try {
-    const pingPayload = {
-      contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
-    };
-    let result = await fetchGeminiGenerateContent({
-      model: 'gemini-2.5-flash',
-      apiKey,
-      signal: controller.signal,
-      logPrefix: 'Admin Diagnostics Ping',
-      payload: pingPayload,
-    });
-
-    if (result.response.status === 503) {
-      result = await fetchGeminiGenerateContent({
-        model: 'gemini-2.5-flash-lite',
-        apiKey,
-        signal: controller.signal,
-        logPrefix: 'Admin Diagnostics Ping',
-        payload: pingPayload,
-      });
+    const serverStatus = await fetchServerGeminiStatus(controller.signal);
+    if (!serverStatus.configured) {
+      return {
+        tool: 'gemini_ping',
+        ok: false,
+        durationMs: Math.round(performance.now() - started),
+        summary: 'Server GEMINI_API_KEY is not configured',
+        details: 'Set GEMINI_API_KEY in Settings > Secrets so server-side AI features can respond.',
+      };
     }
 
-    const { response, errorBody, modelUsed } = result;
+    const ping = await pingServerGeminiHealth(controller.signal);
     const durationMs = Math.round(performance.now() - started);
 
-    if (response.ok) {
+    if (ping.ok) {
       return {
         tool: 'gemini_ping',
         ok: true,
         durationMs,
-        summary: `Gemini API HTTP ${response.status} OK (${authMode})`,
-        details: `Live probe succeeded for ${maskApiKey(apiKey)} via ${modelUsed || 'gemini-2.5-flash'}`,
+        summary: `Server Gemini AI HTTP ${ping.status} OK`,
+        details: `Live server probe succeeded via ${ping.modelUsed || 'gemini-4-hydrogen'} (${ping.source || serverStatus.source}).`,
       };
     }
 
-    if (response.status === 405) {
+    if (ping.status === 405) {
       return {
         tool: 'gemini_ping',
         ok: false,
         durationMs,
-        summary: 'Worker route /api/gemini/generateContent returned HTTP 405',
-        details:
-          'Cloudflare Worker POST /api/gemini/generateContent needs deployment (worker.ts + wrangler.jsonc) so /api/* routes are handled before static assets.',
+        summary: 'Server route /api/gemini/ping returned HTTP 405',
+        details: 'Server route POST /api/gemini/ping must be active to check server Gemini health.',
       };
     }
 
-    const snippet = errorBody.replace(/\s+/g, ' ').slice(0, 180);
+    const snippet = (ping.message || '').replace(/\s+/g, ' ').slice(0, 180);
     return {
       tool: 'gemini_ping',
       ok: false,
       durationMs,
-      summary: `Gemini API returned HTTP ${response.status} (${authMode})`,
-      details: snippet || response.statusText,
+      summary: `Server Gemini AI returned HTTP ${ping.status}`,
+      details: snippet || 'Server AI ping did not succeed.',
     };
   } catch (err) {
     const durationMs = Math.round(performance.now() - started);
@@ -1034,7 +1011,7 @@ export function formatDiagnosticReportText(params: {
     '=== Qalam Admin Diagnostics Report ===',
     `Generated: ${new Date().toISOString()}`,
     `Last Scanned At: ${new Date(health.checkedAt).toISOString()}`,
-    `VITE_GEMINI_API_KEY: ${health.apiKeyConfigured ? `${health.apiKeyMasked} [${health.apiKeyFormat}]` : 'MISSING'}`,
+    `Server Gemini AI: ${health.apiKeyConfigured ? `${health.apiKeyMasked} [${health.apiKeyFormat}]` : 'MISSING'}`,
     `Gemini Status: ${health.geminiStatusSummary}`,
     `Supabase Cloud DB: ${
       health.supabase.isConfigured
