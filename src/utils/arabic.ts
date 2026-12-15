@@ -1460,12 +1460,22 @@ const CLIENT_GEMINI_REJECTED_KEY = 'qalam_gemini_tts_rejected_reason';
 const STATIC_API_TTS_UNAVAILABLE_KEY = 'qalam_static_tts_unavailable';
 let clientGeminiTtsCooldownUntil = 0;
 let clientGeminiRejectedReason: string | null = null;
-let staticApiTtsUnavailable = false;
+let staticApiTtsRetryAfter = 0;
+let lastTtsPlaybackSource:
+  | 'gemini-wav'
+  | 'cache-wav'
+  | 'server-fallback'
+  | 'public-web'
+  | 'speech-synthesis'
+  | null = null;
+let lastTtsModel: string | null = null;
+let lastTtsFallbackReason: string | null = null;
 
 if (typeof window !== 'undefined') {
   try {
     window.localStorage?.removeItem(LEGACY_PERSISTENT_TTS_CACHE_KEY);
     window.sessionStorage?.removeItem(LEGACY_PERSISTENT_TTS_CACHE_KEY);
+    window.sessionStorage?.removeItem(STATIC_API_TTS_UNAVAILABLE_KEY);
     const prevCooldown = Number(window.sessionStorage?.getItem(CLIENT_GEMINI_COOLDOWN_KEY) || 0);
     if (Number.isFinite(prevCooldown) && prevCooldown - Date.now() > 15 * 60 * 1000) {
       window.sessionStorage?.removeItem(CLIENT_GEMINI_COOLDOWN_KEY);
@@ -1669,6 +1679,15 @@ export interface AudioDiagnosticsSnapshot {
   geminiAudioCooldownRemainingSec: number;
   geminiAudioRejectedReason: string | null;
   staticApiTtsUnavailable: boolean;
+  lastTtsPlaybackSource?:
+    | 'gemini-wav'
+    | 'cache-wav'
+    | 'server-fallback'
+    | 'public-web'
+    | 'speech-synthesis'
+    | null;
+  lastTtsModel?: string | null;
+  lastTtsFallbackReason?: string | null;
 }
 
 export function getAudioDiagnosticsSnapshot(): AudioDiagnosticsSnapshot {
@@ -1729,13 +1748,17 @@ export function getAudioDiagnosticsSnapshot(): AudioDiagnosticsSnapshot {
     geminiAudioCooldownRemainingSec: Math.ceil(remainingMs / 1000),
     geminiAudioRejectedReason: getClientGeminiRejectedReason(),
     staticApiTtsUnavailable: isStaticApiTtsUnavailable(),
+    lastTtsPlaybackSource,
+    lastTtsModel,
+    lastTtsFallbackReason,
   };
 }
 
 export function clearArabicAudioCooldowns(): void {
   clientGeminiTtsCooldownUntil = 0;
   clientGeminiRejectedReason = null;
-  staticApiTtsUnavailable = false;
+  staticApiTtsRetryAfter = 0;
+  lastTtsFallbackReason = null;
   if (typeof window !== 'undefined') {
     try {
       window.sessionStorage?.removeItem(CLIENT_GEMINI_COOLDOWN_KEY);
@@ -1786,25 +1809,11 @@ export function clearAllArabicAudioCaches(): { clearedMemory: number; clearedPer
 }
 
 function isStaticApiTtsUnavailable(): boolean {
-  if (staticApiTtsUnavailable) return true;
-  try {
-    if (window.sessionStorage?.getItem(STATIC_API_TTS_UNAVAILABLE_KEY) === '1') {
-      staticApiTtsUnavailable = true;
-      return true;
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-  return false;
+  return Date.now() < staticApiTtsRetryAfter;
 }
 
 function markStaticApiTtsUnavailable(): void {
-  staticApiTtsUnavailable = true;
-  try {
-    window.sessionStorage?.setItem(STATIC_API_TTS_UNAVAILABLE_KEY, '1');
-  } catch {
-    // Ignore storage access errors
-  }
+  staticApiTtsRetryAfter = Date.now() + 45_000;
 }
 
 function getClientGeminiCooldownUntil(): number {
@@ -2700,17 +2709,25 @@ export function speakArabic(
             });
             const ct = (res.headers.get('content-type') || '').toLowerCase();
             const ttsSource = (res.headers.get('x-qalam-tts-source') || '').toLowerCase();
+            const ttsModel = res.headers.get('x-qalam-tts-model') || null;
+            const ttsFallbackReason = res.headers.get('x-qalam-tts-fallback-reason') || null;
 
             if (res.ok && ct.startsWith('audio/')) {
               const buf = await res.arrayBuffer();
               if (buf.byteLength > 100) {
+                staticApiTtsRetryAfter = 0;
                 resolvedEnhanced = ttsSource === 'gemini' || ct.includes('wav');
+                lastTtsPlaybackSource = resolvedEnhanced ? 'gemini-wav' : 'server-fallback';
+                lastTtsModel = resolvedEnhanced ? ttsModel || 'gemini-3.8-flash-lite-tts' : null;
+                lastTtsFallbackReason = resolvedEnhanced ? null : ttsFallbackReason;
                 return { buffer: buf, contentType: ct };
               }
             } else if (res.status === 404 || res.status === 405 || ct.includes('text/html')) {
               markStaticApiTtsUnavailable();
+              lastTtsFallbackReason = `http_${res.status}`;
             } else {
               geminiDiag = `Server TTS returned HTTP ${res.status}`;
+              lastTtsFallbackReason = `http_${res.status}`;
             }
           } catch (serverErr) {
             const errName = (serverErr as Error)?.name;
@@ -2753,6 +2770,8 @@ export function speakArabic(
     const memCached = clientTtsAudioCache.get(cacheKey);
     if (memCached) {
       try {
+        lastTtsPlaybackSource = 'cache-wav';
+        lastTtsFallbackReason = null;
         await playAudioBufferThroughContext(
           memCached.buffer,
           memCached.contentType,
@@ -2774,6 +2793,8 @@ export function speakArabic(
     if (persistentCached) {
       const promoted = setClientTtsCache(cacheKey, persistentCached);
       try {
+        lastTtsPlaybackSource = 'cache-wav';
+        lastTtsFallbackReason = null;
         await playAudioBufferThroughContext(
           promoted.buffer,
           promoted.contentType,
@@ -2841,11 +2862,16 @@ export function speakArabic(
 
     // 3. FALLBACK 1: Public Google Web TTS (only when server/Gemini AI audio is unreachable)
     const publicPlayed = await playPublicWebTtsFallback();
-    if (publicPlayed || currentSpeechSession !== sessionId) {
+    if (publicPlayed) {
+      lastTtsPlaybackSource = 'public-web';
+      return;
+    }
+    if (currentSpeechSession !== sessionId) {
       return;
     }
 
     // 4. FALLBACK 2 (Last Resort): Browser SpeechSynthesis
+    lastTtsPlaybackSource = 'speech-synthesis';
     runBrowserFallbackAsLastResort();
   };
 

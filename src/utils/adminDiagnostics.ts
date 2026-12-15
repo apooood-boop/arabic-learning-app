@@ -64,6 +64,8 @@ export interface AdminHealthSnapshot {
   apiKeyConfigured: boolean;
   apiKeyMasked: string;
   apiKeyFormat: 'Server-Side (GEMINI_API_KEY)' | 'Missing';
+  geminiKeySource?: string;
+  serverRuntime?: string;
   geminiStatusSummary: string;
   geminiText: GeminiTextDiagnosticsSnapshot;
   audio: AudioDiagnosticsSnapshot;
@@ -140,6 +142,8 @@ function runGeminiAndKeyCheck(): {
 
 async function probeGeminiEndpointMetadata(): Promise<{
   configured: boolean;
+  source: string;
+  runtime?: string;
   summary: string;
 }> {
   const controller = new AbortController();
@@ -150,9 +154,15 @@ async function probeGeminiEndpointMetadata(): Promise<{
   try {
     const serverStatus = await fetchServerGeminiStatus(controller.signal);
     if (!serverStatus.configured) {
+      const summary =
+        serverStatus.runtime === 'cloudflare-worker'
+          ? 'Missing GEMINI_API_KEY on Cloudflare Worker — add GEMINI_API_KEY under Workers & Pages > Settings > Variables & Secrets'
+          : `Server key missing (${serverStatus.source}) — set GEMINI_API_KEY in Settings > Secrets`;
       return {
         configured: false,
-        summary: `Server key missing (${serverStatus.source}) — set GEMINI_API_KEY in Settings > Secrets`,
+        source: serverStatus.source,
+        runtime: serverStatus.runtime,
+        summary,
       };
     }
 
@@ -160,22 +170,44 @@ async function probeGeminiEndpointMetadata(): Promise<{
     if (ping.ok) {
       return {
         configured: true,
+        source: ping.source || serverStatus.source,
+        runtime: ping.runtime || serverStatus.runtime,
         summary: `Server AI reachable (HTTP ${ping.status} · ${ping.modelUsed || 'gemini-4-hydrogen'})`,
       };
     }
     if (ping.status === 429) {
-      return { configured: true, summary: 'Server AI rate-limited (HTTP 429)' };
+      return {
+        configured: true,
+        source: ping.source || serverStatus.source,
+        runtime: ping.runtime || serverStatus.runtime,
+        summary: 'Server AI rate-limited (HTTP 429)',
+      };
     }
     if (ping.status === 401 || ping.status === 403) {
-      return { configured: true, summary: `Server AI auth rejected (HTTP ${ping.status})` };
-    }
-    return { configured: true, summary: ping.message || `Server AI responded HTTP ${ping.status}` };
-  } catch (err) {
-    if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
-      return { configured: true, summary: 'Server AI connectivity probe timed out' };
+      return {
+        configured: true,
+        source: ping.source || serverStatus.source,
+        runtime: ping.runtime || serverStatus.runtime,
+        summary: `Server AI auth rejected (HTTP ${ping.status})`,
+      };
     }
     return {
       configured: true,
+      source: ping.source || serverStatus.source,
+      runtime: ping.runtime || serverStatus.runtime,
+      summary: ping.message || `Server AI responded HTTP ${ping.status}`,
+    };
+  } catch (err) {
+    if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
+      return {
+        configured: true,
+        source: 'Timeout',
+        summary: 'Server AI connectivity probe timed out',
+      };
+    }
+    return {
+      configured: true,
+      source: 'Unavailable',
       summary: err instanceof Error ? `Network check: ${err.message}` : 'Network check failed',
     };
   } finally {
@@ -492,7 +524,9 @@ export async function runFullAdminReScan(
             ...base,
             apiKeyConfigured: probe.configured,
             apiKeyFormat: (probe.configured ? 'Server-Side (GEMINI_API_KEY)' : 'Missing') as AdminHealthSnapshot['apiKeyFormat'],
-            apiKeyMasked: probe.configured ? 'Managed server-side (GEMINI_API_KEY)' : 'Missing GEMINI_API_KEY on server',
+            apiKeyMasked: probe.configured ? probe.source : 'Missing GEMINI_API_KEY on server',
+            geminiKeySource: probe.source,
+            serverRuntime: probe.runtime,
             geminiStatusSummary: probe.summary,
           };
         } catch (err) {
@@ -588,6 +622,8 @@ export async function runFullAdminReScan(
     apiKeyConfigured: geminiRes.apiKeyConfigured,
     apiKeyMasked: geminiRes.apiKeyMasked,
     apiKeyFormat: geminiRes.apiKeyFormat,
+    geminiKeySource: (geminiRes as { geminiKeySource?: string }).geminiKeySource,
+    serverRuntime: (geminiRes as { serverRuntime?: string }).serverRuntime,
     geminiStatusSummary: geminiRes.geminiStatusSummary,
     geminiText: geminiRes.geminiText,
     audio: audioPathRes.audio,
@@ -949,10 +985,24 @@ export async function testAudioPlaybackTool(
       onStart: () => {
         window.clearTimeout(watchdog);
         const afterSnap = getAudioDiagnosticsSnapshot();
+        const src = afterSnap.lastTtsPlaybackSource;
+        const isNeural = src === 'gemini-wav' || src === 'cache-wav';
+        const sourceLabel =
+          src === 'gemini-wav'
+            ? `Gemini Neural WAV (${afterSnap.lastTtsModel || 'gemini-3.8-flash-lite-tts'})`
+            : src === 'cache-wav'
+              ? 'Cached Neural WAV'
+              : src === 'server-fallback'
+                ? `Fallback MP3 (Reason: ${afterSnap.lastTtsFallbackReason || 'Gemini unavailable'})`
+                : src === 'public-web'
+                  ? `Public Web TTS Fallback (Reason: ${afterSnap.lastTtsFallbackReason || 'Server TTS skipped'})`
+                  : src === 'speech-synthesis'
+                    ? 'Browser SpeechSynthesis Fallback'
+                    : 'Audio stream';
         finish(
           true,
-          `Audio playback started for "${text}"`,
-          `Browser ar-* voices: ${afterSnap.arabicVoices.length} | Cached clips (mem/disk): ${afterSnap.memoryCachedClips}/${afterSnap.persistentCachedClips}`
+          `Audio playback started for "${text}" via ${isNeural ? 'Gemini Neural Voice' : sourceLabel}`,
+          `Engine: ${sourceLabel} | Browser ar-* voices: ${afterSnap.arabicVoices.length} | Cached clips (mem/disk): ${afterSnap.memoryCachedClips}/${afterSnap.persistentCachedClips}`
         );
       },
       onError: (msg) => {

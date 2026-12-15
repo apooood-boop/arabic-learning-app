@@ -1,6 +1,7 @@
 export interface ServerGeminiStatus {
   configured: boolean;
   source: string;
+  runtime?: string;
 }
 
 export interface ServerGeminiPingResult {
@@ -9,6 +10,7 @@ export interface ServerGeminiPingResult {
   status: number;
   modelUsed?: string;
   source: string;
+  runtime?: string;
   message: string;
 }
 
@@ -20,12 +22,17 @@ export async function fetchServerGeminiStatus(
     if (!res.ok) {
       return { configured: false, source: `Server returned HTTP ${res.status}` };
     }
-    const data = (await res.json()) as { configured?: boolean; source?: string };
+    const data = (await res.json()) as {
+      configured?: boolean;
+      source?: string;
+      runtime?: string;
+    };
     return {
       configured: Boolean(data?.configured),
       source:
         data?.source ||
         (data?.configured ? 'Server Environment (GEMINI_API_KEY)' : 'None'),
+      runtime: typeof data?.runtime === 'string' ? data.runtime : undefined,
     };
   } catch {
     return { configured: false, source: 'Unavailable' };
@@ -54,6 +61,7 @@ export async function pingServerGeminiHealth(
           typeof parsed.source === 'string'
             ? parsed.source
             : 'Server Environment (GEMINI_API_KEY)',
+        runtime: typeof parsed.runtime === 'string' ? parsed.runtime : undefined,
         message:
           typeof parsed.message === 'string'
             ? parsed.message
