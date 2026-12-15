@@ -380,7 +380,8 @@ function getLevelExampleInstruction(level: ProficiencyLevel): string {
 }
 
 const handleWordAnalyze = async (req: any, res: any) => {
-  const sourceObj = req.method === 'GET' ? req.query : req.body;
+  const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
+  const sourceObj = req.method === 'GET' ? req.query : { ...req.query, ...bodyObj };
   const { word, contextSentence, level, isPhrase, phraseCategory } = sourceObj as {
     word?: string;
     contextSentence?: string;
@@ -394,11 +395,17 @@ const handleWordAnalyze = async (req: any, res: any) => {
   }
 
   const trimmedWord = word.trim();
-  const trimmedContext = contextSentence?.trim() || trimmedWord;
+  const trimmedContext =
+    typeof contextSentence === 'string' && contextSentence.trim()
+      ? contextSentence.trim()
+      : trimmedWord;
   const targetLevel = normalizeProficiencyLevel(level);
-  const isMultiWordPhrase = Boolean(
-    isPhrase || stripTashkeel(trimmedWord).replace(/\s+/g, ' ').trim().includes(' ')
-  );
+  const parsedIsPhrase =
+    typeof isPhrase === 'string'
+      ? isPhrase.trim().toLowerCase() === 'true' || isPhrase.trim() === '1'
+      : Boolean(isPhrase);
+  const isMultiWordPhrase =
+    parsedIsPhrase || stripTashkeel(trimmedWord).replace(/\s+/g, ' ').trim().includes(' ');
   const cacheKey = `v3::${targetLevel}::${isMultiWordPhrase ? 'phr' : 'w'}::${normalizeArabicWord(trimmedWord)}::${trimmedContext.slice(0, 80)}`;
 
   // 1. Instant server cache hit
@@ -645,6 +652,8 @@ Return strict JSON with:
 
 app.post('/api/word/analyze', handleWordAnalyze);
 app.get('/api/word/analyze', handleWordAnalyze);
+app.post('/api/analyze', handleWordAnalyze);
+app.get('/api/analyze', handleWordAnalyze);
 
 app.post('/api/lesson/phrases', async (req, res) => {
   const { lessonId, textAr, level } = req.body as {
@@ -2036,7 +2045,8 @@ function ensureWavBuffer(rawBuffer: Buffer, mimeType?: string): Buffer {
 }
 
 const handleTtsRequest = async (req: any, res: any) => {
-  const sourceObj = req.method === 'POST' ? req.body : req.query;
+  const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
+  const sourceObj = req.method === 'POST' ? { ...req.query, ...bodyObj } : req.query;
   const rawQuery = typeof sourceObj.q === 'string' ? sourceObj.q : '';
   const mode =
     sourceObj.mode === 'word' || sourceObj.mode === 'example'
@@ -2832,14 +2842,17 @@ function getTodayUtcOrLocalDateKey(): string {
   return `${y}-${m}-${d}`;
 }
 
-app.get('/api/gemini/status', (_req, res) => {
+const handleGeminiStatusRequest = (_req: express.Request, res: express.Response) => {
   const apiKey = getConfiguredApiKey();
   return res.json({
     ok: true,
     configured: Boolean(apiKey),
     source: apiKey ? 'Server Environment (GEMINI_API_KEY)' : 'None',
   });
-});
+};
+
+app.get('/api/gemini/status', handleGeminiStatusRequest);
+app.post('/api/gemini/status', handleGeminiStatusRequest);
 
 app.get('/api/curriculum/daily', (req, res) => {
   const dateKey =
@@ -4276,7 +4289,7 @@ Requirements:
   });
 });
 
-app.post('/api/gemini/ping', async (_req, res) => {
+const handleGeminiPingRequest = async (_req: express.Request, res: express.Response) => {
   const apiKey = getConfiguredApiKey();
   if (!apiKey) {
     return res.json({
@@ -4351,7 +4364,10 @@ app.post('/api/gemini/ping', async (_req, res) => {
     source: 'Server Environment (GEMINI_API_KEY)',
     message: lastMessage,
   });
-});
+};
+
+app.post('/api/gemini/ping', handleGeminiPingRequest);
+app.get('/api/gemini/ping', handleGeminiPingRequest);
 
 // Secure Server-Side Gemini Route
 app.post('/api/gemini/generateContent', async (req, res) => {

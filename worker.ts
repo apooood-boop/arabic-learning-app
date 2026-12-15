@@ -10,8 +10,44 @@ import {
   registerSeenTopic,
   selectFallbackSeedsForLevel,
 } from './src/data/dailyCurriculumBank';
-import type { FreeSpeechEvaluation, Lesson, ProficiencyLevel } from './src/types/arabic';
-import { applySmartPartialTashkeel, stripTashkeel } from './src/utils/arabic';
+import {
+  buildResilientWordAnalysis,
+  lookupFallbackWord,
+} from './src/data/fallbackLexicon';
+import {
+  doesPhraseMatchTokensAt,
+  extractCuratedPhrasesFromText,
+  findCuratedPhrase,
+  getPhraseCategoryMeta,
+  normalizeArabicPhraseTokens,
+} from './src/data/arabicPhrases';
+import { generateFallbackLessonQuiz } from './src/data/lessonQuizzes';
+import type {
+  DetectedArabicPhrase,
+  FreeSpeechEvaluation,
+  GeneratedConversation,
+  GeneratedExam,
+  Lesson,
+  LessonQuizQuestion,
+  LessonQuizResponse,
+  PhraseCategory,
+  ProficiencyLevel,
+  SentencePair,
+  WordAnalysis,
+} from './src/types/arabic';
+import {
+  applySmartPartialTashkeel,
+  formatMinimalArabicRoot,
+  getCardPhraseMeta,
+  inferArabicWordType,
+  normalizeArabicWord,
+  normalizeStandaloneVocabWord,
+  parsePastedTranscriptSegments,
+  sanitizeArabicForSpeech,
+  sanitizeArabicTashkeel,
+  stripFinalIrabForSpeech,
+  stripTashkeel,
+} from './src/utils/arabic';
 import { buildFallbackFreeSpeechEvaluation } from './src/utils/freeSpeechFallback';
 
 interface WorkerAssetsBinding {
@@ -33,14 +69,32 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-goog-api-key',
 };
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       ...CORS_HEADERS,
+      ...(extraHeaders || {}),
     },
   });
+}
+
+function methodNotAllowedResponse(method: string, allowed: string[]): Response {
+  const allowHeader = [...allowed, 'OPTIONS'].join(', ');
+  return jsonResponse(
+    {
+      error: {
+        message: `Method ${method} not allowed. Use ${allowed.join(' or ')}.`,
+      },
+    },
+    405,
+    { Allow: allowHeader }
+  );
 }
 
 function getTrimmedKey(raw?: unknown): string {
@@ -61,12 +115,895 @@ function getDateKey(): string {
   return `${y}-${m}-${d}`;
 }
 
+function normalizeProficiencyLevel(raw?: unknown): ProficiencyLevel {
+  if (raw === 'beginner' || raw === 'intermediate' || raw === 'advanced') {
+    return raw;
+  }
+  return 'intermediate';
+}
+
+function buildGeminiAuthHeaders(apiKey: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiKey.startsWith('ya29.')) {
+    headers['Authorization'] = `Bearer ${apiKey}`;
+  } else {
+    headers['x-goog-api-key'] = apiKey;
+  }
+  return headers;
+}
+
+function cleanModelJsonString(raw: string): string {
+  const trimmed = raw.trim();
+  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const unfenced = (fencedMatch ? fencedMatch[1] : trimmed)
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  if (!unfenced.startsWith('{') && !unfenced.startsWith('[')) {
+    const firstBrace = unfenced.indexOf('{');
+    const lastBrace = unfenced.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return unfenced.slice(firstBrace, lastBrace + 1).trim();
+    }
+    const firstBracket = unfenced.indexOf('[');
+    const lastBracket = unfenced.lastIndexOf(']');
+    if (firstBracket !== -1 && lastBracket > firstBracket) {
+      return unfenced.slice(firstBracket, lastBracket + 1).trim();
+    }
+  }
+  return unfenced;
+}
+
+function parseModelJsonSafe<T>(raw: string): T | null {
+  const cleaned = cleanModelJsonString(raw || '');
+  if (!cleaned) return null;
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeExtractedArabicOnlyText(rawText: string): string {
+  const stripped = rawText
+    .replace(/```(?:json|text|markdown)?/gi, '')
+    .replace(/```/g, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/^[-*•]\s+/gm, '')
+    .replace(/\u200B|\u200E|\u200F/g, '')
+    .trim();
+  if (!stripped) return '';
+
+  return stripped
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => Boolean(line) && /[\u0600-\u06FF]/.test(line))
+    .map((line) => line.replace(/^[A-Za-z0-9\s._\-–—:|]+(?=\s*[\u0600-\u06FF])/, '').trim())
+    .filter((line) => /[\u0600-\u06FF]/.test(line))
+    .join('\n')
+    .trim();
+}
+
+function normalizeExampleDedupKey(arabic: string): string {
+  return stripTashkeel(arabic)
+    .replace(/[.,،؛:؟!«»"'()[\]\-—]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getLevelExampleInstruction(level: ProficiencyLevel): string {
+  if (level === 'beginner') {
+    return `LEARNER LEVEL: Beginner (المبتدئ)
+- EVERY example sentence MUST be short and simple (4–8 Arabic words max).
+- Use ONLY high-frequency everyday words (home, family, food, school, morning routine) and straightforward grammar (simple nominal or SVO/VSO clauses).
+- Avoid complex subordinate clauses, passive voice, or rare idioms.`;
+  }
+  if (level === 'advanced') {
+    return `LEARNER LEVEL: Advanced (المتقدم)
+- EVERY example sentence MUST be rich, idiomatic, or nuanced (11–18 Arabic words).
+- Use sophisticated vocabulary, natural literary/media phrasing, cohesive connectors, or authentic Arabic idioms suitable for educated native discourse.`;
+  }
+  return `LEARNER LEVEL: Intermediate (المتوسط)
+- EVERY example sentence MUST be natural and moderately detailed (8–14 Arabic words).
+- Use practical real-world vocabulary (work, study, travel, culture, conversations) and clear connected clause structure.`;
+}
+
+async function parseRequestSourceObj(
+  request: Request,
+  url: URL
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
+  const queryObj: Record<string, unknown> = {};
+  url.searchParams.forEach((value, key) => {
+    queryObj[key] = value;
+  });
+
+  if (request.method === 'GET' || request.method === 'HEAD') {
+    return { ok: true, data: queryObj };
+  }
+
+  const rawText = await request.text().catch(() => '');
+  if (!rawText.trim()) {
+    return { ok: true, data: queryObj };
+  }
+
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { ok: true, data: { ...queryObj, ...(parsed as Record<string, unknown>) } };
+    }
+    return { ok: false, error: 'Request JSON body must be an object.' };
+  } catch {
+    return { ok: false, error: 'Invalid JSON request body.' };
+  }
+}
+
 const WORKER_TEXT_MODEL_FALLBACK_ORDER = [
   'gemini-4-hydrogen',
   'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
 ];
+
+const workerWordCache = new Map<string, WordAnalysis>();
+const workerLessonPhrasesCache = new Map<string, DetectedArabicPhrase[]>();
+const workerTtsCache = new Map<string, { bytes: Uint8Array; contentType: string }>();
+const workerTtsFallbackCache = new Map<
+  string,
+  { bytes: Uint8Array; contentType: string; expiresAt: number }
+>();
+let workerGeminiTtsCooldownUntil = 0;
+
+function setWorkerWordCache(key: string, value: WordAnalysis): void {
+  if (workerWordCache.size >= 400) {
+    const oldest = workerWordCache.keys().next().value;
+    if (oldest) workerWordCache.delete(oldest);
+  }
+  workerWordCache.set(key, value);
+}
+
+function setWorkerTtsCache(
+  key: string,
+  entry: { bytes: Uint8Array; contentType: string }
+): void {
+  if (workerTtsCache.size >= 250) {
+    const oldest = workerTtsCache.keys().next().value;
+    if (oldest) workerTtsCache.delete(oldest);
+  }
+  workerTtsCache.set(key, entry);
+}
+
+function setWorkerTtsFallbackCache(
+  key: string,
+  entry: { bytes: Uint8Array; contentType: string }
+): void {
+  if (workerTtsFallbackCache.size >= 100) {
+    const oldest = workerTtsFallbackCache.keys().next().value;
+    if (oldest) workerTtsFallbackCache.delete(oldest);
+  }
+  workerTtsFallbackCache.set(key, {
+    ...entry,
+    expiresAt: Date.now() + 90_000,
+  });
+}
+
+function isGeminiQuotaError(message: string): boolean {
+  return /429|RESOURCE_EXHAUSTED|quota|rate[- ]?limit/i.test(message);
+}
+
+function extractQuotaCooldownMs(message: string): number {
+  const secMatch = message.match(/"retryDelay"\s*:\s*"(\d+)s"/i);
+  if (secMatch?.[1]) {
+    const secs = Number(secMatch[1]);
+    if (Number.isFinite(secs) && secs > 0) {
+      return Math.min(15 * 60 * 1000, Math.max(30 * 1000, secs * 1000));
+    }
+  }
+  return 5 * 60 * 1000;
+}
+
+function splitTextForTts(text: string, maxChunkLen = 175): string[] {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+  if (normalized.length <= maxChunkLen) return [normalized];
+
+  const chunks: string[] = [];
+  const words = normalized.split(' ');
+  let current = '';
+
+  for (const word of words) {
+    if ((current ? `${current} ${word}` : word).length <= maxChunkLen) {
+      current = current ? `${current} ${word}` : word;
+    } else {
+      if (current) chunks.push(current);
+      if (word.length > maxChunkLen) {
+        chunks.push(word.slice(0, maxChunkLen));
+        current = '';
+      } else {
+        current = word;
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.slice(0, 6);
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function concatUint8Arrays(chunks: Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+function ensureWavBytes(rawBytes: Uint8Array, mimeType?: string): Uint8Array {
+  if (
+    rawBytes.byteLength >= 4 &&
+    rawBytes[0] === 0x52 &&
+    rawBytes[1] === 0x49 &&
+    rawBytes[2] === 0x46 &&
+    rawBytes[3] === 0x46
+  ) {
+    return rawBytes;
+  }
+
+  const rateMatch = mimeType?.match(/rate=(\d+)/i);
+  const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+
+  const header = new Uint8Array(44);
+  const view = new DataView(header.buffer);
+  header[0] = 0x52; // R
+  header[1] = 0x49; // I
+  header[2] = 0x46; // F
+  header[3] = 0x46; // F
+  view.setUint32(4, 36 + rawBytes.byteLength, true);
+  header[8] = 0x57; // W
+  header[9] = 0x41; // A
+  header[10] = 0x56; // V
+  header[11] = 0x45; // E
+  header[12] = 0x66; // f
+  header[13] = 0x6d; // m
+  header[14] = 0x74; // t
+  header[15] = 0x20; // space
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  header[36] = 0x64; // d
+  header[37] = 0x61; // a
+  header[38] = 0x74; // t
+  header[39] = 0x61; // a
+  view.setUint32(40, rawBytes.byteLength, true);
+
+  return concatUint8Arrays([header, rawBytes]);
+}
+
+function audioBytesResponse(
+  bytes: Uint8Array,
+  contentType: string,
+  ttsSource: 'gemini' | 'fallback',
+  cacheControl: string
+): Response {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return new Response(copy.buffer, {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'X-Qalam-Tts-Source': ttsSource,
+      'Cache-Control': cacheControl,
+      ...CORS_HEADERS,
+    },
+  });
+}
+
+async function runWorkerGeminiTextJson<T>(params: {
+  apiKey: string;
+  prompt: string;
+  systemInstruction?: string;
+  preferredModels?: string[];
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+}): Promise<{
+  data: T | null;
+  modelUsed?: string;
+  quotaExceeded?: boolean;
+  errorStatus?: number;
+  errorMessage?: string;
+}> {
+  const modelsToTry = params.preferredModels?.length
+    ? params.preferredModels
+    : WORKER_TEXT_MODEL_FALLBACK_ORDER;
+  const headers = buildGeminiAuthHeaders(params.apiKey);
+  const timeoutMs = params.timeoutMs ?? 12000;
+
+  let lastStatus = 502;
+  let lastMessage = 'Gemini API request failed.';
+
+  for (const modelName of modelsToTry) {
+    const generationConfig: Record<string, unknown> = {
+      maxOutputTokens: params.maxOutputTokens ?? 4096,
+      responseMimeType: 'application/json',
+    };
+    if (modelName.startsWith('gemini-4')) {
+      generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
+    } else if (modelName.startsWith('gemini-3')) {
+      generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+    }
+
+    const payload: Record<string, unknown> = {
+      contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
+      generationConfig,
+    };
+    if (params.systemInstruction) {
+      payload.systemInstruction = {
+        parts: [{ text: params.systemInstruction }],
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const upstream = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+        {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify(payload),
+        }
+      );
+      const rawText = await upstream.text().catch(() => '');
+      if (!upstream.ok) {
+        lastStatus = upstream.status;
+        lastMessage = rawText || `HTTP ${upstream.status}`;
+        if (upstream.status === 429) {
+          return {
+            data: null,
+            quotaExceeded: true,
+            errorStatus: 429,
+            errorMessage: lastMessage,
+          };
+        }
+        if (upstream.status === 401 || upstream.status === 403) {
+          return {
+            data: null,
+            errorStatus: upstream.status,
+            errorMessage: lastMessage,
+          };
+        }
+        continue;
+      }
+
+      const outer = JSON.parse(rawText) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const innerText = outer?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const parsed = parseModelJsonSafe<T>(innerText);
+      if (parsed !== null) {
+        return { data: parsed, modelUsed: modelName };
+      }
+      lastMessage = 'Empty or unparseable JSON response from Gemini API.';
+    } catch (err) {
+      lastMessage = err instanceof Error ? err.message : String(err);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    data: null,
+    errorStatus: lastStatus,
+    errorMessage: lastMessage,
+  };
+}
+
+async function handleWorkerTtsRequest(
+  request: Request,
+  url: URL,
+  env: WorkerEnv
+): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'POST') {
+    return methodNotAllowedResponse(request.method, ['GET', 'POST']);
+  }
+
+  const parsedSource = await parseRequestSourceObj(request, url);
+  if (!parsedSource.ok) {
+    return jsonResponse({ error: parsedSource.error }, 400);
+  }
+  const sourceObj = parsedSource.data;
+
+  const rawQuery = typeof sourceObj.q === 'string' ? sourceObj.q : '';
+  const mode =
+    sourceObj.mode === 'word' || sourceObj.mode === 'example'
+      ? sourceObj.mode
+      : 'sentence';
+  const styleHint =
+    typeof sourceObj.style === 'string' && sourceObj.style.trim()
+      ? sourceObj.style.trim().slice(0, 220)
+      : mode === 'word'
+        ? 'Natural, warm, crystal-clear native Modern Standard Arabic pronunciation at normal tempo, articulating every harakah accurately in pausal form without trailing case-ending vowels'
+        : 'Natural, fluent, warm native Modern Standard Arabic reading at normal conversational tempo, articulating harakat accurately without artificial pauses';
+
+  const cleanText =
+    mode === 'word'
+      ? stripFinalIrabForSpeech(rawQuery).slice(0, 220)
+      : sanitizeArabicForSpeech(rawQuery).slice(0, 900);
+
+  if (!cleanText) {
+    return jsonResponse({ error: 'Arabic text is required for TTS.' }, 400);
+  }
+
+  const cacheKey = `gemini::v2::${mode}::${cleanText}`;
+  const cachedAudio = workerTtsCache.get(cacheKey);
+  if (cachedAudio) {
+    return audioBytesResponse(
+      cachedAudio.bytes,
+      cachedAudio.contentType,
+      'gemini',
+      'public, max-age=86400'
+    );
+  }
+
+  const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+  const canAttemptGeminiTts =
+    Boolean(apiKey) && Date.now() >= workerGeminiTtsCooldownUntil && cleanText.length <= 900;
+
+  if (canAttemptGeminiTts && apiKey) {
+    const geminiTimeoutMs =
+      mode === 'word' ? 8500 : cleanText.length > 420 ? 15000 : 12000;
+    const headers = buildGeminiAuthHeaders(apiKey);
+
+    const attempts: Array<{ model: string; useSpeechMetadata: boolean }> = [
+      { model: 'gemini-3.8-flash-lite-tts', useSpeechMetadata: true },
+      { model: 'gemini-3.8-flash-lite-tts', useSpeechMetadata: false },
+      { model: 'gemini-3.8-flash-tts', useSpeechMetadata: false },
+    ];
+
+    for (const attempt of attempts) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), geminiTimeoutMs);
+      try {
+        const partPayload = attempt.useSpeechMetadata
+          ? {
+              text: cleanText,
+              speechMetadata: {
+                style: styleHint,
+              },
+            }
+          : {
+              text:
+                mode === 'word'
+                  ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form (سكون الوقف): ${cleanText}`
+                  : `Read this Arabic text naturally and fluently at normal conversational native Arabic pace, respecting every diacritic: ${cleanText}`,
+            };
+
+        const upstream = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(attempt.model)}:generateContent`,
+          {
+            method: 'POST',
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [partPayload] }],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: 'Kore' },
+                  },
+                },
+              },
+            }),
+          }
+        );
+
+        const text = await upstream.text().catch(() => '');
+        if (!upstream.ok) {
+          if (
+            upstream.status === 401 ||
+            upstream.status === 403 ||
+            /UNAUTHENTICATED|API_KEY_SERVICE_BLOCKED|API keys are not supported/i.test(text)
+          ) {
+            workerGeminiTtsCooldownUntil = Date.now() + 10 * 60 * 1000;
+            break;
+          }
+          if (upstream.status === 429 || isGeminiQuotaError(text)) {
+            workerGeminiTtsCooldownUntil = Date.now() + extractQuotaCooldownMs(text);
+            break;
+          }
+          continue;
+        }
+
+        const outer = JSON.parse(text) as {
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{
+                inlineData?: { data?: string; mimeType?: string };
+              }>;
+            };
+          }>;
+        };
+        const inlineAudio = outer?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        const base64Audio = inlineAudio?.data;
+        if (base64Audio) {
+          const rawBytes = base64ToUint8Array(base64Audio);
+          const wavBytes = ensureWavBytes(rawBytes, inlineAudio?.mimeType);
+          if (wavBytes.byteLength > 44) {
+            setWorkerTtsCache(cacheKey, { bytes: wavBytes, contentType: 'audio/wav' });
+            return audioBytesResponse(
+              wavBytes,
+              'audio/wav',
+              'gemini',
+              'public, max-age=86400'
+            );
+          }
+        }
+      } catch {
+        // Try next Gemini TTS model or fallback stream
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  const cachedFallback = workerTtsFallbackCache.get(cacheKey);
+  if (cachedFallback && cachedFallback.expiresAt > Date.now()) {
+    return audioBytesResponse(
+      cachedFallback.bytes,
+      cachedFallback.contentType,
+      'fallback',
+      'no-store'
+    );
+  }
+
+  try {
+    const chunks = splitTextForTts(cleanText);
+    const buffers: Uint8Array[] = [];
+
+    for (const chunk of chunks) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(chunk)}&tl=ar&client=tw-ob`;
+        const upstream = await fetch(ttsUrl, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          },
+        });
+        if (!upstream.ok) {
+          throw new Error(`TTS upstream error: ${upstream.status}`);
+        }
+        const buf = await upstream.arrayBuffer();
+        buffers.push(new Uint8Array(buf));
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const merged = concatUint8Arrays(buffers);
+    if (merged.byteLength === 0) {
+      throw new Error('Empty TTS audio response.');
+    }
+
+    setWorkerTtsFallbackCache(cacheKey, { bytes: merged, contentType: 'audio/mpeg' });
+    return audioBytesResponse(merged, 'audio/mpeg', 'fallback', 'no-store');
+  } catch {
+    return jsonResponse(
+      { error: 'Arabic TTS audio stream is currently unavailable.' },
+      502
+    );
+  }
+}
+
+async function handleWorkerWordAnalyze(
+  request: Request,
+  url: URL,
+  env: WorkerEnv
+): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'POST') {
+    return methodNotAllowedResponse(request.method, ['GET', 'POST']);
+  }
+
+  const parsedSource = await parseRequestSourceObj(request, url);
+  if (!parsedSource.ok) {
+    return jsonResponse({ error: parsedSource.error }, 400);
+  }
+  const sourceObj = parsedSource.data;
+
+  const rawWord = sourceObj.word;
+  if (!rawWord || typeof rawWord !== 'string' || !rawWord.trim()) {
+    return jsonResponse({ error: 'An Arabic word is required.' }, 400);
+  }
+
+  const trimmedWord = rawWord.trim();
+  const rawContext = sourceObj.contextSentence;
+  const trimmedContext =
+    typeof rawContext === 'string' && rawContext.trim() ? rawContext.trim() : trimmedWord;
+  const targetLevel = normalizeProficiencyLevel(sourceObj.level);
+  const rawIsPhrase = sourceObj.isPhrase;
+  const parsedIsPhrase =
+    typeof rawIsPhrase === 'string'
+      ? rawIsPhrase.trim().toLowerCase() === 'true' || rawIsPhrase.trim() === '1'
+      : Boolean(rawIsPhrase);
+  const isMultiWordPhrase =
+    parsedIsPhrase || stripTashkeel(trimmedWord).replace(/\s+/g, ' ').trim().includes(' ');
+  const phraseCategory =
+    typeof sourceObj.phraseCategory === 'string'
+      ? (sourceObj.phraseCategory as PhraseCategory)
+      : undefined;
+
+  const cacheKey = `v3::${targetLevel}::${isMultiWordPhrase ? 'phr' : 'w'}::${normalizeArabicWord(trimmedWord)}::${trimmedContext.slice(0, 80)}`;
+  const cached = workerWordCache.get(cacheKey);
+  if (cached) {
+    return jsonResponse({ ...cached, source: 'cache' });
+  }
+
+  const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+  if (!apiKey) {
+    const fallback = buildResilientWordAnalysis(
+      trimmedWord,
+      trimmedContext,
+      'Using built-in Arabic analysis mode for instant translation.',
+      targetLevel
+    );
+    setWorkerWordCache(cacheKey, fallback);
+    return jsonResponse(fallback);
+  }
+
+  try {
+    const includeSimpleArabicMeaning =
+      targetLevel === 'intermediate' || targetLevel === 'advanced';
+    const curatedSeed = isMultiWordPhrase ? findCuratedPhrase(trimmedWord) : null;
+    const targetPhraseHint = curatedSeed ? curatedSeed.category : phraseCategory;
+
+    const prompt = isMultiWordPhrase
+      ? `Analyze this Arabic multi-word expression, idiom, collocation, or discourse connector as ONE single cohesive unit for a ${targetLevel} learner.
+Expression: "${trimmedWord}"
+Context sentence: "${trimmedContext}"
+${targetPhraseHint ? `Expected category hint: ${targetPhraseHint}` : ''}
+
+${getLevelExampleInstruction(targetLevel)}
+
+Return strict JSON with keys:
+- wordWithTashkeel: FULL multi-word Arabic expression kept intact as one unit with Smart Partial Tashkeel.
+- vocalizedWord: FULL Arabic expression with complete internal harakat in pausal form.
+- partOfSpeech: ONE of "Idiom", "Connector", or "Phrase".
+- wordType: ONE of "تعبير اصطلاحي", "أداة ربط", or "تركيب شائع".
+- root: "".
+- transliteration: Latin phonetic transliteration.${
+          includeSimpleArabicMeaning
+            ? '\n- simpleArabicMeaning: short natural Arabic explanation (4–10 simple Arabic words).'
+            : ''
+        }
+- englishMeaning: accurate contextual English meaning of the expression as a whole unit.
+- examples: array of 2 objects ({ arabic, english, contextLabel }) calibrated to ${targetLevel}.`
+      : `Analyze this Arabic word for a ${targetLevel} learner.
+Word: "${trimmedWord}"
+Context sentence: "${trimmedContext}"
+
+${getLevelExampleInstruction(targetLevel)}
+
+Return strict JSON with keys:
+- wordWithTashkeel: Arabic word with Smart Partial Tashkeel (vowelize final letter, Shaddah, critical Sukun).
+- vocalizedWord: exact same Arabic word with COMPLETE internal harakat for audio pronunciation in PAUSAL form WITHOUT trailing case vowels or tanween on final letter.
+- partOfSpeech: concise English POS (e.g. "Noun", "Verb (Present)", "Adjective", "Preposition").
+- wordType: ONE of "اسم", "فعل", "حرف", "ظرف", "صفة", or "ضمير".
+- root: ONLY the 3 or 4 root Arabic letters separated by " - " (e.g. "ك - ت - ب"), or "" if particle/pronoun.
+- transliteration: Latin phonetic transliteration.${
+          includeSimpleArabicMeaning
+            ? '\n- simpleArabicMeaning: very short clear everyday Arabic explanation (3–8 Arabic words).'
+            : ''
+        }
+- englishMeaning: accurate English meaning in the given context.
+- examples: array of 2 objects ({ arabic, english, contextLabel }) using Smart Partial Tashkeel.`;
+
+    const sdkResult = await runWorkerGeminiTextJson<
+      Partial<Omit<WordAnalysis, 'word' | 'source'>> & {
+        meaning?: string;
+        translation?: string;
+        english?: string;
+        pos?: string;
+      }
+    >({
+      apiKey,
+      prompt,
+      systemInstruction:
+        'You are a native-speaking Arabic linguist and curriculum designer. Return strictly valid compact JSON matching the requested schema.',
+      preferredModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite'],
+      timeoutMs: 9000,
+    });
+
+    const parsed = sdkResult.data;
+    if (!parsed) {
+      throw new Error(sdkResult.errorMessage || 'Empty response returned from Gemini API.');
+    }
+
+    const rawMeaning = (
+      parsed.englishMeaning ||
+      parsed.translation ||
+      parsed.meaning ||
+      parsed.english ||
+      ''
+    ).trim();
+    if (!rawMeaning || !Array.isArray(parsed.examples) || parsed.examples.length < 1) {
+      throw new Error('Incomplete example sentences returned from Gemini API.');
+    }
+
+    const resolvedPartOfSpeechBase =
+      (parsed.partOfSpeech || parsed.pos || '').trim() || 'Word';
+    const resolvedWordType = inferArabicWordType(parsed.wordType || resolvedPartOfSpeechBase);
+    const standaloneWordAr = normalizeStandaloneVocabWord(
+      parsed.wordWithTashkeel || trimmedWord,
+      {
+        wordType: resolvedWordType,
+        partOfSpeech: resolvedPartOfSpeechBase,
+      }
+    );
+    const finalDisplayWord = applySmartPartialTashkeel(
+      standaloneWordAr || parsed.wordWithTashkeel || trimmedWord
+    );
+    const phraseMeta = getCardPhraseMeta({
+      word: trimmedWord,
+      wordWithTashkeel: finalDisplayWord,
+      wordType: resolvedWordType,
+      partOfSpeech: resolvedPartOfSpeechBase,
+      isPhrase: isMultiWordPhrase,
+      phraseCategory: targetPhraseHint,
+    });
+    const resolvedPartOfSpeech =
+      phraseMeta.isPhrase && !/idiom|connector|phrase/i.test(resolvedPartOfSpeechBase)
+        ? phraseMeta.labelEn
+        : resolvedPartOfSpeechBase;
+    const cleanSimpleArabicMeaning =
+      includeSimpleArabicMeaning &&
+      typeof parsed.simpleArabicMeaning === 'string' &&
+      /[\u0621-\u064A]/.test(parsed.simpleArabicMeaning)
+        ? applySmartPartialTashkeel(parsed.simpleArabicMeaning.trim())
+        : undefined;
+
+    const result: WordAnalysis = {
+      word: stripTashkeel(finalDisplayWord),
+      wordWithTashkeel: finalDisplayWord,
+      vocalizedWord: stripFinalIrabForSpeech(parsed.vocalizedWord || finalDisplayWord, {
+        wordType: phraseMeta.isPhrase ? phraseMeta.labelAr : resolvedWordType,
+        partOfSpeech: resolvedPartOfSpeech,
+      }),
+      partOfSpeech: resolvedPartOfSpeech,
+      wordType: phraseMeta.isPhrase ? phraseMeta.labelAr : resolvedWordType,
+      root: phraseMeta.isPhrase ? '' : formatMinimalArabicRoot(parsed.root),
+      transliteration: (parsed.transliteration || '').trim(),
+      ...(cleanSimpleArabicMeaning ? { simpleArabicMeaning: cleanSimpleArabicMeaning } : {}),
+      englishMeaning: rawMeaning,
+      examples: parsed.examples
+        .filter((ex) => Boolean(ex?.arabic?.trim() && ex?.english?.trim()))
+        .slice(0, 3)
+        .map((ex) => ({
+          arabic: applySmartPartialTashkeel(ex.arabic.trim()),
+          english: ex.english.trim(),
+          contextLabel: ex.contextLabel?.trim(),
+        })),
+      level: targetLevel,
+      source: 'gemini',
+      ...(phraseMeta.isPhrase
+        ? { isPhrase: true, phraseCategory: phraseMeta.category }
+        : {}),
+    };
+
+    setWorkerWordCache(cacheKey, result);
+    return jsonResponse(result);
+  } catch {
+    const fallback = buildResilientWordAnalysis(
+      trimmedWord,
+      trimmedContext,
+      'Gemini translation request failed. Using built-in Arabic analysis.',
+      targetLevel
+    );
+    setWorkerWordCache(cacheKey, fallback);
+    return jsonResponse(fallback);
+  }
+}
+
+async function handleWorkerGeminiPing(env: WorkerEnv): Promise<Response> {
+  const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+  if (!apiKey) {
+    return jsonResponse({
+      ok: false,
+      configured: false,
+      status: 500,
+      source: 'None',
+      message: 'Worker GEMINI_API_KEY is not configured.',
+    });
+  }
+
+  const headers = buildGeminiAuthHeaders(apiKey);
+  let lastStatus = 502;
+  let lastMessage = 'Unable to reach Gemini AI service.';
+
+  for (const modelName of WORKER_TEXT_MODEL_FALLBACK_ORDER) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const generationConfig: Record<string, unknown> = { maxOutputTokens: 8 };
+      if (modelName.startsWith('gemini-4')) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
+      } else if (modelName.startsWith('gemini-3')) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+      }
+
+      const upstream = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+        {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+            generationConfig,
+          }),
+        }
+      );
+      const rawText = await upstream.text().catch(() => '');
+      if (upstream.ok) {
+        return jsonResponse({
+          ok: true,
+          configured: true,
+          status: 200,
+          modelUsed: modelName,
+          source: 'Server Environment (GEMINI_API_KEY)',
+          message: 'Server AI connectivity verified.',
+        });
+      }
+      lastStatus = upstream.status;
+      lastMessage = rawText || `HTTP ${upstream.status}`;
+      if (upstream.status === 404 || upstream.status === 503) {
+        continue;
+      }
+      return jsonResponse({
+        ok: false,
+        configured: true,
+        status: upstream.status,
+        modelUsed: modelName,
+        source: 'Server Environment (GEMINI_API_KEY)',
+        message: lastMessage.slice(0, 300),
+      });
+    } catch (err) {
+      lastMessage = err instanceof Error ? err.message : String(err);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return jsonResponse({
+    ok: false,
+    configured: true,
+    status: lastStatus,
+    source: 'Server Environment (GEMINI_API_KEY)',
+    message: lastMessage.slice(0, 300),
+  });
+}
 
 async function generateDailyCurriculumDraftsOnWorker(params: {
   env: WorkerEnv;
@@ -99,14 +1036,7 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
 
   if (apiKey) {
     const prompt = buildDailyCurriculumPrompt(dateKey, missingCounts, existingTopics);
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (apiKey.startsWith('ya29.')) {
-      headers['Authorization'] = `Bearer ${apiKey}`;
-    } else {
-      headers['x-goog-api-key'] = apiKey;
-    }
+    const headers = buildGeminiAuthHeaders(apiKey);
 
     for (const modelName of WORKER_TEXT_MODEL_FALLBACK_ORDER) {
       const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
@@ -158,14 +1088,9 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
             candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
           };
           const innerText = outer?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-          const cleanedJson = innerText
-            .replace(/^```json\s*/i, '')
-            .replace(/^```\s*/i, '')
-            .replace(/\s*```$/i, '')
-            .trim();
-          const parsed = JSON.parse(cleanedJson) as {
+          const parsed = parseModelJsonSafe<{
             lessons?: Array<Partial<CurriculumLessonSeed>>;
-          };
+          }>(innerText);
 
           if (Array.isArray(parsed?.lessons)) {
             for (const rawItem of parsed.lessons) {
@@ -270,7 +1195,11 @@ async function persistDraftsToSupabaseIfConfigured(
 }
 
 export default {
-  async scheduled(_event: unknown, env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void> {
+  async scheduled(
+    _event: unknown,
+    env: WorkerEnv,
+    ctx: { waitUntil(p: Promise<unknown>): void }
+  ): Promise<void> {
     const dateKey = getDateKey();
     const task = (async () => {
       const result = await generateDailyCurriculumDraftsOnWorker({
@@ -290,6 +1219,8 @@ export default {
 
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
+    const pathname =
+      url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
 
     if (request.method === 'OPTIONS') {
       return new Response(null, {
@@ -298,7 +1229,34 @@ export default {
       });
     }
 
-    if (url.pathname === '/api/curriculum/daily') {
+    if (pathname === '/api/tts') {
+      return handleWorkerTtsRequest(request, url, env);
+    }
+
+    if (pathname === '/api/word/analyze' || pathname === '/api/analyze') {
+      return handleWorkerWordAnalyze(request, url, env);
+    }
+
+    if (pathname === '/api/gemini/status') {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['GET', 'POST']);
+      }
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      return jsonResponse({
+        ok: true,
+        configured: Boolean(apiKey),
+        source: apiKey ? 'Server Environment (GEMINI_API_KEY)' : 'None',
+      });
+    }
+
+    if (pathname === '/api/gemini/ping') {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['GET', 'POST']);
+      }
+      return handleWorkerGeminiPing(env);
+    }
+
+    if (pathname === '/api/curriculum/daily') {
       if (request.method === 'GET') {
         return jsonResponse({
           ok: true,
@@ -309,10 +1267,7 @@ export default {
       }
 
       if (request.method !== 'POST') {
-        return jsonResponse(
-          { error: { message: `Method ${request.method} not allowed. Use POST.` } },
-          405
-        );
+        return methodNotAllowedResponse(request.method, ['GET', 'POST']);
       }
 
       let body: {
@@ -380,12 +1335,9 @@ export default {
       });
     }
 
-    if (url.pathname === '/api/gemini/generateContent') {
+    if (pathname === '/api/gemini/generateContent') {
       if (request.method !== 'POST') {
-        return jsonResponse(
-          { error: { message: `Method ${request.method} not allowed. Use POST.` } },
-          405
-        );
+        return methodNotAllowedResponse(request.method, ['POST']);
       }
 
       let rawBody: Record<string, unknown> = {};
@@ -399,7 +1351,6 @@ export default {
       }
 
       const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
-
       if (!apiKey) {
         return jsonResponse(
           {
@@ -434,16 +1385,7 @@ export default {
           ]
         : [requestedModel];
 
-      const upstreamHeaders: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-
-      if (apiKey.startsWith('ya29.')) {
-        upstreamHeaders['Authorization'] = `Bearer ${apiKey}`;
-      } else {
-        upstreamHeaders['x-goog-api-key'] = apiKey;
-      }
-
+      const upstreamHeaders = buildGeminiAuthHeaders(apiKey);
       let lastStatus = 502;
       let lastText = '';
       let lastContentType = 'application/json; charset=utf-8';
@@ -458,7 +1400,8 @@ export default {
           });
 
           const text = await upstream.text().catch(() => '');
-          const contentType = upstream.headers.get('Content-Type') || 'application/json; charset=utf-8';
+          const contentType =
+            upstream.headers.get('Content-Type') || 'application/json; charset=utf-8';
 
           if (upstream.ok) {
             return new Response(text, {
@@ -518,12 +1461,810 @@ export default {
       }
     }
 
-    if (url.pathname === '/api/speech/transcribe') {
+    if (pathname === '/api/lesson/phrases') {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['GET', 'POST']);
+      }
+      const parsedSource = await parseRequestSourceObj(request, url);
+      if (!parsedSource.ok) {
+        return jsonResponse({ error: parsedSource.error }, 400);
+      }
+      const { lessonId, textAr, level } = parsedSource.data as {
+        lessonId?: string;
+        textAr?: string;
+        level?: string;
+      };
+      if (!textAr || typeof textAr !== 'string' || !textAr.trim()) {
+        return jsonResponse({ error: 'Arabic text is required.' }, 400);
+      }
+
+      const targetLevel = normalizeProficiencyLevel(level);
+      const curated = extractCuratedPhrasesFromText(textAr);
+      const cacheKey = `${lessonId || 'custom'}::${targetLevel}::${normalizeArabicWord(textAr).slice(0, 120)}`;
+      const cached = workerLessonPhrasesCache.get(cacheKey);
+      if (cached) {
+        return jsonResponse({ phrases: cached, source: 'cache' });
+      }
+
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      if (!apiKey) {
+        workerLessonPhrasesCache.set(cacheKey, curated);
+        return jsonResponse({ phrases: curated, source: 'curated' });
+      }
+
+      try {
+        const sentences = textAr
+          .split(/[.؟!؛\n]+/)
+          .map((s) => normalizeArabicPhraseTokens(s))
+          .filter((t) => t.length >= 2);
+
+        const sdkResult = await runWorkerGeminiTextJson<{
+          phrases?: Array<{
+            phraseAr: string;
+            diacritizedAr: string;
+            category: PhraseCategory;
+            meaningEn: string;
+            simpleArabicMeaning?: string;
+            transliteration?: string;
+            exampleAr?: string;
+            exampleEn?: string;
+          }>;
+        }>({
+          apiKey,
+          prompt: `Extract the most valuable multi-word Arabic expressions (2 to 5 consecutive words) that ACTUALLY APPEAR VERBATIM in this ${targetLevel} Arabic passage.\nCategories: "idiom", "connector", "collocation".\nPassage:\n${textAr.slice(0, 2600)}\nReturn JSON { "phrases": [{ "phraseAr", "diacritizedAr", "category", "meaningEn", "simpleArabicMeaning", "transliteration", "exampleAr", "exampleEn" }] }.`,
+          systemInstruction:
+            'You are an Arabic corpus linguist. Extract ONLY exact verbatim 2-5 word Arabic idioms, discourse connectors, and collocations present in the passage.',
+          preferredModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite'],
+          timeoutMs: 8500,
+        });
+
+        const parsed = sdkResult.data ?? { phrases: [] };
+        const merged = new Map<string, DetectedArabicPhrase>();
+        for (const item of curated) {
+          merged.set(item.normalizedKey, item);
+        }
+
+        for (const raw of parsed.phrases || []) {
+          const targetTokens = normalizeArabicPhraseTokens(raw.phraseAr || '');
+          if (targetTokens.length < 2 || targetTokens.length > 6) continue;
+          const occursInText = sentences.some((sentTokens) => {
+            for (let i = 0; i <= sentTokens.length - targetTokens.length; i += 1) {
+              if (doesPhraseMatchTokensAt(sentTokens, i, targetTokens)) return true;
+            }
+            return false;
+          });
+          if (!occursInText) continue;
+
+          const normKey = targetTokens.join(' ');
+          if (merged.has(normKey)) continue;
+          const cat: PhraseCategory =
+            raw.category === 'idiom' || raw.category === 'connector' ? raw.category : 'collocation';
+          const meta = getPhraseCategoryMeta(cat);
+          const diacritized = applySmartPartialTashkeel((raw.diacritizedAr || raw.phraseAr).trim());
+
+          merged.set(normKey, {
+            id: `phrase-${normKey.replace(/\s+/g, '_')}`,
+            phraseAr: stripTashkeel(diacritized),
+            diacritizedAr: diacritized,
+            normalizedKey: normKey,
+            category: cat,
+            categoryLabelAr: meta.labelAr,
+            categoryLabelEn: meta.labelEn,
+            meaningEn: (raw.meaningEn || '').trim(),
+            ...(raw.simpleArabicMeaning?.trim()
+              ? { simpleArabicMeaning: applySmartPartialTashkeel(raw.simpleArabicMeaning.trim()) }
+              : {}),
+            transliteration: raw.transliteration?.trim() || '',
+            ...(raw.exampleAr?.trim()
+              ? { exampleAr: applySmartPartialTashkeel(raw.exampleAr.trim()) }
+              : {}),
+            ...(raw.exampleEn?.trim() ? { exampleEn: raw.exampleEn.trim() } : {}),
+            source: 'gemini',
+          });
+        }
+
+        const result = Array.from(merged.values());
+        if (workerLessonPhrasesCache.size >= 200) {
+          const firstKey = workerLessonPhrasesCache.keys().next().value;
+          if (firstKey) workerLessonPhrasesCache.delete(firstKey);
+        }
+        workerLessonPhrasesCache.set(cacheKey, result);
+        return jsonResponse({ phrases: result, source: 'gemini' });
+      } catch {
+        workerLessonPhrasesCache.set(cacheKey, curated);
+        return jsonResponse({ phrases: curated, source: 'curated' });
+      }
+    }
+
+    if (pathname === '/api/lesson/quiz' || pathname === '/api/lesson-quiz') {
       if (request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['POST']);
+      }
+      const parsedSource = await parseRequestSourceObj(request, url);
+      if (!parsedSource.ok) {
+        return jsonResponse({ error: parsedSource.error }, 400);
+      }
+      const { lessonId, titleEn, level, textAr, attemptNumber, previousQuestions } =
+        parsedSource.data as {
+          lessonId?: string;
+          titleEn?: string;
+          level?: string;
+          textAr?: string;
+          attemptNumber?: number;
+          previousQuestions?: string[];
+        };
+
+      if (!textAr || typeof textAr !== 'string' || !textAr.trim()) {
         return jsonResponse(
-          { error: { message: `Method ${request.method} not allowed. Use POST.` } },
-          405
+          { error: 'Arabic passage text is required to generate a quiz.' },
+          400
         );
+      }
+
+      const cleanTitle = titleEn?.trim() || 'Arabic Reading Passage';
+      const safeAttempt = Math.max(1, Number(attemptNumber) || 1);
+      const cleanPrevious = Array.isArray(previousQuestions)
+        ? previousQuestions
+            .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+            .slice(-18)
+        : [];
+
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      if (apiKey) {
+        const antiRepeat =
+          cleanPrevious.length > 0
+            ? `\nPREVIOUSLY ASKED QUESTIONS (DO NOT REPEAT):\n${cleanPrevious.map((q, i) => `${i + 1}. ${q}`).join('\n')}`
+            : '';
+        const sdkResult = await runWorkerGeminiTextJson<{
+          questions?: Array<{
+            questionEn: string;
+            questionAr: string;
+            options: string[];
+            correctIndex: number;
+            explanation: string;
+          }>;
+        }>({
+          apiKey,
+          prompt: `Create exactly 3 multiple-choice reading comprehension questions based strictly on this Arabic passage for a ${level || 'intermediate'} learner.\nTitle: "${cleanTitle}"\nArabic Text:\n"""\n${textAr.slice(0, 3000)}\n"""\nReturn JSON { "questions": [{ "questionEn", "questionAr", "options": [4 strings], "correctIndex": 0..3, "explanation" }] }.${antiRepeat}`,
+          systemInstruction:
+            'You are an Arabic reading comprehension assessment designer. Return exactly 3 grounded multiple-choice questions in compact JSON.',
+          timeoutMs: 12000,
+        });
+
+        const parsed = sdkResult.data;
+        if (parsed && Array.isArray(parsed.questions) && parsed.questions.length >= 3) {
+          const nonce = Date.now().toString(36).slice(-4);
+          const questions: LessonQuizQuestion[] = parsed.questions.slice(0, 3).map((q, idx) => ({
+            id: `ai-q-${safeAttempt}-${idx + 1}-${nonce}`,
+            questionEn: q.questionEn,
+            questionAr: applySmartPartialTashkeel(q.questionAr),
+            options: q.options.slice(0, 4),
+            correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
+            explanation: q.explanation,
+          }));
+          const payload: LessonQuizResponse = { questions, source: 'gemini' };
+          return jsonResponse(payload);
+        }
+      }
+
+      const fallbackPayload: LessonQuizResponse = {
+        questions: generateFallbackLessonQuiz(lessonId, textAr, cleanTitle, {
+          attemptNumber: safeAttempt,
+          previousQuestions: cleanPrevious,
+        }),
+        source: 'fallback',
+        notice: 'Showing built-in comprehension questions for this passage.',
+      };
+      return jsonResponse(fallbackPayload);
+    }
+
+    if (pathname === '/api/lesson/process') {
+      if (request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['POST']);
+      }
+      const parsedSource = await parseRequestSourceObj(request, url);
+      if (!parsedSource.ok) {
+        return jsonResponse({ error: parsedSource.error }, 400);
+      }
+      const { contentType, textAr, estimatedDuration } = parsedSource.data as {
+        contentType?: string;
+        textAr?: string;
+        estimatedDuration?: number;
+      };
+      const cleanText = typeof textAr === 'string' ? textAr.trim() : '';
+
+      if (contentType === 'video') {
+        const parsedSegments = parsePastedTranscriptSegments(
+          cleanText,
+          Number(estimatedDuration) || 240
+        );
+        const maxEndSec =
+          parsedSegments.length > 0
+            ? Math.ceil(parsedSegments[parsedSegments.length - 1].endSec)
+            : Number(estimatedDuration) || 240;
+        return jsonResponse({
+          formattedTextAr: parsedSegments.map((s) => s.textAr).join('\n\n'),
+          transcriptSegments: parsedSegments,
+          videoDurationSeconds: Math.max(Number(estimatedDuration) || 0, maxEndSec),
+          description:
+            'YouTube video lesson with synced Arabic transcript and Smart Partial Tashkeel.',
+          source: 'fallback',
+        });
+      }
+
+      return jsonResponse({
+        formattedTextAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(cleanText)),
+        description:
+          'Reading passage formatted with Smart Partial Tashkeel for interactive word lookup.',
+        source: 'fallback',
+      });
+    }
+
+    if (pathname === '/api/lesson/generate') {
+      if (request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['POST']);
+      }
+      const parsedSource = await parseRequestSourceObj(request, url);
+      if (!parsedSource.ok) {
+        return jsonResponse({ error: parsedSource.error }, 400);
+      }
+      const { topic, level } = parsedSource.data as { topic?: string; level?: string };
+      const cleanTopic =
+        (typeof topic === 'string' ? topic.trim() : '') || 'الحياةُ اليَوميّةُ والقراءةُ';
+      const targetLevel = normalizeProficiencyLevel(level);
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+
+      if (apiKey) {
+        const lengthGuidance =
+          targetLevel === 'beginner'
+            ? '70–95 Arabic words across 2 short, clear paragraphs.'
+            : targetLevel === 'advanced'
+              ? '130–180 Arabic words across 3 rich literary paragraphs.'
+              : '100–135 Arabic words across 2–3 well-structured paragraphs.';
+        const sdkResult = await runWorkerGeminiTextJson<{
+          titleAr?: string;
+          titleEn?: string;
+          textAr?: string;
+          description?: string;
+        }>({
+          apiKey,
+          prompt: `Write an engaging original Modern Standard Arabic reading passage on "${cleanTopic}" for a ${targetLevel} learner.\nLength: ${lengthGuidance}\nApply Smart Partial Tashkeel.\nReturn JSON { "titleAr", "titleEn", "textAr", "description" }.`,
+          systemInstruction:
+            'You are an Arabic literature educator crafting engaging reading passages. Return clean JSON.',
+          timeoutMs: 16000,
+        });
+
+        const parsed = sdkResult.data;
+        if (parsed?.textAr?.trim()) {
+          return jsonResponse({
+            titleAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(parsed.titleAr || cleanTopic)),
+            titleEn: (parsed.titleEn || `Custom Passage: ${cleanTopic}`).trim(),
+            textAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(parsed.textAr.trim())),
+            description:
+              parsed.description?.trim() ||
+              `Custom ${targetLevel} Arabic reading passage on ${cleanTopic}.`,
+            source: 'gemini',
+          });
+        }
+      }
+
+      const fallbackTemplates: Record<
+        ProficiencyLevel,
+        { textAr: string; titleAr: string; titleEn: string }
+      > = {
+        beginner: {
+          titleAr: `حولَ موضوعِ: ${cleanTopic}`,
+          titleEn: `Custom Reading: ${cleanTopic}`,
+          textAr:
+            `في الصَّباحِ الباكِرِ، يَفتَحُ القارئُ نافِذَةَ غُرفَتِهِ لِيَستَقبِلَ الهَواءَ النَّقِيَّ، ثُمَّ يَجلِسُ مَعَ كِتابٍ جَديدٍ يَتَناوَلُ موضوعَ «${cleanTopic}».\n\n` +
+            `يَقرَأُ الجُمَلَ بِهُدوءٍ وَيُلاحِظُ مَعانيَ الكَلِماتِ الجَديدَةِ فِي سِياقِها اليَومِيِّ. وَعِندَما يَكتُبُ مُلاحظاتِهِ البَسيطَةَ، يَشعُرُ بِفَرحَةِ التَّقَدُّمِ وَالفَهمِ الواضِحِ.`,
+        },
+        intermediate: {
+          titleAr: `تَأمُّلاتٌ فِي ${cleanTopic}`,
+          titleEn: `Reflections on ${cleanTopic}`,
+          textAr:
+            `تُعَدُّ القِراءَةُ المُتَأنِّيَةُ مِن أَنجَعِ الوَسائلِ لِتَوسيعِ المَدارِكِ وَفَهمِ التَّفاصيلِ الدَّقيقَةِ فِي موضوعِ «${cleanTopic}». فَحينَ يَتَمَهَّلُ القارِئُ بَينَ السُّطورِ، يَلتَقِطُ الفِكرَةَ الرَّئيسَةَ وَيَربِطُ بَينَ الأَسبابِ وَالنَّتائجِ.\n\n` +
+            `كَما تُساعِدُ المُمَارَسَةُ المُنتَظِمَةُ عَلَى تَثبيتِ المُفرَداتِ وَالتَّعابيرِ الأَصيلَةِ فِي الذّاكِرَةِ، لِيُصبِحَ التَّعبيرُ العَرَبِيُّ أَكثَرَ سَلاسَةً وَوُضوحًا فِي الحَياةِ العَمَلِيَّةِ.`,
+        },
+        advanced: {
+          titleAr: `آفاقٌ أَدَبِيَّةٌ حَولَ ${cleanTopic}`,
+          titleEn: `Literary Perspectives: ${cleanTopic}`,
+          textAr:
+            `لَطالَما شَكَّلَ البَحثُ فِي مَيدانِ «${cleanTopic}» مِساحَةً خِصبَةً لِلتَّفَكُّرِ وَاستِقراءِ التَّحَوُّلاتِ الثَّقافِيَّةِ وَالفِكرِيَّةِ؛ إِذْ تَتَشابَكُ الدَّلالاتُ اللُّغَوِيَّةُ مَعَ التَّجرِبَةِ الإِنسانِيَّةِ لِتُنتِجَ رُؤيَةً أَعمَقَ لِلعالَمِ.\n\n` +
+            `وَمَن يَتَتَبَّعُ تَطَوُّرَ الأَساليبِ البَيانِيَّةِ فِي هَذا البابِ، يُدرِكُ أَنَّ الفَصاحَةَ الحَقَّةَ تَكمُنُ فِي التَّوازُنِ الدَّقيقِ بَينَ جَزالَةِ اللَّفظِ وَإِشراقِ المَعنى.`,
+        },
+      };
+      const chosen = fallbackTemplates[targetLevel];
+      return jsonResponse({
+        titleAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(chosen.titleAr)),
+        titleEn: chosen.titleEn,
+        textAr: sanitizeArabicTashkeel(applySmartPartialTashkeel(chosen.textAr)),
+        description: `Custom ${targetLevel} reading passage created with Qalam Custom Reading Pack.`,
+        source: 'fallback',
+      });
+    }
+
+    if (pathname === '/api/word/examples') {
+      if (request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['POST']);
+      }
+      const parsedSource = await parseRequestSourceObj(request, url);
+      if (!parsedSource.ok) {
+        return jsonResponse({ error: parsedSource.error }, 400);
+      }
+      const { word, englishMeaning, partOfSpeech, level, existingExamples, count, concisePractice } =
+        parsedSource.data as {
+          word?: string;
+          englishMeaning?: string;
+          partOfSpeech?: string;
+          level?: string;
+          existingExamples?: SentencePair[];
+          count?: number;
+          concisePractice?: boolean;
+        };
+
+      const cleanWord = typeof word === 'string' ? word.trim() : '';
+      if (!cleanWord) {
+        return jsonResponse({ examples: [], source: 'fallback' });
+      }
+
+      const targetLevel = normalizeProficiencyLevel(level);
+      const requestedCount = Math.max(2, Math.min(4, Number(count) || 3));
+      const existingList = Array.isArray(existingExamples) ? existingExamples : [];
+      const seenKeys = new Set(
+        existingList.map((ex) => normalizeExampleDedupKey(ex?.arabic || '')).filter(Boolean)
+      );
+      const filterUnique = (items: SentencePair[]): SentencePair[] => {
+        const unique: SentencePair[] = [];
+        for (const item of items) {
+          const ar = applySmartPartialTashkeel((item.arabic || '').trim());
+          const en = (item.english || '').trim();
+          if (!ar || !en) continue;
+          const key = normalizeExampleDedupKey(ar);
+          if (!key || seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          unique.push({
+            arabic: ar,
+            english: en,
+            contextLabel: item.contextLabel?.trim() || 'Additional Context',
+          });
+        }
+        return unique;
+      };
+
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      if (apiKey) {
+        const levelDirective = concisePractice
+          ? 'EVERY sentence MUST be concise and crystal-clear (4–8 Arabic words max).'
+          : getLevelExampleInstruction(targetLevel);
+        const existingSummary =
+          existingList.length > 0
+            ? existingList
+                .slice(0, 8)
+                .map((ex, i) => `${i + 1}. ${ex.arabic} (${ex.english})`)
+                .join('\n')
+            : 'None yet.';
+        const sdkResult = await runWorkerGeminiTextJson<{
+          examples?: Array<{ arabic?: string; english?: string; contextLabel?: string }>;
+        }>({
+          apiKey,
+          prompt: `Generate ${requestedCount} NEW distinct Modern Standard Arabic sentences for "${cleanWord}"${
+            englishMeaning ? ` (${englishMeaning})` : ''
+          }${partOfSpeech ? ` [${partOfSpeech}]` : ''}.\n${levelDirective}\nAvoid:\n${existingSummary}\nReturn JSON { "examples": [{ "arabic", "english", "contextLabel" }] }.`,
+          systemInstruction:
+            'You are an expert Arabic lexicographer. Return fresh natural Arabic example sentences in JSON.',
+          timeoutMs: 12000,
+        });
+        const parsed = sdkResult.data;
+        if (parsed && Array.isArray(parsed.examples) && parsed.examples.length > 0) {
+          const fresh = filterUnique(
+            parsed.examples.map((ex) => ({
+              arabic: ex.arabic || '',
+              english: ex.english || '',
+              contextLabel: ex.contextLabel,
+            }))
+          );
+          if (fresh.length > 0) {
+            return jsonResponse({ examples: fresh.slice(0, requestedCount), source: 'gemini' });
+          }
+        }
+      }
+
+      const fallbackWord = lookupFallbackWord(cleanWord, cleanWord, undefined, targetLevel);
+      const candidates: SentencePair[] = [...(fallbackWord?.examples ?? [])];
+      const displayWord = applySmartPartialTashkeel(cleanWord);
+      const meaningHint =
+        (typeof englishMeaning === 'string' && englishMeaning.trim()) ||
+        fallbackWord?.englishMeaning ||
+        'this word';
+      candidates.push(
+        {
+          arabic: `يَسْتَخْدِمُ المُتَعَلِّمُ كَلِمَةَ «${displayWord}» فِي الحَدِيثِ اليَوْمِيِّ بِثِقَةٍ.`,
+          english: `The learner uses the word "${displayWord}" (${meaningHint}) confidently in daily conversation.`,
+          contextLabel: 'Everyday Practice',
+        },
+        {
+          arabic: `تَظْهَرُ دَلَالَةُ «${displayWord}» بِوُضُوحٍ عِنْدَ قِرَاءَةِ الجُمْلَةِ كَامِلَةً.`,
+          english: `The nuance of "${displayWord}" (${meaningHint}) becomes clear when reading the full sentence.`,
+          contextLabel: 'Reading Nuance',
+        },
+        {
+          arabic: `دَوَّنَ الطَّالِبُ «${displayWord}» فِي دَفْتَرِ المُفْرَدَاتِ لِمُرَاجَعَتِهَا لَاحِقًا.`,
+          english: `The student noted "${displayWord}" in the vocabulary notebook to review it later.`,
+          contextLabel: 'Study Context',
+        }
+      );
+      const fallbackExamples = filterUnique(candidates).slice(0, requestedCount);
+      return jsonResponse({
+        examples: fallbackExamples,
+        source: 'fallback',
+        notice:
+          fallbackExamples.length > 0
+            ? 'AI service unavailable — added built-in study examples.'
+            : undefined,
+      });
+    }
+
+    if (pathname === '/api/exams/generate') {
+      if (request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['POST']);
+      }
+      const parsedSource = await parseRequestSourceObj(request, url);
+      if (!parsedSource.ok) {
+        return jsonResponse({ error: parsedSource.error }, 400);
+      }
+      const { level, focus, count, words } = parsedSource.data as {
+        level?: string;
+        focus?: string;
+        count?: number;
+        words?: Array<{
+          id?: string;
+          wordWithTashkeel?: string;
+          englishMeaning?: string;
+          partOfSpeech?: string;
+          exampleAr?: string;
+          exampleEn?: string;
+        }>;
+      };
+
+      const targetLevel = normalizeProficiencyLevel(level);
+      const questionCount = Math.max(3, Math.min(10, Number(count) || 5));
+      const cleanWords = Array.isArray(words)
+        ? words.filter((w) => w.wordWithTashkeel?.trim() && w.englishMeaning?.trim()).slice(0, 14)
+        : [];
+      const levelLabels: Record<ProficiencyLevel, { en: string; ar: string }> = {
+        beginner: { en: 'Beginner', ar: 'المبتدئ' },
+        intermediate: { en: 'Intermediate', ar: 'المتوسط' },
+        advanced: { en: 'Advanced', ar: 'المتقدم' },
+      };
+
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      if (apiKey && cleanWords.length > 0) {
+        const wordsSummary = cleanWords
+          .map(
+            (w, i) =>
+              `${i + 1}. "${w.wordWithTashkeel}" (${w.partOfSpeech || 'word'}) = "${w.englishMeaning}"${w.exampleAr ? ` | example: ${w.exampleAr}` : ''}`
+          )
+          .join('\n');
+        const sdkResult = await runWorkerGeminiTextJson<{
+          titleEn?: string;
+          titleAr?: string;
+          questions?: Array<{
+            type?: string;
+            targetWordAr?: string;
+            promptAr?: string;
+            promptEn?: string;
+            contextSentenceAr?: string;
+            options?: string[];
+            correctIndex?: number;
+            explanationEn?: string;
+            explanationAr?: string;
+          }>;
+        }>({
+          apiKey,
+          prompt: `Create a ${questionCount}-question Arabic vocabulary exam (${focus || 'saved'}) for a ${targetLevel} learner.\nWords:\n${wordsSummary}\nMix "meaning", "fill_blank", and "usage". For "usage", NEVER reveal the correct sentence inside promptAr or contextSentenceAr (leave contextSentenceAr ""). Use Smart Partial Tashkeel. Return JSON { "titleEn", "titleAr", "questions": [{ "type", "targetWordAr", "promptAr", "promptEn", "contextSentenceAr", "options": [4], "correctIndex", "explanationEn", "explanationAr" }] }.`,
+          systemInstruction:
+            'You are an Arabic assessment designer creating crisp textbook-quality MSA exams in JSON.',
+          preferredModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite'],
+          timeoutMs: 14000,
+        });
+
+        const parsed = sdkResult.data;
+        if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+          const sanitizedQuestions = parsed.questions.slice(0, questionCount).map((q, idx) => {
+            const normalizedTarget = normalizeArabicWord(q.targetWordAr || '');
+            const matchedCard = cleanWords.find(
+              (w) => normalizeArabicWord(w.wordWithTashkeel || '') === normalizedTarget
+            );
+            const qType: 'meaning' | 'fill_blank' | 'usage' =
+              q.type === 'fill_blank' || q.type === 'usage' ? q.type : 'meaning';
+            const opts =
+              Array.isArray(q.options) && q.options.length >= 2
+                ? q.options.slice(0, 4)
+                : ['Option A', 'Option B', 'Option C', 'Option D'];
+            const safeIdx =
+              typeof q.correctIndex === 'number' && q.correctIndex >= 0 && q.correctIndex < opts.length
+                ? q.correctIndex
+                : 0;
+            const sanitizedOpts = opts.map((o) =>
+              /[\u0600-\u06FF]/.test(o) ? applySmartPartialTashkeel(o) : o
+            );
+            const normalizedOpts = sanitizedOpts.map((o) => normalizeArabicWord(o));
+            let safePromptAr = applySmartPartialTashkeel(q.promptAr || '');
+            let safeContextAr = q.contextSentenceAr
+              ? applySmartPartialTashkeel(q.contextSentenceAr)
+              : undefined;
+
+            if (qType === 'usage') {
+              safeContextAr = undefined;
+              const promptNorm = normalizeArabicWord(safePromptAr);
+              const leaksOption = normalizedOpts.some(
+                (optNorm) => optNorm.length >= 8 && promptNorm.includes(optNorm)
+              );
+              if (!safePromptAr.trim() || leaksOption) {
+                const wordLabel = q.targetWordAr
+                  ? ` «${applySmartPartialTashkeel(q.targetWordAr)}»`
+                  : '';
+                safePromptAr = `اختر الجملة العربية الأصحَّ استخداماً${wordLabel}:`;
+              }
+            }
+
+            return {
+              id: `ai-exam-q-${idx + 1}`,
+              type: qType,
+              targetCardId: matchedCard?.id,
+              targetWordAr: applySmartPartialTashkeel(q.targetWordAr || ''),
+              promptAr: safePromptAr,
+              promptEn: q.promptEn || 'Select the best answer:',
+              contextSentenceAr: safeContextAr,
+              options: sanitizedOpts,
+              correctIndex: safeIdx,
+              explanationEn: q.explanationEn || 'Review this word in context.',
+              explanationAr: applySmartPartialTashkeel(q.explanationAr || ''),
+            };
+          });
+
+          return jsonResponse({
+            titleEn: parsed.titleEn || `${levelLabels[targetLevel].en} Vocabulary Exam`,
+            titleAr: applySmartPartialTashkeel(
+              parsed.titleAr || `امتحانُ المفرداتِ — المستوى ${levelLabels[targetLevel].ar}`
+            ),
+            level: targetLevel,
+            questions: sanitizedQuestions,
+            source: 'gemini',
+          } satisfies GeneratedExam);
+        }
+      }
+
+      // Return minimal fallback marker so client's fallbackBuilder builds cleanly if needed
+      return jsonResponse({
+        titleEn: `${levelLabels[targetLevel].en} Vocabulary Exam`,
+        titleAr: `امتحانُ المفرداتِ — المستوى ${levelLabels[targetLevel].ar}`,
+        level: targetLevel,
+        questions: [],
+        source: 'fallback',
+      });
+    }
+
+    if (pathname === '/api/conversation/generate') {
+      if (request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['POST']);
+      }
+      const parsedSource = await parseRequestSourceObj(request, url);
+      if (!parsedSource.ok) {
+        return jsonResponse({ error: parsedSource.error }, 400);
+      }
+      const { level, scenarioId, customTopic, words } = parsedSource.data as {
+        level?: string;
+        scenarioId?: string;
+        customTopic?: string;
+        words?: Array<{ wordWithTashkeel?: string; englishMeaning?: string }>;
+      };
+
+      const targetLevel = normalizeProficiencyLevel(level);
+      const cleanWords = Array.isArray(words)
+        ? words.filter((w) => w.wordWithTashkeel?.trim() && w.englishMeaning?.trim()).slice(0, 8)
+        : [];
+      const chosenScenario = customTopic?.trim() || scenarioId?.trim() || 'cafe';
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+
+      if (apiKey) {
+        const wordsPrompt =
+          cleanWords.length > 0
+            ? `Include naturally if possible:\n${cleanWords.map((w) => `- ${w.wordWithTashkeel} (${w.englishMeaning})`).join('\n')}`
+            : '';
+        const sdkResult = await runWorkerGeminiTextJson<{
+          titleAr?: string;
+          titleEn?: string;
+          settingAr?: string;
+          settingEn?: string;
+          targetWords?: string[];
+          turns?: Array<{
+            speakerAr?: string;
+            speakerEn?: string;
+            role?: 'partner' | 'learner';
+            arabic?: string;
+            transliteration?: string;
+            english?: string;
+            usedWords?: string[];
+          }>;
+          practiceSentences?: Array<{
+            arabic?: string;
+            english?: string;
+            focusWordAr?: string;
+            tipEn?: string;
+          }>;
+        }>({
+          apiKey,
+          prompt: `Create a realistic 6-turn Modern Standard Arabic conversation and 4 practice sentences for a ${targetLevel} learner on topic "${chosenScenario}".\n${wordsPrompt}\nUse Smart Partial Tashkeel. Return JSON { "titleAr", "titleEn", "settingAr", "settingEn", "targetWords": [], "turns": [{ "speakerAr", "speakerEn", "role": "partner"|"learner", "arabic", "transliteration", "english", "usedWords": [] }], "practiceSentences": [{ "arabic", "english", "focusWordAr", "tipEn" }] }.`,
+          systemInstruction:
+            'You are an Arabic dialogue designer. Return natural MSA dialogue turns in compact JSON.',
+          timeoutMs: 14000,
+        });
+        const parsed = sdkResult.data;
+        if (parsed && Array.isArray(parsed.turns) && parsed.turns.length > 0) {
+          const payload: GeneratedConversation = {
+            scenarioId: chosenScenario,
+            titleAr: applySmartPartialTashkeel(parsed.titleAr || chosenScenario),
+            titleEn: parsed.titleEn || `Dialogue: ${chosenScenario}`,
+            settingAr: applySmartPartialTashkeel(parsed.settingAr || ''),
+            settingEn: parsed.settingEn || 'Everyday Arabic conversation practice',
+            level: targetLevel,
+            targetWords: (parsed.targetWords || []).map((w) => applySmartPartialTashkeel(w)),
+            turns: parsed.turns.map((t, i) => ({
+              id: `ai-turn-${i + 1}`,
+              speakerAr: t.speakerAr || (t.role === 'learner' ? 'أَنْتَ' : 'سَلْمَى'),
+              speakerEn: t.speakerEn || (t.role === 'learner' ? 'You' : 'Salma'),
+              role: t.role === 'learner' ? 'learner' : 'partner',
+              arabic: applySmartPartialTashkeel(t.arabic || ''),
+              transliteration: t.transliteration || '',
+              english: t.english || '',
+              usedWords: Array.isArray(t.usedWords)
+                ? t.usedWords.map((w) => applySmartPartialTashkeel(w))
+                : [],
+            })),
+            practiceSentences: (parsed.practiceSentences || []).slice(0, 5).map((s, idx) => ({
+              id: `ai-prac-${idx + 1}`,
+              arabic: applySmartPartialTashkeel(s.arabic || ''),
+              english: s.english || '',
+              focusWordAr: applySmartPartialTashkeel(s.focusWordAr || ''),
+              tipEn: s.tipEn || '',
+            })),
+            source: 'gemini',
+          };
+          return jsonResponse(payload);
+        }
+      }
+
+      return jsonResponse({ turns: [], source: 'fallback' });
+    }
+
+    if (pathname === '/api/ocr/arabic') {
+      if (request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['POST']);
+      }
+      const parsedSource = await parseRequestSourceObj(request, url);
+      if (!parsedSource.ok) {
+        return jsonResponse({ ok: false, error: { message: parsedSource.error } }, 400);
+      }
+      const { base64Data, mimeType } = parsedSource.data as {
+        base64Data?: string;
+        mimeType?: string;
+      };
+      const cleanBase64 = typeof base64Data === 'string' ? base64Data.trim() : '';
+      if (!cleanBase64) {
+        return jsonResponse({ ok: false, error: { message: 'Image data is required.' } }, 400);
+      }
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      if (!apiKey) {
+        return jsonResponse(
+          { ok: false, error: { message: 'خدمة استخراج النص غير متوفرة حالياً.' } },
+          503
+        );
+      }
+
+      const headers = buildGeminiAuthHeaders(apiKey);
+      let lastStatus = 502;
+      let lastMessage = 'تعذّر استخراج النص من الصورة.';
+
+      for (const modelName of WORKER_TEXT_MODEL_FALLBACK_ORDER) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 24000);
+        try {
+          const upstream = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+            {
+              method: 'POST',
+              headers,
+              signal: controller.signal,
+              body: JSON.stringify({
+                systemInstruction: {
+                  parts: [
+                    {
+                      text: 'You are a high-precision Arabic OCR transcription engine. Output ONLY the Arabic words and sentences visible in the image, preserving line breaks and Arabic punctuation. NEVER include English words or markdown.',
+                    },
+                  ],
+                },
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: 'Extract ONLY the Arabic text from this image. Return pure Arabic text with no English commentary.',
+                      },
+                      {
+                        inlineData: {
+                          mimeType:
+                            typeof mimeType === 'string' && mimeType.trim()
+                              ? mimeType.trim()
+                              : 'image/jpeg',
+                          data: cleanBase64,
+                        },
+                      },
+                    ],
+                  },
+                ],
+              }),
+            }
+          );
+          const text = await upstream.text().catch(() => '');
+          if (!upstream.ok) {
+            lastStatus = upstream.status;
+            lastMessage = text || `HTTP ${upstream.status}`;
+            if (upstream.status === 429) {
+              return jsonResponse(
+                {
+                  ok: false,
+                  error: {
+                    message:
+                      'تم بلوغ الحد المجاني المؤقت لخدمة الذكاء الاصطناعي (HTTP 429). حاول بعد قليل.',
+                  },
+                },
+                429
+              );
+            }
+            if (upstream.status === 404 || upstream.status === 503) continue;
+            return jsonResponse({ ok: false, error: { message: lastMessage } }, upstream.status);
+          }
+
+          const outer = JSON.parse(text) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const rawText = (outer?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+          const pureArabic = sanitizeExtractedArabicOnlyText(rawText);
+          if (!pureArabic) {
+            return jsonResponse(
+              {
+                ok: false,
+                error: {
+                  message:
+                    'لم يتم العثور على نص عربي واضح في هذه الصورة · No readable Arabic text detected in the image.',
+                },
+              },
+              422
+            );
+          }
+          return jsonResponse({ ok: true, text: pureArabic, modelUsed: modelName });
+        } catch (err) {
+          lastMessage = err instanceof Error ? err.message : String(err);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      return jsonResponse({ ok: false, error: { message: lastMessage } }, lastStatus);
+    }
+
+    if (pathname === '/api/listening/batch') {
+      if (request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['POST']);
+      }
+      return jsonResponse({ ok: false, source: 'fallback' });
+    }
+
+    if (pathname === '/api/speech/transcribe') {
+      if (request.method !== 'POST') {
+        return methodNotAllowedResponse(request.method, ['POST']);
       }
 
       let body: { base64Data?: string; mimeType?: string } = {};
@@ -563,13 +2304,7 @@ export default {
         return jsonResponse({ ok: false, transcriptAr: '', error: 'Transcription unavailable.' });
       }
 
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (apiKey.startsWith('ya29.')) {
-        headers['Authorization'] = `Bearer ${apiKey}`;
-      } else {
-        headers['x-goog-api-key'] = apiKey;
-      }
-
+      const headers = buildGeminiAuthHeaders(apiKey);
       for (const modelName of WORKER_TEXT_MODEL_FALLBACK_ORDER) {
         try {
           const upstream = await fetch(
@@ -631,12 +2366,9 @@ export default {
       return jsonResponse({ ok: false, transcriptAr: '', error: 'Could not transcribe audio.' });
     }
 
-    if (url.pathname === '/api/speech/evaluate') {
+    if (pathname === '/api/speech/evaluate') {
       if (request.method !== 'POST') {
-        return jsonResponse(
-          { error: { message: `Method ${request.method} not allowed. Use POST.` } },
-          405
-        );
+        return methodNotAllowedResponse(request.method, ['POST']);
       }
 
       let body: { transcript?: string; level?: string } = {};
@@ -683,13 +2415,7 @@ export default {
 ${levelGuidance}
 Return JSON with: clarityScore (integer 0-100), strengthsAr (1-3 strings highlighted FIRST), strengthsEn (1-3 strings), encouragementAr, encouragementEn, pronunciationIssues (array of {spokenWordAr, targetWordAr, noteAr, noteEn}), sentenceSuggestions (array of {originalAr, naturalAlternativeAr, explanationAr, explanationEn}), irabAdvisoryNotes (array of {phraseAr, suggestedFormAr, noteAr, noteEn}), nextStepTipAr, nextStepTipEn.`;
 
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (apiKey.startsWith('ya29.')) {
-        headers['Authorization'] = `Bearer ${apiKey}`;
-      } else {
-        headers['x-goog-api-key'] = apiKey;
-      }
-
+      const headers = buildGeminiAuthHeaders(apiKey);
       for (const modelName of WORKER_TEXT_MODEL_FALLBACK_ORDER) {
         try {
           const upstream = await fetch(
@@ -707,13 +2433,10 @@ Return JSON with: clarityScore (integer 0-100), strengthsAr (1-3 strings highlig
           const outer = (await upstream.json()) as {
             candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
           };
-          const rawJson = (outer?.candidates?.[0]?.content?.parts?.[0]?.text || '')
-            .replace(/^```json\s*/i, '')
-            .replace(/^```\s*/i, '')
-            .replace(/\s*```$/i, '')
-            .trim();
-          const parsed = JSON.parse(rawJson) as Partial<FreeSpeechEvaluation>;
-          if (typeof parsed?.clarityScore !== 'number') continue;
+          const parsed = parseModelJsonSafe<Partial<FreeSpeechEvaluation>>(
+            outer?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+          );
+          if (!parsed || typeof parsed.clarityScore !== 'number') continue;
 
           const sanitizedIssues = Array.isArray(parsed.pronunciationIssues)
             ? parsed.pronunciationIssues
@@ -821,7 +2544,7 @@ Return JSON with: clarityScore (integer 0-100), strengthsAr (1-3 strings highlig
       return jsonResponse(buildFallbackFreeSpeechEvaluation(cleanTranscript, undefined, targetLevel));
     }
 
-    if (url.pathname === '/api/admin/feedback' || url.pathname.startsWith('/api/admin/feedback/')) {
+    if (pathname === '/api/admin/feedback' || pathname.startsWith('/api/admin/feedback/')) {
       return jsonResponse(
         {
           ok: false,
@@ -832,14 +2555,14 @@ Return JSON with: clarityScore (integer 0-100), strengthsAr (1-3 strings highlig
       );
     }
 
-    if (url.pathname.startsWith('/api/')) {
+    if (pathname.startsWith('/api/')) {
       return jsonResponse(
         {
           error: {
-            message: `API route ${request.method} ${url.pathname} is not available on Worker.`,
+            message: `API route ${request.method} ${pathname} is not available on Worker.`,
           },
         },
-        405
+        404
       );
     }
 
