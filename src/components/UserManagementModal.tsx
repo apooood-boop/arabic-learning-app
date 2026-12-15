@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  KeyRound,
   Loader2,
   MessageSquareText,
   Search,
@@ -227,6 +228,7 @@ export function UserManagementModal({
     setResetSignal((n) => n + 1);
     loadList();
     refreshHealth();
+    void handleFullReScan();
     void fetchUserFeedbackForAdmin(currentUser).then((res) => {
       if (res.ok) {
         setNewFeedbackCount(res.items.filter((i) => i.status === 'new').length);
@@ -355,6 +357,14 @@ export function UserManagementModal({
                       {badgeNum}
                     </span>
                   )}
+                  {sec.id === 'diagnostics' && health && !isScanning && (
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 rounded-full ${
+                        health.apiKeyConfigured ? 'bg-emerald-500' : 'bg-rose-500'
+                      }`}
+                    />
+                  )}
                 </button>
               );
             })}
@@ -470,6 +480,42 @@ export function UserManagementModal({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Read-Only API Key & Server Status Check Widget */}
+            <div className="mt-auto pt-2 border-t border-[#EEF2E9]">
+              <button
+                type="button"
+                onClick={() => handleSwitchAdminTab('diagnostics')}
+                className="w-full rounded-xl border border-[#DCE5D3] bg-white p-2.5 text-right hover:border-[#3B4D2B]/40 hover:bg-[#EEF2E9]/50 transition-colors cursor-pointer space-y-1.5 touch-manipulation"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#2D3B22]">
+                    <KeyRound className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                    <span dir="rtl" lang="ar" className="font-arabic-cairo">
+                      فحص مفتاح API
+                    </span>
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      isScanning
+                        ? 'bg-[#EEF2E9] text-[#4A5543]'
+                        : health?.apiKeyConfigured
+                          ? 'bg-[#EEF2E9] text-[#2D3B22]'
+                          : 'bg-rose-100 text-rose-800'
+                    }`}
+                  >
+                    {isScanning
+                      ? 'جاري الفحص...'
+                      : health?.apiKeyConfigured
+                        ? 'متصل · Ready'
+                        : 'مفقود · Missing'}
+                  </span>
+                </div>
+                <p className="text-[10px] text-[#5A6552] truncate font-mono" dir="ltr">
+                  {health?.apiKeyMasked || 'Checking GEMINI_API_KEY...'}
+                </p>
+              </button>
             </div>
           </aside>
 
