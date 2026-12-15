@@ -54,8 +54,16 @@ interface WorkerAssetsBinding {
   fetch(request: Request): Promise<Response>;
 }
 
+interface WorkerSecretBinding {
+  get?(): Promise<string>;
+}
+
 interface WorkerEnv {
-  GEMINI_API_KEY?: string;
+  GEMINI_API_KEY?: string | WorkerSecretBinding;
+  GOOGLE_GEMINI_API_KEY?: string | WorkerSecretBinding;
+  GOOGLE_API_KEY?: string | WorkerSecretBinding;
+  API_KEY?: string | WorkerSecretBinding;
+  VITE_GEMINI_API_KEY?: string | WorkerSecretBinding;
   SUPABASE_URL?: string;
   VITE_SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
@@ -67,6 +75,8 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-goog-api-key',
+  'Access-Control-Expose-Headers':
+    'Content-Type, X-Qalam-Tts-Source, X-Qalam-Tts-Fallback-Reason, X-Qalam-Tts-Model',
 };
 
 function jsonResponse(
@@ -101,6 +111,58 @@ function getTrimmedKey(raw?: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   return trimmed && trimmed !== 'MY_GEMINI_API_KEY' ? trimmed : '';
+}
+
+async function readBindingOrStringKey(raw?: unknown): Promise<string> {
+  const direct = getTrimmedKey(raw);
+  if (direct) return direct;
+  if (raw && typeof raw === 'object' && typeof (raw as WorkerSecretBinding).get === 'function') {
+    try {
+      const val = await (raw as WorkerSecretBinding).get!();
+      return getTrimmedKey(val);
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+async function resolveWorkerGeminiKey(
+  env: WorkerEnv
+): Promise<{ apiKey: string; source: string }> {
+  const envCandidates: Array<{ val: unknown; source: string }> = [
+    { val: env?.GEMINI_API_KEY, source: 'Worker Env (GEMINI_API_KEY)' },
+    { val: env?.GOOGLE_GEMINI_API_KEY, source: 'Worker Env (GOOGLE_GEMINI_API_KEY)' },
+    { val: env?.GOOGLE_API_KEY, source: 'Worker Env (GOOGLE_API_KEY)' },
+    { val: env?.API_KEY, source: 'Worker Env (API_KEY)' },
+    { val: env?.VITE_GEMINI_API_KEY, source: 'Worker Env (VITE_GEMINI_API_KEY)' },
+  ];
+
+  for (const candidate of envCandidates) {
+    const resolved = await readBindingOrStringKey(candidate.val);
+    if (resolved) {
+      return { apiKey: resolved, source: candidate.source };
+    }
+  }
+
+  const procEnv = (
+    globalThis as { process?: { env?: Record<string, string | undefined> } }
+  )?.process?.env;
+  if (procEnv) {
+    const procCandidates: Array<{ val: string | undefined; source: string }> = [
+      { val: procEnv.GEMINI_API_KEY, source: 'Runtime process.env (GEMINI_API_KEY)' },
+      { val: procEnv.GOOGLE_GEMINI_API_KEY, source: 'Runtime process.env (GOOGLE_GEMINI_API_KEY)' },
+      { val: procEnv.GOOGLE_API_KEY, source: 'Runtime process.env (GOOGLE_API_KEY)' },
+    ];
+    for (const candidate of procCandidates) {
+      const resolved = getTrimmedKey(candidate.val);
+      if (resolved) {
+        return { apiKey: resolved, source: candidate.source };
+      }
+    }
+  }
+
+  return { apiKey: '', source: 'None' };
 }
 
 function waitMs(ms: number): Promise<void> {
@@ -403,19 +465,72 @@ function audioBytesResponse(
   bytes: Uint8Array,
   contentType: string,
   ttsSource: 'gemini' | 'fallback',
-  cacheControl: string
+  cacheControl: string,
+  extraMeta?: { model?: string; fallbackReason?: string }
 ): Response {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
+  const headers: Record<string, string> = {
+    'Content-Type': contentType,
+    'X-Qalam-Tts-Source': ttsSource,
+    'Cache-Control': cacheControl,
+    ...CORS_HEADERS,
+  };
+  if (extraMeta?.model) {
+    headers['X-Qalam-Tts-Model'] = extraMeta.model;
+  }
+  if (extraMeta?.fallbackReason) {
+    headers['X-Qalam-Tts-Fallback-Reason'] = extraMeta.fallbackReason;
+  }
   return new Response(copy.buffer, {
     status: 200,
-    headers: {
-      'Content-Type': contentType,
-      'X-Qalam-Tts-Source': ttsSource,
-      'Cache-Control': cacheControl,
-      ...CORS_HEADERS,
-    },
+    headers,
   });
+}
+
+function extractInteractionsAudio(outer: unknown): { data: string; mimeType?: string } | null {
+  if (!outer || typeof outer !== 'object') return null;
+  const obj = outer as {
+    output_audio?: { data?: string; mime_type?: string; mimeType?: string };
+    outputs?: Array<{ type?: string; data?: string; mime_type?: string; mimeType?: string }>;
+    steps?: Array<{
+      type?: string;
+      content?: Array<{ type?: string; data?: string; mime_type?: string; mimeType?: string }>;
+    }>;
+  };
+
+  if (obj.output_audio?.data) {
+    return {
+      data: obj.output_audio.data,
+      mimeType: obj.output_audio.mime_type || obj.output_audio.mimeType,
+    };
+  }
+
+  if (Array.isArray(obj.outputs)) {
+    for (let i = obj.outputs.length - 1; i >= 0; i -= 1) {
+      const item = obj.outputs[i];
+      if (item?.type === 'audio' && item.data) {
+        return { data: item.data, mimeType: item.mime_type || item.mimeType };
+      }
+    }
+  }
+
+  if (Array.isArray(obj.steps)) {
+    for (let i = obj.steps.length - 1; i >= 0; i -= 1) {
+      const step = obj.steps[i];
+      if (step?.type === 'user_input') break;
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        for (let j = step.content.length - 1; j >= 0; j -= 1) {
+          const item = step.content[j];
+          if (item?.type === 'audio' && item.data) {
+            return { data: item.data, mimeType: item.mime_type || item.mimeType };
+          }
+        }
+      }
+    }
+  }
+
+  return null;
 }
 
 async function runWorkerGeminiTextJson<T>(params: {
@@ -566,47 +681,131 @@ async function handleWorkerTtsRequest(
     );
   }
 
-  const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+  const { apiKey } = await resolveWorkerGeminiKey(env);
+  let fallbackReason = !apiKey
+    ? 'missing_key'
+    : Date.now() < workerGeminiTtsCooldownUntil
+      ? 'cooldown'
+      : cleanText.length > 900
+        ? 'text_too_long'
+        : 'none';
   const canAttemptGeminiTts =
     Boolean(apiKey) && Date.now() >= workerGeminiTtsCooldownUntil && cleanText.length <= 900;
 
   if (canAttemptGeminiTts && apiKey) {
     const geminiTimeoutMs =
-      mode === 'word' ? 8500 : cleanText.length > 420 ? 15000 : 12000;
+      mode === 'word' ? 10000 : cleanText.length > 420 ? 18000 : 14000;
     const headers = buildGeminiAuthHeaders(apiKey);
 
-    const attempts: Array<{ model: string; useSpeechMetadata: boolean }> = [
-      { model: 'gemini-3.8-flash-lite-tts', useSpeechMetadata: true },
-      { model: 'gemini-3.8-flash-lite-tts', useSpeechMetadata: false },
-      { model: 'gemini-3.8-flash-tts', useSpeechMetadata: false },
+    // Primary: Gemini 3.8 Neural TTS via /v1beta/interactions (supports speech_metadata + WAV output)
+    const interactionAttempts: Array<{ model: string; withMetadata: boolean }> = [
+      { model: 'gemini-3.8-flash-lite-tts', withMetadata: true },
+      { model: 'gemini-3.8-flash-lite-tts', withMetadata: false },
+      { model: 'gemini-3.8-flash-tts', withMetadata: true },
     ];
 
-    for (const attempt of attempts) {
+    for (const attempt of interactionAttempts) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), geminiTimeoutMs);
       try {
-        const partPayload = attempt.useSpeechMetadata
-          ? {
-              text: cleanText,
-              speechMetadata: {
-                style: styleHint,
+        const inputPayload = attempt.withMetadata
+          ? [
+              {
+                type: 'text',
+                text: cleanText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: styleHint,
+                  },
+                ],
               },
-            }
-          : {
-              text:
-                mode === 'word'
-                  ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form (سكون الوقف): ${cleanText}`
-                  : `Read this Arabic text naturally and fluently at normal conversational native Arabic pace, respecting every diacritic: ${cleanText}`,
-            };
+            ]
+          : mode === 'word'
+            ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form: ${cleanText}`
+            : `Read this Arabic text naturally and fluently at normal native pace, respecting every diacritic: ${cleanText}`;
 
         const upstream = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(attempt.model)}:generateContent`,
+          'https://generativelanguage.googleapis.com/v1beta/interactions',
           {
             method: 'POST',
             headers,
             signal: controller.signal,
             body: JSON.stringify({
-              contents: [{ role: 'user', parts: [partPayload] }],
+              model: attempt.model,
+              input: inputPayload,
+              response_format: { type: 'audio' },
+              generation_config: {
+                speech_config: [{ voice: 'Kore' }],
+              },
+              store: false,
+            }),
+          }
+        );
+
+        const text = await upstream.text().catch(() => '');
+        if (!upstream.ok) {
+          if (
+            upstream.status === 401 ||
+            upstream.status === 403 ||
+            /UNAUTHENTICATED|API_KEY_SERVICE_BLOCKED|API keys are not supported/i.test(text)
+          ) {
+            workerGeminiTtsCooldownUntil = Date.now() + 5 * 60 * 1000;
+            fallbackReason = `auth_${upstream.status}`;
+            break;
+          }
+          if (upstream.status === 429 || isGeminiQuotaError(text)) {
+            workerGeminiTtsCooldownUntil = Date.now() + extractQuotaCooldownMs(text);
+            fallbackReason = 'quota_429';
+            break;
+          }
+          fallbackReason = `interactions_${upstream.status}`;
+          continue;
+        }
+
+        const outer = JSON.parse(text) as unknown;
+        const inlineAudio = extractInteractionsAudio(outer);
+        if (inlineAudio?.data) {
+          const rawBytes = base64ToUint8Array(inlineAudio.data);
+          const wavBytes = ensureWavBytes(rawBytes, inlineAudio.mimeType);
+          if (wavBytes.byteLength > 44) {
+            setWorkerTtsCache(cacheKey, { bytes: wavBytes, contentType: 'audio/wav' });
+            return audioBytesResponse(
+              wavBytes,
+              'audio/wav',
+              'gemini',
+              'public, max-age=86400',
+              { model: attempt.model }
+            );
+          }
+        }
+        fallbackReason = 'empty_interaction_audio';
+      } catch (err) {
+        fallbackReason =
+          err instanceof Error && err.name === 'AbortError' ? 'timeout' : 'network_error';
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // Secondary Neural Fallback: gemini-2.5-flash-preview-tts via :generateContent (when interactions didn't short-circuit on auth/quota)
+    if (fallbackReason !== 'auth_401' && fallbackReason !== 'auth_403' && fallbackReason !== 'quota_429') {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), geminiTimeoutMs);
+      try {
+        const promptText =
+          mode === 'word'
+            ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form: ${cleanText}`
+            : `Read this Arabic text naturally and fluently at normal conversational native Arabic pace, respecting every diacritic: ${cleanText}`;
+
+        const upstream = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',
+          {
+            method: 'POST',
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: promptText }] }],
               generationConfig: {
                 responseModalities: ['AUDIO'],
                 speechConfig: {
@@ -620,48 +819,39 @@ async function handleWorkerTtsRequest(
         );
 
         const text = await upstream.text().catch(() => '');
-        if (!upstream.ok) {
-          if (
-            upstream.status === 401 ||
-            upstream.status === 403 ||
-            /UNAUTHENTICATED|API_KEY_SERVICE_BLOCKED|API keys are not supported/i.test(text)
-          ) {
-            workerGeminiTtsCooldownUntil = Date.now() + 10 * 60 * 1000;
-            break;
+        if (upstream.ok) {
+          const outer = JSON.parse(text) as {
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{
+                  inlineData?: { data?: string; mimeType?: string };
+                }>;
+              };
+            }>;
+          };
+          const inlineAudio = outer?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+          if (inlineAudio?.data) {
+            const rawBytes = base64ToUint8Array(inlineAudio.data);
+            const wavBytes = ensureWavBytes(rawBytes, inlineAudio.mimeType);
+            if (wavBytes.byteLength > 44) {
+              setWorkerTtsCache(cacheKey, { bytes: wavBytes, contentType: 'audio/wav' });
+              return audioBytesResponse(
+                wavBytes,
+                'audio/wav',
+                'gemini',
+                'public, max-age=86400',
+                { model: 'gemini-2.5-flash-preview-tts' }
+              );
+            }
           }
-          if (upstream.status === 429 || isGeminiQuotaError(text)) {
-            workerGeminiTtsCooldownUntil = Date.now() + extractQuotaCooldownMs(text);
-            break;
-          }
-          continue;
-        }
-
-        const outer = JSON.parse(text) as {
-          candidates?: Array<{
-            content?: {
-              parts?: Array<{
-                inlineData?: { data?: string; mimeType?: string };
-              }>;
-            };
-          }>;
-        };
-        const inlineAudio = outer?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-        const base64Audio = inlineAudio?.data;
-        if (base64Audio) {
-          const rawBytes = base64ToUint8Array(base64Audio);
-          const wavBytes = ensureWavBytes(rawBytes, inlineAudio?.mimeType);
-          if (wavBytes.byteLength > 44) {
-            setWorkerTtsCache(cacheKey, { bytes: wavBytes, contentType: 'audio/wav' });
-            return audioBytesResponse(
-              wavBytes,
-              'audio/wav',
-              'gemini',
-              'public, max-age=86400'
-            );
-          }
+        } else if (upstream.status === 429 || isGeminiQuotaError(text)) {
+          workerGeminiTtsCooldownUntil = Date.now() + extractQuotaCooldownMs(text);
+          fallbackReason = 'quota_429';
+        } else {
+          fallbackReason = `tts_${upstream.status}`;
         }
       } catch {
-        // Try next Gemini TTS model or fallback stream
+        // Proceed to Google TTS fallback
       } finally {
         clearTimeout(timer);
       }
@@ -674,7 +864,8 @@ async function handleWorkerTtsRequest(
       cachedFallback.bytes,
       cachedFallback.contentType,
       'fallback',
-      'no-store'
+      'no-store',
+      { fallbackReason }
     );
   }
 
@@ -709,7 +900,7 @@ async function handleWorkerTtsRequest(
     }
 
     setWorkerTtsFallbackCache(cacheKey, { bytes: merged, contentType: 'audio/mpeg' });
-    return audioBytesResponse(merged, 'audio/mpeg', 'fallback', 'no-store');
+    return audioBytesResponse(merged, 'audio/mpeg', 'fallback', 'no-store', { fallbackReason });
   } catch {
     return jsonResponse(
       { error: 'Arabic TTS audio stream is currently unavailable.' },
@@ -761,7 +952,7 @@ async function handleWorkerWordAnalyze(
     return jsonResponse({ ...cached, source: 'cache' });
   }
 
-  const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+  const { apiKey } = await resolveWorkerGeminiKey(env);
   if (!apiKey) {
     const fallback = buildResilientWordAnalysis(
       trimmedWord,
@@ -927,14 +1118,16 @@ Return strict JSON with keys:
 }
 
 async function handleWorkerGeminiPing(env: WorkerEnv): Promise<Response> {
-  const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+  const { apiKey, source: keySource } = await resolveWorkerGeminiKey(env);
   if (!apiKey) {
     return jsonResponse({
       ok: false,
       configured: false,
       status: 500,
       source: 'None',
-      message: 'Worker GEMINI_API_KEY is not configured.',
+      runtime: 'cloudflare-worker',
+      message:
+        'Worker GEMINI_API_KEY is not configured. Add it in Cloudflare Workers > Settings > Variables and Secrets.',
     });
   }
 
@@ -972,7 +1165,8 @@ async function handleWorkerGeminiPing(env: WorkerEnv): Promise<Response> {
           configured: true,
           status: 200,
           modelUsed: modelName,
-          source: 'Server Environment (GEMINI_API_KEY)',
+          source: keySource,
+          runtime: 'cloudflare-worker',
           message: 'Server AI connectivity verified.',
         });
       }
@@ -986,7 +1180,8 @@ async function handleWorkerGeminiPing(env: WorkerEnv): Promise<Response> {
         configured: true,
         status: upstream.status,
         modelUsed: modelName,
-        source: 'Server Environment (GEMINI_API_KEY)',
+        source: keySource,
+        runtime: 'cloudflare-worker',
         message: lastMessage.slice(0, 300),
       });
     } catch (err) {
@@ -1000,7 +1195,8 @@ async function handleWorkerGeminiPing(env: WorkerEnv): Promise<Response> {
     ok: false,
     configured: true,
     status: lastStatus,
-    source: 'Server Environment (GEMINI_API_KEY)',
+    source: keySource,
+    runtime: 'cloudflare-worker',
     message: lastMessage.slice(0, 300),
   });
 }
@@ -1021,7 +1217,7 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
 }> {
   const { env, dateKey, missingCounts, existingTopics } = params;
   const seenTopics = buildExistingTopicSet(existingTopics);
-  const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+  const { apiKey } = await resolveWorkerGeminiKey(env);
 
   const generatedLessons: Lesson[] = [];
   const filledCounts: Record<ProficiencyLevel, number> = {
@@ -1241,11 +1437,12 @@ export default {
       if (request.method !== 'GET' && request.method !== 'POST') {
         return methodNotAllowedResponse(request.method, ['GET', 'POST']);
       }
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey, source } = await resolveWorkerGeminiKey(env);
       return jsonResponse({
         ok: true,
         configured: Boolean(apiKey),
-        source: apiKey ? 'Server Environment (GEMINI_API_KEY)' : 'None',
+        source: apiKey ? source : 'None',
+        runtime: 'cloudflare-worker',
       });
     }
 
@@ -1350,7 +1547,7 @@ export default {
         return jsonResponse({ error: { message: 'Invalid JSON request body.' } }, 400);
       }
 
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
       if (!apiKey) {
         return jsonResponse(
           {
@@ -1486,7 +1683,7 @@ export default {
         return jsonResponse({ phrases: cached, source: 'cache' });
       }
 
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
       if (!apiKey) {
         workerLessonPhrasesCache.set(cacheKey, curated);
         return jsonResponse({ phrases: curated, source: 'curated' });
@@ -1609,7 +1806,7 @@ export default {
             .slice(-18)
         : [];
 
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
       if (apiKey) {
         const antiRepeat =
           cleanPrevious.length > 0
@@ -1712,7 +1909,7 @@ export default {
       const cleanTopic =
         (typeof topic === 'string' ? topic.trim() : '') || 'الحياةُ اليَوميّةُ والقراءةُ';
       const targetLevel = normalizeProficiencyLevel(level);
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
 
       if (apiKey) {
         const lengthGuidance =
@@ -1832,7 +2029,7 @@ export default {
         return unique;
       };
 
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
       if (apiKey) {
         const levelDirective = concisePractice
           ? 'EVERY sentence MUST be concise and crystal-clear (4–8 Arabic words max).'
@@ -1938,7 +2135,7 @@ export default {
         advanced: { en: 'Advanced', ar: 'المتقدم' },
       };
 
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
       if (apiKey && cleanWords.length > 0) {
         const wordsSummary = cleanWords
           .map(
@@ -2066,7 +2263,7 @@ export default {
         ? words.filter((w) => w.wordWithTashkeel?.trim() && w.englishMeaning?.trim()).slice(0, 8)
         : [];
       const chosenScenario = customTopic?.trim() || scenarioId?.trim() || 'cafe';
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
 
       if (apiKey) {
         const wordsPrompt =
@@ -2155,7 +2352,7 @@ export default {
       if (!cleanBase64) {
         return jsonResponse({ ok: false, error: { message: 'Image data is required.' } }, 400);
       }
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
       if (!apiKey) {
         return jsonResponse(
           { ok: false, error: { message: 'خدمة استخراج النص غير متوفرة حالياً.' } },
@@ -2299,7 +2496,7 @@ export default {
       ]);
       const safeMime = allowedMimes.has(rawMime) ? rawMime : 'audio/webm';
 
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
       if (!apiKey) {
         return jsonResponse({ ok: false, transcriptAr: '', error: 'Transcription unavailable.' });
       }
@@ -2388,7 +2585,7 @@ export default {
         return jsonResponse(buildFallbackFreeSpeechEvaluation('', undefined, targetLevel));
       }
 
-      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      const { apiKey } = await resolveWorkerGeminiKey(env);
       if (!apiKey) {
         return jsonResponse(
           buildFallbackFreeSpeechEvaluation(

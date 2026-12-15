@@ -87,12 +87,27 @@ const serverWordCache = new Map<string, WordAnalysis>();
 const serverLessonPhrasesCache = new Map<string, DetectedArabicPhrase[]>();
 const MAX_CACHE_ENTRIES = 500;
 
-function getConfiguredApiKey(): string | null {
-  const key = (process.env.GEMINI_API_KEY || '').trim();
-  if (!key || key === 'MY_GEMINI_API_KEY') {
-    return null;
+function getConfiguredApiKeyWithSource(): { apiKey: string | null; source: string } {
+  const candidates: Array<{ raw: string | undefined; source: string }> = [
+    { raw: process.env.GEMINI_API_KEY, source: 'Server Environment (GEMINI_API_KEY)' },
+    {
+      raw: process.env.GOOGLE_GEMINI_API_KEY,
+      source: 'Server Environment (GOOGLE_GEMINI_API_KEY)',
+    },
+    { raw: process.env.GOOGLE_API_KEY, source: 'Server Environment (GOOGLE_API_KEY)' },
+    { raw: process.env.API_KEY, source: 'Server Environment (API_KEY)' },
+  ];
+  for (const candidate of candidates) {
+    const key = (candidate.raw || '').trim();
+    if (key && key !== 'MY_GEMINI_API_KEY') {
+      return { apiKey: key, source: candidate.source };
+    }
   }
-  return key;
+  return { apiKey: null, source: 'None' };
+}
+
+function getConfiguredApiKey(): string | null {
+  return getConfiguredApiKeyWithSource().apiKey;
 }
 
 function createServerGeminiClient(apiKey: string): GoogleGenAI {
@@ -109,20 +124,28 @@ function createServerGeminiClient(apiKey: string): GoogleGenAI {
   });
 }
 
+let cachedModuleAudioAiKey = '';
+let cachedModuleAudioAiClient: GoogleGenAI | null = null;
+
 function createServerTtsGeminiClient(apiKey: string): GoogleGenAI {
   const cleanKey = apiKey.trim();
+  if (cachedModuleAudioAiClient && cachedModuleAudioAiKey === cleanKey) {
+    return cachedModuleAudioAiClient;
+  }
   const headers: Record<string, string> = {
     'User-Agent': 'aistudio-build',
   };
   if (cleanKey.startsWith('ya29.')) {
     headers.Authorization = `Bearer ${cleanKey}`;
   }
-  // speechMetadata and speechConfig require v1beta
-  return new GoogleGenAI({
+  // speech_metadata, speech_config, and gemini-3.8-*-tts require v1beta
+  cachedModuleAudioAiKey = cleanKey;
+  cachedModuleAudioAiClient = new GoogleGenAI({
     apiKey: cleanKey,
     apiVersion: 'v1beta',
     httpOptions: { headers },
   });
+  return cachedModuleAudioAiClient;
 }
 
 const SERVER_TEXT_MODEL_FALLBACK_ORDER = [
@@ -2077,51 +2100,119 @@ const handleTtsRequest = async (req: any, res: any) => {
     return res.send(cachedAudio.buffer);
   }
 
-  // Primary: expressive neural Gemini TTS (v1beta) when key & quota are available
+  // Primary: expressive neural Gemini TTS (v1beta interactions) when key & quota are available
   const apiKey = getConfiguredApiKey();
+  let fallbackReason = !apiKey
+    ? 'missing_key'
+    : Date.now() < geminiTtsCooldownUntil
+      ? 'cooldown'
+      : cleanText.length > 900
+        ? 'text_too_long'
+        : 'none';
   const canAttemptGeminiTts =
     Boolean(apiKey) && Date.now() >= geminiTtsCooldownUntil && cleanText.length <= 900;
 
   if (canAttemptGeminiTts && apiKey) {
-    const ttsAi = createServerTtsGeminiClient(apiKey);
+    const audioAi = createServerTtsGeminiClient(apiKey);
     const geminiTimeoutMs =
-      mode === 'word' ? 8500 : cleanText.length > 420 ? 15000 : 12000;
+      mode === 'word' ? 10000 : cleanText.length > 420 ? 18000 : 14000;
 
-    const attempts: Array<{ model: string; useSpeechMetadata: boolean }> = [
-      { model: 'gemini-3.8-flash-lite-tts', useSpeechMetadata: true },
-      { model: 'gemini-3.8-flash-lite-tts', useSpeechMetadata: false },
-      { model: 'gemini-3.8-flash-tts', useSpeechMetadata: false },
+    const interactionAttempts: Array<{ model: string; withMetadata: boolean }> = [
+      { model: 'gemini-3.8-flash-lite-tts', withMetadata: true },
+      { model: 'gemini-3.8-flash-lite-tts', withMetadata: false },
+      { model: 'gemini-3.8-flash-tts', withMetadata: true },
     ];
 
-    for (const attempt of attempts) {
+    for (const attempt of interactionAttempts) {
       try {
-        const partPayload = attempt.useSpeechMetadata
-          ? {
-              text: cleanText,
-              speechMetadata: {
-                style: styleHint,
+        const inputPayload = attempt.withMetadata
+          ? [
+              {
+                type: 'text' as const,
+                text: cleanText,
+                annotations: [
+                  {
+                    type: 'speech_metadata' as const,
+                    style: styleHint,
+                  },
+                ],
               },
-            }
-          : {
-              text:
-                mode === 'word'
-                  ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form (سكون الوقف): ${cleanText}`
-                  : `Read this Arabic text naturally and fluently at normal conversational native Arabic pace, respecting every diacritic: ${cleanText}`,
-            };
+            ]
+          : mode === 'word'
+            ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form: ${cleanText}`
+            : `Read this Arabic text naturally and fluently at normal native pace, respecting every diacritic: ${cleanText}`;
+
+        const ttsTimeout = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('TTS_TIMEOUT')), geminiTimeoutMs)
+        );
+
+        const interaction = await Promise.race([
+          audioAi.interactions.create({
+            model: attempt.model,
+            input: inputPayload,
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [{ voice: 'Kore' }],
+            },
+            store: false,
+          }),
+          ttsTimeout,
+        ]);
+
+        const outputAudio = interaction.output_audio;
+        if (outputAudio?.data) {
+          const rawBuffer = Buffer.from(outputAudio.data, 'base64');
+          const wavBuffer = ensureWavBuffer(rawBuffer, outputAudio.mime_type);
+          if (wavBuffer.length > 44) {
+            setServerTtsCache(cacheKey, { buffer: wavBuffer, contentType: 'audio/wav' });
+            res.setHeader('Content-Type', 'audio/wav');
+            res.setHeader('X-Qalam-Tts-Source', 'gemini');
+            res.setHeader('X-Qalam-Tts-Model', attempt.model);
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            return res.send(wavBuffer);
+          }
+        }
+        fallbackReason = 'empty_interaction_audio';
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/401|403|UNAUTHENTICATED|API_KEY_SERVICE_BLOCKED|API keys are not supported/i.test(msg)) {
+          geminiTtsCooldownUntil = Date.now() + 5 * 60 * 1000;
+          fallbackReason = /401/.test(msg) ? 'auth_401' : 'auth_403';
+          console.info(
+            '[TTS Server] Gemini TTS auth/permission restricted temporarily; using fallback stream.'
+          );
+          break;
+        }
+        if (isGeminiQuotaError(msg)) {
+          const cooldownMs = extractQuotaCooldownMs(msg);
+          geminiTtsCooldownUntil = Date.now() + cooldownMs;
+          fallbackReason = 'quota_429';
+          console.info(
+            `[TTS Server] Gemini TTS quota reached; using fallback stream for ${Math.round(cooldownMs / 1000)}s.`
+          );
+          break;
+        }
+        fallbackReason = /TTS_TIMEOUT/i.test(msg) ? 'timeout' : 'interactions_error';
+        console.info(`[TTS Server] Retry/fallback after ${attempt.model} interactions error:`, msg);
+      }
+    }
+
+    // Secondary Neural Fallback: gemini-2.5-flash-preview-tts via generateContent
+    if (fallbackReason !== 'auth_401' && fallbackReason !== 'auth_403' && fallbackReason !== 'quota_429') {
+      try {
+        const promptText =
+          mode === 'word'
+            ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form: ${cleanText}`
+            : `Read this Arabic text naturally and fluently at normal conversational native Arabic pace, respecting every diacritic: ${cleanText}`;
 
         const ttsTimeout = new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('TTS_TIMEOUT')), geminiTimeoutMs)
         );
 
         const response = await Promise.race([
-          ttsAi.models.generateContent({
-            model: attempt.model,
-            contents: [
-              {
-                role: 'user',
-                parts: [partPayload],
-              },
-            ],
+          audioAi.models.generateContent({
+            model: 'gemini-2.5-flash-preview-tts',
+            contents: [{ role: 'user', parts: [{ text: promptText }] }],
             config: {
               responseModalities: ['AUDIO'],
               speechConfig: {
@@ -2143,32 +2234,17 @@ const handleTtsRequest = async (req: any, res: any) => {
             setServerTtsCache(cacheKey, { buffer: wavBuffer, contentType: 'audio/wav' });
             res.setHeader('Content-Type', 'audio/wav');
             res.setHeader('X-Qalam-Tts-Source', 'gemini');
+            res.setHeader('X-Qalam-Tts-Model', 'gemini-2.5-flash-preview-tts');
             res.setHeader('Cache-Control', 'public, max-age=86400');
             return res.send(wavBuffer);
           }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (/401|403|UNAUTHENTICATED|API_KEY_SERVICE_BLOCKED|API keys are not supported/i.test(msg)) {
-          geminiTtsCooldownUntil = Date.now() + 10 * 60 * 1000;
-          console.info(
-            '[TTS Server] Gemini TTS auth/permission restricted temporarily; using fallback stream.'
-          );
-          break;
-        }
         if (isGeminiQuotaError(msg)) {
-          const cooldownMs = extractQuotaCooldownMs(msg);
-          geminiTtsCooldownUntil = Date.now() + cooldownMs;
-          console.info(
-            `[TTS Server] Gemini TTS quota reached; using fallback stream for ${Math.round(cooldownMs / 1000)}s.`
-          );
-          break;
+          geminiTtsCooldownUntil = Date.now() + extractQuotaCooldownMs(msg);
+          fallbackReason = 'quota_429';
         }
-        if (/400|INVALID_ARGUMENT|404|NOT_FOUND|503|UNAVAILABLE|TTS_TIMEOUT/i.test(msg)) {
-          console.info(`[TTS Server] Retry/fallback after ${attempt.model} error:`, msg);
-          continue;
-        }
-        console.info('[TTS Server] Gemini TTS unavailable, trying next model/fallback:', msg);
       }
     }
   }
@@ -2177,6 +2253,7 @@ const handleTtsRequest = async (req: any, res: any) => {
   if (cachedFallback && cachedFallback.expiresAt > Date.now()) {
     res.setHeader('Content-Type', cachedFallback.contentType);
     res.setHeader('X-Qalam-Tts-Source', 'fallback');
+    res.setHeader('X-Qalam-Tts-Fallback-Reason', fallbackReason);
     res.setHeader('Cache-Control', 'no-store');
     return res.send(cachedFallback.buffer);
   }
@@ -2215,6 +2292,7 @@ const handleTtsRequest = async (req: any, res: any) => {
 
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('X-Qalam-Tts-Source', 'fallback');
+    res.setHeader('X-Qalam-Tts-Fallback-Reason', fallbackReason);
     res.setHeader('Cache-Control', 'no-store');
     return res.send(merged);
   } catch (err) {
@@ -2843,11 +2921,12 @@ function getTodayUtcOrLocalDateKey(): string {
 }
 
 const handleGeminiStatusRequest = (_req: express.Request, res: express.Response) => {
-  const apiKey = getConfiguredApiKey();
+  const { apiKey, source } = getConfiguredApiKeyWithSource();
   return res.json({
     ok: true,
     configured: Boolean(apiKey),
-    source: apiKey ? 'Server Environment (GEMINI_API_KEY)' : 'None',
+    source: apiKey ? source : 'None',
+    runtime: 'node-express',
   });
 };
 
@@ -4290,13 +4369,14 @@ Requirements:
 });
 
 const handleGeminiPingRequest = async (_req: express.Request, res: express.Response) => {
-  const apiKey = getConfiguredApiKey();
+  const { apiKey, source: keySource } = getConfiguredApiKeyWithSource();
   if (!apiKey) {
     return res.json({
       ok: false,
       configured: false,
       status: 500,
       source: 'None',
+      runtime: 'node-express',
       message: 'Server GEMINI_API_KEY is not configured.',
     });
   }
@@ -4332,7 +4412,8 @@ const handleGeminiPingRequest = async (_req: express.Request, res: express.Respo
         configured: true,
         status: 200,
         modelUsed: modelName,
-        source: 'Server Environment (GEMINI_API_KEY)',
+        source: keySource,
+        runtime: 'node-express',
         message: 'Server AI connectivity verified.',
       });
     } catch (err) {
@@ -4351,7 +4432,8 @@ const handleGeminiPingRequest = async (_req: express.Request, res: express.Respo
         configured: true,
         status,
         modelUsed: modelName,
-        source: 'Server Environment (GEMINI_API_KEY)',
+        source: keySource,
+        runtime: 'node-express',
         message,
       });
     }
@@ -4361,7 +4443,8 @@ const handleGeminiPingRequest = async (_req: express.Request, res: express.Respo
     ok: false,
     configured: true,
     status: lastStatus,
-    source: 'Server Environment (GEMINI_API_KEY)',
+    source: keySource,
+    runtime: 'node-express',
     message: lastMessage,
   });
 };
