@@ -1239,9 +1239,40 @@ export function ExamsView({
             );
         const hintShown = hasSmartHints && Boolean(revealedHints[currentQuestion.id]);
         const isCurrentAnswered = selectedAnswers[currentQuestion.id] !== undefined;
-        const firstLetterAr = stripTashkeel(currentQuestion.targetWordAr || '').trim().charAt(0);
-        const correctOptText = currentQuestion.options[currentQuestion.correctIndex] ?? '';
-        const hintFirstCharEn = correctOptText.trim().charAt(0);
+
+        const rawTargetLetters = stripTashkeel(currentQuestion.targetWordAr || '')
+          .trim()
+          .replace(/[\s\p{P}\u0640]/gu, '');
+        const coreHintLetters =
+          rawTargetLetters.startsWith('ال') && rawTargetLetters.length > 3
+            ? rawTargetLetters.slice(2)
+            : rawTargetLetters;
+        const hintLettersCount = coreHintLetters.length;
+        const hintUsesMiddle = hintLettersCount >= 3 && coreHintLetters.endsWith('ة');
+        const hintArabicChar =
+          hintLettersCount >= 2
+            ? hintUsesMiddle
+              ? coreHintLetters[Math.floor(hintLettersCount / 2)]
+              : coreHintLetters[hintLettersCount - 1]
+            : '';
+
+        const normalizedPromptAr = stripTashkeel(currentQuestion.promptAr || '')
+          .replace(/[\s\p{P}\u0640]/gu, '')
+          .trim();
+        const usagePromptLeaksOption =
+          currentQuestion.type === 'usage' &&
+          currentQuestion.options.some((opt) => {
+            const optNorm = stripTashkeel(opt || '')
+              .replace(/[\s\p{P}\u0640]/gu, '')
+              .trim();
+            return optNorm.length >= 6 && normalizedPromptAr.includes(optNorm);
+          });
+        const displayPromptAr =
+          currentQuestion.type === 'usage' && !isCurrentAnswered && usagePromptLeaksOption
+            ? currentQuestion.targetWordAr
+              ? `اختر الجملة العربية الأصحَّ استخداماً لكلمة «${applySmartPartialTashkeel(currentQuestion.targetWordAr)}»:`
+              : 'اختر الجملة العربية الأصحَّ استخداماً:'
+            : applySmartPartialTashkeel(currentQuestion.promptAr);
 
         return (
         <div className="rounded-2xl border border-[#DCE5D3] bg-white p-6 sm:p-8 shadow-sm space-y-6 animate-fade-slide-up">
@@ -1367,15 +1398,33 @@ export function ExamsView({
                   <Lightbulb className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>تلميح ذكي · Smart Hint</span>
                 </div>
-                <p className="leading-relaxed">
-                  {matchedCard?.root
-                    ? `الجذر: ${matchedCard.root}`
-                    : firstLetterAr
-                      ? `الحرف الأول: «${firstLetterAr}»`
-                      : ''}
-                  {matchedCard?.partOfSpeech ? ` · Type: ${matchedCard.partOfSpeech}` : ''}
-                  {matchedCard?.transliteration ? ` · (${matchedCard.transliteration})` : ''}
-                  {hintFirstCharEn ? ` · Starts with "${hintFirstCharEn}..."` : ''}
+                <p dir="ltr" className="leading-relaxed text-left">
+                  {matchedCard?.root ? `Root: ${matchedCard.root}` : ''}
+                  {matchedCard?.partOfSpeech
+                    ? `${matchedCard?.root ? ' · ' : ''}Type: ${matchedCard.partOfSpeech}`
+                    : ''}
+                  {hintLettersCount > 0 && currentQuestion.type !== 'usage' ? (
+                    <>
+                      {(matchedCard?.root || matchedCard?.partOfSpeech) ? ' · ' : ''}
+                      <span>
+                        {hintLettersCount} {hintLettersCount === 1 ? 'letter' : 'letters'}
+                      </span>
+                      {hintArabicChar && (
+                        <>
+                          <span> · {hintUsesMiddle ? 'Middle letter' : 'Ends with'} &ldquo;</span>
+                          <bdi dir="rtl" className="font-arabic-cairo font-bold">
+                            {hintArabicChar}
+                          </bdi>
+                          <span>&rdquo;</span>
+                        </>
+                      )}
+                    </>
+                  ) : null}
+                  {!matchedCard?.root &&
+                  !matchedCard?.partOfSpeech &&
+                  (hintLettersCount === 0 || currentQuestion.type === 'usage')
+                    ? 'Focus on sentence flow, word form, and grammar fit.'
+                    : ''}
                 </p>
               </div>
             )}
@@ -1385,7 +1434,7 @@ export function ExamsView({
               lang="ar"
               className="font-arabic-scheherazade text-2xl sm:text-3xl font-bold text-[#2D3B22] text-right leading-[1.9]"
             >
-              {applySmartPartialTashkeel(currentQuestion.promptAr)}
+              {displayPromptAr}
             </p>
 
             {currentQuestion.contextSentenceAr && (currentQuestion.type !== 'usage' || isCurrentAnswered) && (
@@ -1414,9 +1463,9 @@ export function ExamsView({
                 'border-[#DCE5D3] bg-white text-[#1F2718] hover:border-[#D4A338] hover:bg-[#FAFBF8]';
               if (isAnswered) {
                 if (isCorrect) {
-                  cls = 'border-[#2D3B22] bg-[#EEF2E9] text-[#2D3B22] ring-2 ring-[#2D3B22]/20';
+                  cls = 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-500/25';
                 } else if (isPicked) {
-                  cls = 'border-[#C2410C] bg-[#FEF2E8] text-[#9A3412] ring-2 ring-[#C2410C]/20';
+                  cls = 'border-red-600 bg-red-50 text-red-950 ring-2 ring-red-500/25';
                 } else {
                   cls = 'border-[#DCE5D3]/70 bg-[#FAFBF8] text-[#6B7861]';
                 }
@@ -1444,10 +1493,10 @@ export function ExamsView({
                     {opt}
                   </span>
                   {isAnswered && isCorrect && (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2D3B22]" aria-hidden="true" />
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
                   )}
                   {isAnswered && isPicked && !isCorrect && (
-                    <XCircle className="h-4 w-4 shrink-0 text-[#C2410C]" aria-hidden="true" />
+                    <XCircle className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
                   )}
                 </button>
               );

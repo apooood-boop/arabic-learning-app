@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, typ
 import {
   ArrowLeft,
   BookOpen,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Crown,
   Feather,
+  Highlighter,
   Loader2,
   Lock,
   Minus,
@@ -20,6 +23,7 @@ import {
   Sparkles,
   Square,
   Sun,
+  Type,
   Video,
   Volume2,
   X,
@@ -27,6 +31,7 @@ import {
 } from 'lucide-react';
 import {
   ArabicFontStyle,
+  DetectedArabicPhrase,
   Lesson,
   LessonQuizQuestion,
   NoteContextTag,
@@ -44,6 +49,11 @@ import {
   REWARDS_SHOP_CATALOG,
 } from '../data/rewardsCatalog';
 import {
+  doesPhraseMatchTokensAt,
+  extractCuratedPhrasesFromText,
+  normalizeArabicPhraseTokens,
+} from '../data/arabicPhrases';
+import {
   applySmartPartialTashkeel,
   countArabicWords,
   extractYouTubeVideoId,
@@ -58,7 +68,7 @@ import {
   tokenizeArabicParagraph,
   unlockArabicAudioContext,
 } from '../utils/arabic';
-import { generateLessonQuizClient } from '../utils/geminiClient';
+import { extractLessonPhrasesClient, generateLessonQuizClient } from '../utils/geminiClient';
 import { ActiveWordSelection } from './WordContextMenu';
 import {
   normalizeSpeechRate,
@@ -672,6 +682,27 @@ export function LessonReader({
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const suppressNextClickRef = useRef(false);
+  const toolbarMenusRef = useRef<HTMLDivElement>(null);
+  const proseContainerRef = useRef<HTMLDivElement>(null);
+  const selectionTimerRef = useRef<number | null>(null);
+
+  // Reader organized toolbar dropdown state ('font' | 'size' | 'theme' | null)
+  const [openToolbarMenu, setOpenToolbarMenu] = useState<'font' | 'size' | 'theme' | null>(null);
+
+  // Highlighting multi-word expressions, idioms & connectors (OFF by default until toggled)
+  const [showPhrases, setShowPhrases] = useState(false);
+  const [detectedPhrases, setDetectedPhrases] = useState<DetectedArabicPhrase[]>(() =>
+    extractCuratedPhrasesFromText(lesson.textAr)
+  );
+  const [phrasesLoading, setPhrasesLoading] = useState(false);
+  const [phrasesFetchedKey, setPhrasesFetchedKey] = useState<string | null>(null);
+  const [hoveredPhraseSpanId, setHoveredPhraseSpanId] = useState<string | null>(null);
+  const [floatingSelection, setFloatingSelection] = useState<{
+    phraseAr: string;
+    contextSentence: string;
+    wordCount: number;
+    rect: { top: number; left: number; bottom: number; right: number; width: number };
+  } | null>(null);
 
   const youtubeVideoId = extractYouTubeVideoId(lesson.youtubeUrl);
   const hasVideoUrl = lesson.contentType !== 'text' && Boolean(youtubeVideoId);
@@ -734,6 +765,67 @@ export function LessonReader({
     () => buildLessonStructure(paragraphs),
     [paragraphs]
   );
+
+  // Build non-overlapping multi-word phrase spans per sentence when detectedPhrases are available
+  const { sentencePhraseTokenMap, matchedPhraseCount } = useMemo(() => {
+    const tokenMap = new Map<
+      string,
+      { spanId: string; phrase: DetectedArabicPhrase; contextSentence: string }
+    >();
+    const uniqueSpans = new Set<string>();
+
+    if (detectedPhrases.length === 0) {
+      return { sentencePhraseTokenMap: tokenMap, matchedPhraseCount: 0 };
+    }
+
+    const sortedPhrases = [...detectedPhrases]
+      .map((phrase) => ({
+        phrase,
+        tokens: normalizeArabicPhraseTokens(phrase.phraseAr || phrase.diacritizedAr),
+      }))
+      .filter((entry) => entry.tokens.length >= 2)
+      .sort((a, b) => b.tokens.length - a.tokens.length);
+
+    for (const sentence of allSentences) {
+      const arabicTokens = sentence.tokens.filter((t) => t.isArabicWord);
+      if (arabicTokens.length < 2) continue;
+      const normalizedSentWords = arabicTokens.map((t) => normalizeArabicWord(t.core));
+      const occupiedIndices = new Set<number>();
+
+      for (const candidate of sortedPhrases) {
+        const len = candidate.tokens.length;
+        if (len > normalizedSentWords.length) continue;
+        for (let start = 0; start <= normalizedSentWords.length - len; start += 1) {
+          let overlaps = false;
+          for (let offset = 0; offset < len; offset += 1) {
+            if (occupiedIndices.has(start + offset)) {
+              overlaps = true;
+              break;
+            }
+          }
+          if (overlaps) continue;
+          if (!doesPhraseMatchTokensAt(normalizedSentWords, start, candidate.tokens)) continue;
+
+          const spanId = `s${sentence.sentenceIndex}-p${start}-${candidate.phrase.normalizedKey}`;
+          uniqueSpans.add(candidate.phrase.normalizedKey);
+          for (let offset = 0; offset < len; offset += 1) {
+            occupiedIndices.add(start + offset);
+            const tok = arabicTokens[start + offset];
+            tokenMap.set(tok.id, {
+              spanId,
+              phrase: candidate.phrase,
+              contextSentence: sentence.rawText,
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      sentencePhraseTokenMap: tokenMap,
+      matchedPhraseCount: uniqueSpans.size,
+    };
+  }, [allSentences, detectedPhrases]);
 
   const isVideoSyncActive = Boolean(
     hasVideoUrl &&
@@ -943,6 +1035,13 @@ export function LessonReader({
     setIsLessonCompleted(false);
     hasCelebratedLessonRef.current = false;
     setLessonConfettiBurst(null);
+    setOpenToolbarMenu(null);
+    setShowPhrases(false);
+    setDetectedPhrases(extractCuratedPhrasesFromText(lesson.textAr));
+    setPhrasesLoading(false);
+    setPhrasesFetchedKey(null);
+    setHoveredPhraseSpanId(null);
+    setFloatingSelection(null);
     if (confettiTimerRef.current !== null) {
       window.clearTimeout(confettiTimerRef.current);
       confettiTimerRef.current = null;
@@ -959,6 +1058,10 @@ export function LessonReader({
         window.clearTimeout(confettiTimerRef.current);
         confettiTimerRef.current = null;
       }
+      if (selectionTimerRef.current !== null) {
+        window.clearTimeout(selectionTimerRef.current);
+        selectionTimerRef.current = null;
+      }
     };
   }, [
     lesson.id,
@@ -968,6 +1071,109 @@ export function LessonReader({
     stopKaraoke,
     clearFallbackTimer,
   ]);
+
+  // Close open toolbar dropdowns on outside click / touch or Escape key
+  useEffect(() => {
+    if (!openToolbarMenu) return;
+    const handleOutside = (e: globalThis.MouseEvent | globalThis.TouchEvent) => {
+      if (toolbarMenusRef.current && !toolbarMenusRef.current.contains(e.target as Node)) {
+        setOpenToolbarMenu(null);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenToolbarMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [openToolbarMenu]);
+
+  const inspectProseTextSelection = useCallback(() => {
+    const container = proseContainerRef.current;
+    const sel = window.getSelection();
+    if (!container || !sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      setFloatingSelection(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) {
+      setFloatingSelection(null);
+      return;
+    }
+
+    const rawSelected = sel
+      .toString()
+      .replace(/\s+/g, ' ')
+      .replace(/^[«»"'()[\]{}.,،؛:؟!\-—\s]+|[«»"'()[\]{}.,،؛:؟!\-—\s]+$/g, '')
+      .trim();
+
+    if (!rawSelected) {
+      setFloatingSelection(null);
+      return;
+    }
+
+    const numWords = countArabicWords(rawSelected);
+    if (numWords < 2 || numWords > 8) {
+      setFloatingSelection(null);
+      return;
+    }
+
+    const rect = range.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      setFloatingSelection(null);
+      return;
+    }
+
+    const anchorEl =
+      range.startContainer.nodeType === Node.TEXT_NODE
+        ? range.startContainer.parentElement
+        : (range.startContainer as HTMLElement | null);
+    const sentenceHost = anchorEl?.closest('[data-sentence-text]') as HTMLElement | null;
+    const paragraphHost = anchorEl?.closest('[data-paragraph-text]') as HTMLElement | null;
+    const contextSentence =
+      sentenceHost?.dataset.sentenceText ||
+      paragraphHost?.dataset.paragraphText ||
+      rawSelected;
+
+    setFloatingSelection({
+      phraseAr: rawSelected,
+      contextSentence,
+      wordCount: numWords,
+      rect: {
+        top: rect.top,
+        left: rect.left,
+        bottom: rect.bottom,
+        right: rect.right,
+        width: rect.width,
+      },
+    });
+  }, []);
+
+  useEffect(() => {
+    const handleSelectionChange = () => {
+      if (selectionTimerRef.current !== null) {
+        window.clearTimeout(selectionTimerRef.current);
+      }
+      selectionTimerRef.current = window.setTimeout(() => {
+        inspectProseTextSelection();
+      }, 140);
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange);
+      if (selectionTimerRef.current !== null) {
+        window.clearTimeout(selectionTimerRef.current);
+        selectionTimerRef.current = null;
+      }
+    };
+  }, [inspectProseTextSelection]);
 
   const triggerLessonCelebration = useCallback(
     (progressPercent: number) => {
@@ -1243,6 +1449,10 @@ export function LessonReader({
     clearWordLongPressTimer();
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null;
+      const activeSelection = window.getSelection()?.toString().trim();
+      if (activeSelection && activeSelection.length > 0) {
+        return;
+      }
       suppressNextClickRef.current = true;
       triggerWordFromElement(targetEl, coreWord, paragraphText);
       window.setTimeout(() => {
@@ -1270,11 +1480,13 @@ export function LessonReader({
     if (!isLocked) {
       setToolbarUnlockNotice(null);
       onUpdatePreferences({ ...preferences, fontStyle: fontValue });
+      setOpenToolbarMenu(null);
       return;
     }
 
     const shopItem = getShopItemForFont(fontValue);
     if (!shopItem) {
+      setOpenToolbarMenu(null);
       onOpenRewardsShop?.();
       return;
     }
@@ -1283,6 +1495,7 @@ export function LessonReader({
       const res = onUnlockFeatureInPlace(shopItem.id);
       if (res.ok) {
         onUpdatePreferences({ ...preferences, fontStyle: fontValue });
+        setOpenToolbarMenu(null);
         setToolbarUnlockNotice({
           ok: true,
           text:
@@ -1300,6 +1513,7 @@ export function LessonReader({
       return;
     }
 
+    setOpenToolbarMenu(null);
     onOpenRewardsShop?.();
   };
 
@@ -1307,11 +1521,13 @@ export function LessonReader({
     if (!isLocked) {
       setToolbarUnlockNotice(null);
       onUpdatePreferences({ ...preferences, readingTheme: themeValue });
+      setOpenToolbarMenu(null);
       return;
     }
 
     const shopItem = getShopItemForTheme(themeValue);
     if (!shopItem) {
+      setOpenToolbarMenu(null);
       onOpenRewardsShop?.();
       return;
     }
@@ -1320,6 +1536,7 @@ export function LessonReader({
       const res = onUnlockFeatureInPlace(shopItem.id);
       if (res.ok) {
         onUpdatePreferences({ ...preferences, readingTheme: themeValue });
+        setOpenToolbarMenu(null);
         setToolbarUnlockNotice({
           ok: true,
           text:
@@ -1337,7 +1554,100 @@ export function LessonReader({
       return;
     }
 
+    setOpenToolbarMenu(null);
     onOpenRewardsShop?.();
+  };
+
+  const handleTogglePhrasesHighlight = () => {
+    const nextState = !showPhrases;
+    setShowPhrases(nextState);
+    if (!nextState) return;
+
+    const lessonSig = `${lesson.id}::${lesson.level}::${lesson.textAr.length}`;
+    if (phrasesFetchedKey === lessonSig || phrasesLoading) return;
+
+    setPhrasesLoading(true);
+    void extractLessonPhrasesClient({
+      lessonId: lesson.id,
+      textAr: lesson.textAr,
+      level: lesson.level,
+    })
+      .then((phrases) => {
+        if (Array.isArray(phrases) && phrases.length > 0) {
+          const curated = extractCuratedPhrasesFromText(lesson.textAr);
+          const mergedMap = new Map<string, DetectedArabicPhrase>();
+          curated.forEach((p) => mergedMap.set(p.normalizedKey, p));
+          phrases.forEach((p) => {
+            if (p.normalizedKey && !mergedMap.has(p.normalizedKey)) {
+              mergedMap.set(p.normalizedKey, p);
+            }
+          });
+          setDetectedPhrases(Array.from(mergedMap.values()));
+        }
+        setPhrasesFetchedKey(lessonSig);
+      })
+      .catch(() => {
+        setPhrasesFetchedKey(lessonSig);
+      })
+      .finally(() => {
+        setPhrasesLoading(false);
+      });
+  };
+
+  const handleTriggerPhraseSpan = (
+    el: HTMLElement,
+    spanId: string,
+    phrase: DetectedArabicPhrase,
+    contextSentence: string
+  ) => {
+    if (isSpeaking) {
+      stopKaraoke();
+    }
+    const spanNodes = Array.from(
+      document.querySelectorAll(`[data-phrase-span="${spanId}"]`)
+    ) as HTMLElement[];
+    let rect = el.getBoundingClientRect();
+    if (spanNodes.length > 1) {
+      const rects = spanNodes.map((n) => n.getBoundingClientRect());
+      const top = Math.min(...rects.map((r) => r.top));
+      const left = Math.min(...rects.map((r) => r.left));
+      const bottom = Math.max(...rects.map((r) => r.bottom));
+      const right = Math.max(...rects.map((r) => r.right));
+      rect = new DOMRect(left, top, Math.max(1, right - left), Math.max(1, bottom - top));
+    }
+
+    onSelectWord({
+      word: phrase.diacritizedAr || phrase.phraseAr,
+      contextSentence,
+      lessonLevel: lesson.level,
+      isPhrase: true,
+      phraseCategory: phrase.category,
+      detectedPhrase: phrase,
+      anchorRect: {
+        top: rect.top,
+        left: rect.left,
+        bottom: rect.bottom,
+        right: rect.right,
+        width: rect.width,
+      },
+    });
+  };
+
+  const handleAnalyzeFloatingSelection = () => {
+    if (!floatingSelection) return;
+    if (isSpeaking) {
+      stopKaraoke();
+    }
+    const selData = floatingSelection;
+    window.getSelection()?.removeAllRanges();
+    setFloatingSelection(null);
+    onSelectWord({
+      word: selData.phraseAr,
+      contextSentence: selData.contextSentence,
+      lessonLevel: lesson.level,
+      isPhrase: true,
+      anchorRect: selData.rect,
+    });
   };
 
   const handleGenerateQuiz = async () => {
@@ -1488,9 +1798,9 @@ export function LessonReader({
       </div>
 
       {/* Main Reading Card with Light / Sepia / Dark Theme Support */}
-      <article className={`rounded-2xl border shadow-2xs overflow-hidden transition-colors duration-200 ${themeStyles.article}`}>
+      <article className={`rounded-2xl border shadow-2xs transition-colors duration-200 ${themeStyles.article}`}>
         {/* Lesson Title Banner */}
-        <div className={`border-b px-4 py-5 sm:px-10 sm:py-8 transition-colors duration-200 ${themeStyles.banner}`}>
+        <div className={`rounded-t-2xl border-b px-4 py-5 sm:px-10 sm:py-8 transition-colors duration-200 ${themeStyles.banner}`}>
           {(() => {
             const cleanEn = stripTashkeel(lesson.titleEn || '').trim();
             const cleanAr = stripTashkeel(lesson.titleAr || '').trim();
@@ -1545,15 +1855,15 @@ export function LessonReader({
           })()}
         </div>
 
-        {/* Media & Reader Controls Toolbar */}
-        <div className={`border-b px-4 py-3 sm:px-10 sm:py-3.5 flex flex-wrap items-center justify-between gap-3 sm:gap-4 transition-colors duration-200 ${themeStyles.toolbar}`}>
-          <div className="flex flex-wrap items-center gap-2.5">
+        {/* Organized Reader Toolbar (Audio + Clean Dropdown Menus z-40 + Actions) */}
+        <div className={`border-b px-4 py-3 sm:px-10 sm:py-3.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 transition-colors duration-200 relative z-30 ${themeStyles.toolbar}`}>
+          <div className="flex flex-wrap items-center gap-2">
             {wordCount > 0 && (
               <>
                 <button
                   type="button"
                   onClick={handleToggleSpeech}
-                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                  className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-4 py-1.5 text-xs font-semibold transition-all cursor-pointer touch-manipulation ${
                     isSpeaking
                       ? themeStyles.toolbarBtnActive
                       : `border ${themeStyles.toolbarBtn}`
@@ -1582,185 +1892,317 @@ export function LessonReader({
                     type="button"
                     onClick={stopKaraoke}
                     aria-label="Stop audio"
-                    className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${themeStyles.toolbarBtn}`}
+                    className={`inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer touch-manipulation ${themeStyles.toolbarBtn}`}
                   >
                     <Square className="h-3 w-3" aria-hidden="true" />
                     <span>إيقاف · Stop</span>
                   </button>
                 )}
 
-                {/* Flexible Playback Speed Selector (100% / 90% / 85% / 80% / 75%) */}
                 <SpeechSpeedControl rate={currentRate} onChange={handleChangeSpeed} />
               </>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() =>
-                onUpdatePreferences({
-                  ...preferences,
-                  showTashkeel: !preferences.showTashkeel,
-                })
-              }
-              className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                preferences.showTashkeel
-                  ? activeReadingTheme === 'dark'
-                    ? 'border-[#FACC15]/70 bg-[#3A2D14] text-[#FDE68A]'
-                    : 'border-[#D4A338] bg-[#FBF3DC] text-[#9A6F14]'
-                  : themeStyles.toolbarBtn
-              }`}
-            >
-              {preferences.showTashkeel ? 'تشكيل: مفعّل · Tashkeel: On' : 'تشكيل: متوقف · Off'}
-            </button>
+          <div ref={toolbarMenusRef} className="relative sm:static flex flex-wrap items-center gap-2">
+            {(() => {
+              const fontOptions = [
+                { value: 'scheherazade', label: 'Scheherazade', sample: 'نسخ واضح' },
+                { value: 'naskh', label: 'Naskh', sample: 'خط النسخ' },
+                { value: 'amiri', label: 'Amiri', sample: 'خط أميري' },
+                { value: 'heritage', label: 'Heritage', sample: 'تراثي' },
+              ] as const;
+              const activeFontObj =
+                fontOptions.find(
+                  (opt) =>
+                    preferences.fontStyle === opt.value ||
+                    (opt.value === 'scheherazade' && (preferences.fontStyle as string) === 'cairo')
+                ) || fontOptions[0];
 
-            <div
-              role="group"
-              aria-label="Arabic textbook font family"
-              className={`inline-flex max-w-full flex-wrap rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
-            >
-              {(
-                [
-                  { value: 'scheherazade', label: 'Scheherazade' },
-                  { value: 'naskh', label: 'Naskh' },
-                  { value: 'amiri', label: 'Amiri' },
-                  { value: 'heritage', label: 'Heritage' },
-                ] as const
-              ).map((fontOpt) => {
-                const isSelected =
-                  preferences.fontStyle === fontOpt.value ||
-                  (fontOpt.value === 'scheherazade' &&
-                    (preferences.fontStyle as string) === 'cairo');
-                const isLocked =
-                  Boolean(unlockedFonts) && !unlockedFonts?.includes(fontOpt.value);
-                const shopItem = isLocked ? getShopItemForFont(fontOpt.value) : undefined;
+              const themeOptions = [
+                { value: 'light', label: 'Light', ar: 'نهاري', icon: Sun, dot: 'bg-white border-[#DCE5D3]' },
+                { value: 'sepia', label: 'Warm Cream', ar: 'كريمي', icon: BookOpen, dot: 'bg-[#FBF4E4] border-[#C58E2B]' },
+                { value: 'dark', label: 'Calm Night', ar: 'ليلي', icon: Moon, dot: 'bg-[#161D12] border-[#FACC15]' },
+                { value: 'olive', label: 'Royal Olive', ar: 'زيتوني', icon: Crown, dot: 'bg-[#1F2A17] border-[#E8B948]' },
+                { value: 'andalusian', label: 'Andalusian', ar: 'أندلسي', icon: ScrollText, dot: 'bg-[#FBF5E4] border-[#B47B1B]' },
+                { value: 'midnight_gold', label: 'Midnight Gold', ar: 'حبر ذهبي', icon: Feather, dot: 'bg-[#0F131B] border-[#FACC15]' },
+              ] as const;
+              const activeThemeObj =
+                themeOptions.find((t) => t.value === activeReadingTheme) || themeOptions[0];
+              const ActiveThemeIcon = activeThemeObj.icon;
 
-                return (
-                  <button
-                    key={fontOpt.value}
-                    type="button"
-                    title={
-                      isLocked && shopItem
-                        ? `${shopItem.titleAr} · ${shopItem.titleEn} (${shopItem.price} pts — Click to unlock)`
-                        : fontOpt.label
-                    }
-                    onClick={() => handleSelectOrUnlockFont(fontOpt.value, isLocked)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      isSelected
-                        ? themeStyles.toolbarGroupActive
-                        : isLocked
-                        ? `${themeStyles.toolbarGroupIdle} opacity-90 hover:opacity-100`
-                        : themeStyles.toolbarGroupIdle
-                    }`}
-                  >
-                    <span>{fontOpt.label}</span>
-                    {isLocked && shopItem && (
-                      <span className="inline-flex items-center gap-0.5 rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
-                        <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                        <span>{shopItem.price} · Unlock</span>
-                      </span>
+              const dropdownSurfaceClass =
+                activeReadingTheme === 'dark' ||
+                activeReadingTheme === 'olive' ||
+                activeReadingTheme === 'midnight_gold'
+                  ? 'border-[#3D4E31] bg-[#192114] text-[#F3F6EE] shadow-2xl shadow-black/50'
+                  : 'border-[#DCE5D3] bg-white text-[#1F2718] shadow-xl shadow-[#182111]/12';
+
+              return (
+                <>
+                  {/* 1. Arabic Fonts Dropdown */}
+                  <div className="static sm:relative">
+                    <button
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={openToolbarMenu === 'font'}
+                      onClick={() =>
+                        setOpenToolbarMenu((prev) => (prev === 'font' ? null : 'font'))
+                      }
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
+                        openToolbarMenu === 'font'
+                          ? themeStyles.toolbarBtnActive
+                          : themeStyles.toolbarBtn
+                      }`}
+                    >
+                      <Type className="h-3.5 w-3.5 text-[#D4A338] shrink-0" aria-hidden="true" />
+                      <span className="font-arabic-cairo hidden sm:inline">الخط:</span>
+                      <span>{activeFontObj.label}</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          openToolbarMenu === 'font' ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {openToolbarMenu === 'font' && (
+                      <div
+                        role="menu"
+                        aria-label="Arabic textbook font family"
+                        className={`absolute left-0 right-0 mx-auto sm:left-auto sm:right-0 sm:mx-0 top-full mt-2 z-40 w-[min(17rem,calc(100vw-2rem))] sm:w-64 rounded-2xl border p-2 space-y-1 animate-popover-in ${dropdownSurfaceClass}`}
+                      >
+                        <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider opacity-70">
+                          الخطوط العربية · Arabic Font
+                        </p>
+                        {fontOptions.map((fontOpt) => {
+                          const isSelected =
+                            preferences.fontStyle === fontOpt.value ||
+                            (fontOpt.value === 'scheherazade' &&
+                              (preferences.fontStyle as string) === 'cairo');
+                          const isLocked =
+                            Boolean(unlockedFonts) && !unlockedFonts?.includes(fontOpt.value);
+                          const shopItem = isLocked ? getShopItemForFont(fontOpt.value) : undefined;
+
+                          return (
+                            <button
+                              key={fontOpt.value}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isSelected}
+                              onClick={() => handleSelectOrUnlockFont(fontOpt.value, isLocked)}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer touch-manipulation ${
+                                isSelected
+                                  ? themeStyles.toolbarGroupActive
+                                  : `${themeStyles.toolbarGroupIdle} hover:bg-black/5`
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                {isSelected && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                                <span className="truncate">{fontOpt.label}</span>
+                              </span>
+                              {isLocked && shopItem ? (
+                                <span className="inline-flex items-center gap-0.5 rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15] shrink-0">
+                                  <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                  <span>{shopItem.price} · Unlock</span>
+                                </span>
+                              ) : (
+                                <span
+                                  dir="rtl"
+                                  lang="ar"
+                                  className={`${getArabicFontClass(fontOpt.value)} text-sm opacity-80 shrink-0`}
+                                >
+                                  {fontOpt.sample}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
-                  </button>
-                );
-              })}
-            </div>
+                  </div>
 
-            <div className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1 ${themeStyles.toolbarGroup}`}>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdatePreferences({
-                    ...preferences,
-                    fontSize: Math.max(24, preferences.fontSize - 2),
-                  })
-                }
-                aria-label="Decrease Arabic font size"
-                className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-bold cursor-pointer ${themeStyles.fontSizeBtn}`}
-              >
-                <span>A</span>
-                <Minus className="h-3 w-3" aria-hidden="true" />
-              </button>
-              <span className={`font-mono text-xs tabular-nums px-1.5 ${themeStyles.fontSizeText}`}>
-                {preferences.fontSize}px
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdatePreferences({
-                    ...preferences,
-                    fontSize: Math.min(46, preferences.fontSize + 2),
-                  })
-                }
-                aria-label="Increase Arabic font size"
-                className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-bold cursor-pointer ${themeStyles.fontSizeBtn}`}
-              >
-                <span>A</span>
-                <Plus className="h-3 w-3" aria-hidden="true" />
-              </button>
-            </div>
+                  {/* 2. Font Size Dropdown (A- / A+) */}
+                  <div className="static sm:relative">
+                    <button
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={openToolbarMenu === 'size'}
+                      onClick={() =>
+                        setOpenToolbarMenu((prev) => (prev === 'size' ? null : 'size'))
+                      }
+                      aria-label={`Arabic font size ${preferences.fontSize}px`}
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
+                        openToolbarMenu === 'size'
+                          ? themeStyles.toolbarBtnActive
+                          : themeStyles.toolbarBtn
+                      }`}
+                    >
+                      <span className="font-bold text-[#D4A338]">A- / A+</span>
+                      <span className="font-mono tabular-nums">{preferences.fontSize}px</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          openToolbarMenu === 'size' ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
 
-            {/* Reader Theme Selector: Light / Sepia / Dark / Royal Olive / Andalusian / Midnight Gold */}
-            <div
-              role="group"
-              aria-label="Reading theme mode"
-              className={`inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-xl border p-0.5 ${themeStyles.toolbarGroup}`}
-            >
-              {(
-                [
-                  { value: 'light', label: 'Light', ar: 'نهاري', icon: Sun },
-                  { value: 'sepia', label: 'Warm Cream', ar: 'كريمي', icon: BookOpen },
-                  { value: 'dark', label: 'Calm Night', ar: 'ليلي', icon: Moon },
-                  { value: 'olive', label: 'Royal Olive', ar: 'زيتوني', icon: Crown },
-                  { value: 'andalusian', label: 'Andalusian', ar: 'أندلسي', icon: ScrollText },
-                  { value: 'midnight_gold', label: 'Midnight Gold', ar: 'حبر ذهبي', icon: Feather },
-                ] as const
-              ).map((opt) => {
-                const Icon = opt.icon;
-                const isSelected = activeReadingTheme === opt.value;
-                const isLocked =
-                  Boolean(unlockedThemes) && !unlockedThemes?.includes(opt.value);
-                const shopItem = isLocked ? getShopItemForTheme(opt.value) : undefined;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={isSelected}
-                    title={
-                      isLocked && shopItem
-                        ? `${shopItem.titleAr} · ${shopItem.titleEn} (${shopItem.price} pts — Click to unlock)`
-                        : `${opt.label} · ${opt.ar}`
-                    }
-                    onClick={() => handleSelectOrUnlockTheme(opt.value, isLocked)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      isSelected
-                        ? themeStyles.toolbarGroupActive
-                        : isLocked
-                        ? `${themeStyles.toolbarGroupIdle} opacity-90 hover:opacity-100`
-                        : themeStyles.toolbarGroupIdle
-                    }`}
-                  >
-                    {!isLocked && <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />}
-                    <span>{opt.ar} · {opt.label}</span>
-                    {isLocked && shopItem && (
-                      <span className="inline-flex items-center gap-0.5 rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15]">
-                        <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                        <span>{shopItem.price} · Unlock</span>
-                      </span>
+                    {openToolbarMenu === 'size' && (
+                      <div
+                        role="dialog"
+                        aria-label="Arabic font size controls"
+                        className={`absolute left-0 right-0 mx-auto sm:left-auto sm:right-0 sm:mx-0 top-full mt-2 z-40 w-[min(16rem,calc(100vw-2rem))] sm:w-56 rounded-2xl border p-3 space-y-2.5 animate-popover-in ${dropdownSurfaceClass}`}
+                      >
+                        <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">
+                          حجم الخط · Font Size
+                        </p>
+                        <div className={`flex items-center justify-between gap-2 rounded-xl border px-2 py-1.5 ${themeStyles.toolbarGroup}`}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdatePreferences({
+                                ...preferences,
+                                fontSize: Math.max(24, preferences.fontSize - 2),
+                              })
+                            }
+                            aria-label="Decrease Arabic font size"
+                            className={`inline-flex h-8 w-9 items-center justify-center gap-0.5 rounded-lg text-xs font-bold cursor-pointer ${themeStyles.fontSizeBtn}`}
+                          >
+                            <span>A</span>
+                            <Minus className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                          <span className={`font-mono text-sm font-bold tabular-nums px-1.5 ${themeStyles.fontSizeText}`}>
+                            {preferences.fontSize}px
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdatePreferences({
+                                ...preferences,
+                                fontSize: Math.min(46, preferences.fontSize + 2),
+                              })
+                            }
+                            aria-label="Increase Arabic font size"
+                            className={`inline-flex h-8 w-9 items-center justify-center gap-0.5 rounded-lg text-xs font-bold cursor-pointer ${themeStyles.fontSizeBtn}`}
+                          >
+                            <span>A</span>
+                            <Plus className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[26, 30, 34, 40].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => {
+                                onUpdatePreferences({ ...preferences, fontSize: preset });
+                                setOpenToolbarMenu(null);
+                              }}
+                              className={`rounded-lg py-1 font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
+                                preferences.fontSize === preset
+                                  ? themeStyles.toolbarGroupActive
+                                  : `${themeStyles.toolbarGroupIdle} border border-black/10`
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )}
-                  </button>
-                );
-              })}
-            </div>
+                  </div>
+
+                  {/* 3. Reading Theme Dropdown */}
+                  <div className="static sm:relative">
+                    <button
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={openToolbarMenu === 'theme'}
+                      onClick={() =>
+                        setOpenToolbarMenu((prev) => (prev === 'theme' ? null : 'theme'))
+                      }
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
+                        openToolbarMenu === 'theme'
+                          ? themeStyles.toolbarBtnActive
+                          : themeStyles.toolbarBtn
+                      }`}
+                    >
+                      <ActiveThemeIcon className="h-3.5 w-3.5 text-[#D4A338] shrink-0" aria-hidden="true" />
+                      <span className="font-arabic-cairo">{activeThemeObj.ar}</span>
+                      <span className="hidden md:inline opacity-75">· {activeThemeObj.label}</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          openToolbarMenu === 'theme' ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {openToolbarMenu === 'theme' && (
+                      <div
+                        role="menu"
+                        aria-label="Reading theme mode"
+                        className={`absolute left-0 right-0 mx-auto sm:left-auto sm:right-0 sm:mx-0 top-full mt-2 z-40 w-[min(17.5rem,calc(100vw-2rem))] sm:w-68 rounded-2xl border p-2 space-y-1 animate-popover-in ${dropdownSurfaceClass}`}
+                      >
+                        <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider opacity-70">
+                          ثيم القراءة · Reading Theme
+                        </p>
+                        {themeOptions.map((opt) => {
+                          const Icon = opt.icon;
+                          const isSelected = activeReadingTheme === opt.value;
+                          const isLocked =
+                            Boolean(unlockedThemes) && !unlockedThemes?.includes(opt.value);
+                          const shopItem = isLocked ? getShopItemForTheme(opt.value) : undefined;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isSelected}
+                              onClick={() => handleSelectOrUnlockTheme(opt.value, isLocked)}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer touch-manipulation ${
+                                isSelected
+                                  ? themeStyles.toolbarGroupActive
+                                  : `${themeStyles.toolbarGroupIdle} hover:bg-black/5`
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`h-3 w-3 rounded-full border shrink-0 ${opt.dot}`}
+                                  aria-hidden="true"
+                                />
+                                <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                                <span className="truncate font-arabic-cairo">
+                                  {opt.ar} · {opt.label}
+                                </span>
+                              </span>
+                              {isLocked && shopItem ? (
+                                <span className="inline-flex items-center gap-0.5 rounded-md bg-[#2D3B22] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FACC15] shrink-0">
+                                  <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                  <span>{shopItem.price} · Unlock</span>
+                                </span>
+                              ) : isSelected ? (
+                                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
 
             {hasVideoUrl && (
               <button
                 type="button"
                 onClick={() => setShowVideo((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${themeStyles.toolbarBtn}`}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${themeStyles.toolbarBtn}`}
               >
                 <Video className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
-                <span>{showVideo ? 'إخفاء الفيديو · Hide Video' : 'عرض الفيديو · Show Video'}</span>
+                <span>{showVideo ? 'إخفاء الفيديو' : 'الفيديو · Video'}</span>
               </button>
             )}
 
@@ -1774,11 +2216,11 @@ export function LessonReader({
                     refId: lesson.id,
                   })
                 }
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${themeStyles.toolbarBtn}`}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${themeStyles.toolbarBtn}`}
               >
                 <NotebookPen className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                 <span className="font-arabic-cairo">ملاحظاتي</span>
-                <span>· Notes</span>
+                <span className="hidden sm:inline">· Notes</span>
                 {notesCount > 0 && (
                   <span className="font-mono text-[11px] tabular-nums text-[#D4A338]">
                     ({notesCount})
@@ -1792,10 +2234,10 @@ export function LessonReader({
                 type="button"
                 onClick={() => onEditLesson(lesson)}
                 aria-label="تعديل الدرس"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-3.5 py-1.5 text-xs font-bold text-[#1F2718] hover:bg-[#F5E7BC] transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#D4A338]/70 bg-[#FBF3DC] px-3 py-1.5 text-xs font-bold text-[#1F2718] hover:bg-[#F5E7BC] transition-colors whitespace-nowrap cursor-pointer touch-manipulation"
               >
                 <Pencil className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
-                <span className="font-arabic-cairo">تعديل الدرس · Edit</span>
+                <span className="font-arabic-cairo">تعديل · Edit</span>
               </button>
             )}
           </div>
@@ -1855,7 +2297,7 @@ export function LessonReader({
         )}
 
         {/* Interactive LingQ-Style Arabic Reading Canvas with Karaoke Highlighting */}
-        <div className="px-4 py-6 sm:px-12 sm:py-10">
+        <div className={`px-4 py-6 sm:px-12 sm:py-10 ${wordCount === 0 ? 'rounded-b-2xl' : ''}`}>
           {parsedParagraphs.length === 0 ? (
             <div className={`rounded-xl border px-6 py-10 text-center text-sm ${themeStyles.canvasEmpty}`}>
               {hasVideoUrl
@@ -1864,10 +2306,95 @@ export function LessonReader({
             </div>
           ) : (
             <>
+              {/* Promoted Adjacent Reading Toggles Directly Above Text: Tashkeel + Highlight Phrases */}
+              <div
+                dir="rtl"
+                className={`mb-5 pb-3.5 border-b flex flex-wrap items-center justify-between gap-2.5 ${themeStyles.completionBar}`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={preferences.showTashkeel}
+                    onClick={() =>
+                      onUpdatePreferences({
+                        ...preferences,
+                        showTashkeel: !preferences.showTashkeel,
+                      })
+                    }
+                    className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap cursor-pointer touch-manipulation ${
+                      preferences.showTashkeel
+                        ? activeReadingTheme === 'dark' ||
+                          activeReadingTheme === 'olive' ||
+                          activeReadingTheme === 'midnight_gold'
+                          ? 'border-[#FACC15]/80 bg-[#3A2D14] text-[#FDE68A] shadow-2xs'
+                          : 'border-[#D4A338] bg-[#FBF3DC] text-[#85580A] shadow-2xs'
+                        : themeStyles.toolbarBtn
+                    }`}
+                  >
+                    <span className="font-arabic-cairo">التشكيل</span>
+                    <span className="opacity-65">·</span>
+                    <span>Tashkeel</span>
+                    <span className="opacity-65">·</span>
+                    <span className="font-arabic-cairo text-[11px] font-semibold">
+                      {preferences.showTashkeel ? 'مفعّل' : 'متوقف'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={showPhrases}
+                    onClick={handleTogglePhrasesHighlight}
+                    className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap cursor-pointer touch-manipulation ${
+                      showPhrases
+                        ? activeReadingTheme === 'dark' ||
+                          activeReadingTheme === 'olive' ||
+                          activeReadingTheme === 'midnight_gold'
+                          ? 'border-[#84A96C] bg-[#24381D] text-[#D9F2C2] shadow-2xs ring-1 ring-[#FACC15]/40'
+                          : 'border-[#2D3B22] bg-[#EEF5E8] text-[#2D3B22] shadow-2xs ring-1 ring-[#D4A338]/40'
+                        : themeStyles.toolbarBtn
+                    }`}
+                  >
+                    {phrasesLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4A338] shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Highlighter
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          showPhrases ? 'text-[#D4A338]' : 'opacity-75'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="font-arabic-cairo">إبراز العبارات</span>
+                    <span className="opacity-65">·</span>
+                    <span>Phrases</span>
+                    <span className="opacity-65">·</span>
+                    <span className="font-arabic-cairo text-[11px] font-semibold tabular-nums">
+                      {showPhrases
+                        ? phrasesLoading
+                          ? 'جاري الفحص...'
+                          : matchedPhraseCount > 0
+                            ? `مفعّل (${matchedPhraseCount})`
+                            : 'مفعّل'
+                        : 'غير مفعّل'}
+                    </span>
+                  </button>
+                </div>
+
+                {showPhrases && (
+                  <p className={`text-[11px] font-medium ${themeStyles.hintText}`}>
+                    {matchedPhraseCount > 0
+                      ? 'اضغط على أي عبارة مُبرَزة لتحليلها وحفظها كوحدة واحدة · Tap any underlined phrase'
+                      : phrasesLoading
+                        ? 'جاري تحليل التراكيب والتعبيرات... · Detecting phrases'
+                        : 'حدّد كلمتين أو أكثر من النص لتحليلهما معاً · Select 2+ words'}
+                  </p>
+                )}
+              </div>
+
               <div className={`mb-6 sm:mb-7 flex flex-wrap items-center justify-between gap-3 text-xs ${themeStyles.hintText}`}>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span>
-                    Tap, click, or hold any Arabic word for instant translation, partial tashkeel, and flashcards.
+                    Tap any word or select 2+ words together for instant translation and flashcards.
                   </span>
                   {hasVideoUrl && effectiveSegments.length > 0 && (
                     <span className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${themeStyles.videoSyncBadge}`}>
@@ -1900,9 +2427,14 @@ export function LessonReader({
               </div>
 
               <div
+                ref={proseContainerRef}
                 dir="rtl"
                 lang="ar"
-                className={`${arabicFontClass} ${themeStyles.prose} space-y-6`}
+                onMouseUp={inspectProseTextSelection}
+                onTouchEnd={() => {
+                  window.setTimeout(inspectProseTextSelection, 60);
+                }}
+                className={`${arabicFontClass} ${themeStyles.prose} space-y-6 select-text`}
                 style={{
                   fontSize: `${preferences.fontSize}px`,
                   lineHeight: 2.25,
@@ -1918,6 +2450,7 @@ export function LessonReader({
                   return (
                     <div
                       key={paragraph.paragraphIndex}
+                      data-paragraph-text={paragraph.rawText}
                       ref={(el) => {
                         segmentRefs.current[paragraph.paragraphIndex] = el;
                       }}
@@ -1963,79 +2496,259 @@ export function LessonReader({
                           return (
                             <span
                               key={sentence.sentenceIndex}
+                              data-sentence-text={sentence.rawText}
                               className={`transition-colors duration-200 rounded-xl ${
                                 isActiveSentence ? themeStyles.activeSentence : ''
                               }`}
                             >
-                              {sentence.tokens.map((token) => {
-                                if (token.isWhitespace || !token.isArabicWord) {
-                                  return <span key={token.id}>{token.raw}</span>;
+                              {(() => {
+                                const isDarkReaderTheme =
+                                  activeReadingTheme === 'dark' ||
+                                  activeReadingTheme === 'olive' ||
+                                  activeReadingTheme === 'midnight_gold';
+
+                                type SentenceToken = ParsedSentence['tokens'][number];
+
+                                const getTokenMatch = (t: SentenceToken) =>
+                                  showPhrases && !t.isWhitespace && t.isArabicWord
+                                    ? sentencePhraseTokenMap.get(t.id)
+                                    : undefined;
+
+                                type RenderSegment =
+                                  | { kind: 'single'; token: SentenceToken }
+                                  | {
+                                      kind: 'phrase';
+                                      spanId: string;
+                                      phrase: DetectedArabicPhrase;
+                                      contextSentence: string;
+                                      tokens: SentenceToken[];
+                                    };
+
+                                const segments: RenderSegment[] = [];
+                                const tokens = sentence.tokens;
+                                let idx = 0;
+
+                                while (idx < tokens.length) {
+                                  const tok = tokens[idx];
+                                  const match = getTokenMatch(tok);
+                                  if (!match) {
+                                    segments.push({ kind: 'single', token: tok });
+                                    idx += 1;
+                                    continue;
+                                  }
+
+                                  const groupTokens: SentenceToken[] = [tok];
+                                  let lookahead = idx + 1;
+                                  while (lookahead < tokens.length) {
+                                    const nextTok = tokens[lookahead];
+                                    const nextMatch = getTokenMatch(nextTok);
+                                    if (nextMatch && nextMatch.spanId === match.spanId) {
+                                      groupTokens.push(nextTok);
+                                      lookahead += 1;
+                                      continue;
+                                    }
+                                    if (
+                                      nextTok.isWhitespace &&
+                                      lookahead + 1 < tokens.length
+                                    ) {
+                                      const afterSpace = tokens[lookahead + 1];
+                                      const afterMatch = getTokenMatch(afterSpace);
+                                      if (afterMatch && afterMatch.spanId === match.spanId) {
+                                        groupTokens.push(nextTok);
+                                        groupTokens.push(afterSpace);
+                                        lookahead += 2;
+                                        continue;
+                                      }
+                                    }
+                                    break;
+                                  }
+
+                                  segments.push({
+                                    kind: 'phrase',
+                                    spanId: match.spanId,
+                                    phrase: match.phrase,
+                                    contextSentence: match.contextSentence,
+                                    tokens: groupTokens,
+                                  });
+                                  idx = lookahead;
                                 }
 
-                                const currentWordOrder = runningWordCursor;
-                                runningWordCursor += 1;
+                                const renderArabicTokenButton = (
+                                  token: SentenceToken,
+                                  phraseMatch?: {
+                                    spanId: string;
+                                    phrase: DetectedArabicPhrase;
+                                    contextSentence: string;
+                                  }
+                                ) => {
+                                  const currentWordOrder = runningWordCursor;
+                                  runningWordCursor += 1;
 
-                                const displayWord = preferences.showTashkeel
-                                  ? applySmartPartialTashkeel(token.core)
-                                  : stripTashkeel(token.core);
-                                const normalizedKey = normalizeArabicWord(token.core);
-                                const status = vocabStatusMap.get(normalizedKey);
-                                const isWordSelected = activeWordKey === normalizedKey;
-                                const isKaraokeWord =
-                                  isActiveSentence &&
-                                  activeWordIdx !== null &&
-                                  token.spokenWordIndex === activeWordIdx;
+                                  const displayWord = preferences.showTashkeel
+                                    ? applySmartPartialTashkeel(token.core)
+                                    : stripTashkeel(token.core);
+                                  const normalizedKey = normalizeArabicWord(token.core);
+                                  const status = vocabStatusMap.get(normalizedKey);
+                                  const isWordSelected = activeWordKey === normalizedKey;
+                                  const isKaraokeWord =
+                                    isActiveSentence &&
+                                    activeWordIdx !== null &&
+                                    token.spokenWordIndex === activeWordIdx;
 
-                                const isVideoActiveWord =
-                                  isActiveVideoSegment &&
-                                  activeVideoWordTarget !== null &&
-                                  activeVideoWordTarget.sentenceIndex === sentence.sentenceIndex &&
-                                  activeVideoWordTarget.wordIndex === token.spokenWordIndex;
+                                  const isVideoActiveWord =
+                                    isActiveVideoSegment &&
+                                    activeVideoWordTarget !== null &&
+                                    activeVideoWordTarget.sentenceIndex === sentence.sentenceIndex &&
+                                    activeVideoWordTarget.wordIndex === token.spokenWordIndex;
 
-                                const isVideoSpokenWord =
-                                  isActiveVideoSegment &&
-                                  activeVideoWordTarget !== null &&
-                                  currentWordOrder < activeVideoWordTarget.flatWordOrder;
+                                  const isVideoSpokenWord =
+                                    isActiveVideoSegment &&
+                                    activeVideoWordTarget !== null &&
+                                    currentWordOrder < activeVideoWordTarget.flatWordOrder;
 
-                                let wordHighlightClass = themeStyles.wordHover;
-                                if (isKaraokeWord || isVideoActiveWord) {
-                                  wordHighlightClass = themeStyles.wordKaraoke;
-                                } else if (isWordSelected) {
-                                  wordHighlightClass = themeStyles.wordSelected;
-                                } else if (isVideoSpokenWord) {
-                                  wordHighlightClass = themeStyles.wordVideoSpoken;
-                                } else if (status === 'learned') {
-                                  wordHighlightClass = themeStyles.wordLearned;
-                                } else if (status === 'needs_review') {
-                                  wordHighlightClass = themeStyles.wordReview;
-                                }
+                                  let wordHighlightClass = phraseMatch ? '' : themeStyles.wordHover;
+                                  if (isKaraokeWord || isVideoActiveWord) {
+                                    wordHighlightClass = themeStyles.wordKaraoke;
+                                  } else if (isWordSelected) {
+                                    wordHighlightClass = themeStyles.wordSelected;
+                                  } else if (isVideoSpokenWord) {
+                                    wordHighlightClass = themeStyles.wordVideoSpoken;
+                                  } else if (status === 'learned') {
+                                    wordHighlightClass = themeStyles.wordLearned;
+                                  } else if (status === 'needs_review') {
+                                    wordHighlightClass = themeStyles.wordReview;
+                                  }
 
-                                return (
-                                  <span key={token.id}>
-                                    {token.leading}
-                                    <button
-                                      type="button"
-                                      data-arabic-word="true"
-                                      onClick={(e) =>
-                                        handleWordTrigger(e, token.core, paragraph.rawText)
+                                  return (
+                                    <span key={token.id}>
+                                      {token.leading}
+                                      <button
+                                        type="button"
+                                        data-arabic-word="true"
+                                        data-phrase-span={phraseMatch ? phraseMatch.spanId : undefined}
+                                        title={
+                                          phraseMatch
+                                            ? `${phraseMatch.phrase.categoryLabelAr} · ${phraseMatch.phrase.meaningEn}`
+                                            : undefined
+                                        }
+                                        onClick={(e) => {
+                                          const selected = window.getSelection()?.toString().trim();
+                                          if (selected && selected.length > 0) {
+                                            return;
+                                          }
+                                          if (phraseMatch) {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            if (suppressNextClickRef.current) {
+                                              suppressNextClickRef.current = false;
+                                              return;
+                                            }
+                                            handleTriggerPhraseSpan(
+                                              e.currentTarget,
+                                              phraseMatch.spanId,
+                                              phraseMatch.phrase,
+                                              phraseMatch.contextSentence
+                                            );
+                                            return;
+                                          }
+                                          handleWordTrigger(e, token.core, paragraph.rawText);
+                                        }}
+                                        onContextMenu={(e) => {
+                                          if (phraseMatch) {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            handleTriggerPhraseSpan(
+                                              e.currentTarget,
+                                              phraseMatch.spanId,
+                                              phraseMatch.phrase,
+                                              phraseMatch.contextSentence
+                                            );
+                                            return;
+                                          }
+                                          handleWordTrigger(e, token.core, paragraph.rawText);
+                                        }}
+                                        onTouchStart={(e) =>
+                                          handleWordTouchStart(e, token.core, paragraph.rawText)
+                                        }
+                                        onTouchMove={handleWordTouchMove}
+                                        onTouchEnd={handleWordTouchEnd}
+                                        onTouchCancel={handleWordTouchEnd}
+                                        className={`touch-word-btn inline rounded-lg transition-all duration-150 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${
+                                          phraseMatch ? 'px-0.5 py-0' : 'px-1.5 py-0.5'
+                                        } ${wordHighlightClass}`}
+                                      >
+                                        {displayWord}
+                                      </button>
+                                      {token.trailing}
+                                    </span>
+                                  );
+                                };
+
+                                return segments.map((seg) => {
+                                  if (seg.kind === 'single') {
+                                    if (seg.token.isWhitespace || !seg.token.isArabicWord) {
+                                      return <span key={seg.token.id}>{seg.token.raw}</span>;
+                                    }
+                                    return renderArabicTokenButton(seg.token);
+                                  }
+
+                                  const isPhraseHovered = hoveredPhraseSpanId === seg.spanId;
+                                  const groupUnderlineClass = isDarkReaderTheme
+                                    ? `border-b-2 border-dotted border-[#FACC15]/85 pb-0.5 rounded-md px-1 transition-colors duration-150 ${
+                                        isPhraseHovered
+                                          ? 'bg-[#2C3F23] text-[#FEF08A]'
+                                          : 'bg-[#24321D]/60'
+                                      }`
+                                    : `border-b-2 border-dotted border-[#D4A338] pb-0.5 rounded-md px-1 transition-colors duration-150 ${
+                                        isPhraseHovered
+                                          ? 'bg-[#FBF3DC] text-[#2D3B22]'
+                                          : 'bg-[#FBF3DC]/45'
+                                      }`;
+
+                                  return (
+                                    <span
+                                      key={seg.spanId}
+                                      data-phrase-group={seg.spanId}
+                                      onMouseEnter={() => setHoveredPhraseSpanId(seg.spanId)}
+                                      onMouseLeave={() =>
+                                        setHoveredPhraseSpanId((curr) =>
+                                          curr === seg.spanId ? null : curr
+                                        )
                                       }
-                                      onContextMenu={(e) =>
-                                        handleWordTrigger(e, token.core, paragraph.rawText)
-                                      }
-                                      onTouchStart={(e) =>
-                                        handleWordTouchStart(e, token.core, paragraph.rawText)
-                                      }
-                                      onTouchMove={handleWordTouchMove}
-                                      onTouchEnd={handleWordTouchEnd}
-                                      onTouchCancel={handleWordTouchEnd}
-                                      className={`touch-word-btn inline rounded-lg px-1.5 py-0.5 transition-all duration-150 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${wordHighlightClass}`}
+                                      onClick={(e) => {
+                                        const selected = window.getSelection()?.toString().trim();
+                                        if (selected && selected.length > 0) {
+                                          return;
+                                        }
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        if (suppressNextClickRef.current) {
+                                          suppressNextClickRef.current = false;
+                                          return;
+                                        }
+                                        handleTriggerPhraseSpan(
+                                          e.currentTarget,
+                                          seg.spanId,
+                                          seg.phrase,
+                                          seg.contextSentence
+                                        );
+                                      }}
+                                      className={`inline cursor-pointer ${groupUnderlineClass}`}
                                     >
-                                      {displayWord}
-                                    </button>
-                                    {token.trailing}
-                                  </span>
-                                );
-                              })}
+                                      {seg.tokens.map((gtok) => {
+                                        if (gtok.isWhitespace || !gtok.isArabicWord) {
+                                          return <span key={gtok.id}>{gtok.raw}</span>;
+                                        }
+                                        return renderArabicTokenButton(gtok, {
+                                          spanId: seg.spanId,
+                                          phrase: seg.phrase,
+                                          contextSentence: seg.contextSentence,
+                                        });
+                                      })}
+                                    </span>
+                                  );
+                                });
+                              })()}
                               {sIdx < paragraph.sentences.length - 1 ? ' ' : ''}
                             </span>
                           );
@@ -2045,6 +2758,54 @@ export function LessonReader({
                   );
                 })}
               </div>
+
+              {/* Floating Multi-Word Phrase Selection Action Bar (Desktop & Mobile) */}
+              {floatingSelection && (
+                <div
+                  role="dialog"
+                  aria-label="Selected Arabic phrase actions"
+                  style={{
+                    position: 'fixed',
+                    top:
+                      floatingSelection.rect.top > 68
+                        ? `${Math.max(12, floatingSelection.rect.top - 50)}px`
+                        : `${Math.min(
+                            (typeof window !== 'undefined' ? window.innerHeight : 760) - 56,
+                            floatingSelection.rect.bottom + 10
+                          )}px`,
+                    left: `${Math.max(
+                      12,
+                      Math.min(
+                        floatingSelection.rect.left + floatingSelection.rect.width / 2 - 120,
+                        (typeof window !== 'undefined' ? window.innerWidth : 1200) - 252
+                      )
+                    )}px`,
+                  }}
+                  className="z-40 flex items-center gap-1.5 rounded-2xl border border-[#D4A338] bg-[#2D3B22] px-2.5 py-1.5 text-xs font-bold text-white shadow-2xl shadow-black/30 animate-popover-in"
+                >
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleAnalyzeFloatingSelection}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#3B4D2B] hover:bg-[#495F35] px-2.5 py-1 text-xs font-bold text-[#FEF08A] transition-colors cursor-pointer whitespace-nowrap touch-manipulation"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                    <span className="font-arabic-cairo">تحليل العبارة · Analyze Phrase</span>
+                    <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono text-[10px] text-[#E8B948]">
+                      {floatingSelection.wordCount}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setFloatingSelection(null)}
+                    aria-label="Dismiss selection bar"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {wordCount > 0 && (
                 <div className={`mt-8 pt-5 border-t flex flex-wrap items-center justify-between gap-3 ${themeStyles.completionBar}`}>
                   {isLessonCompleted ? (
@@ -2078,7 +2839,7 @@ export function LessonReader({
 
         {/* AI Comprehension Quiz (اختبر فهمك) Section */}
         {wordCount > 0 && (
-          <div className={`border-t px-4 py-6 sm:px-12 sm:py-8 transition-colors duration-200 ${themeStyles.quizSection}`}>
+          <div className={`rounded-b-2xl border-t px-4 py-6 sm:px-12 sm:py-8 transition-colors duration-200 ${themeStyles.quizSection}`}>
             <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
               <div className="space-y-1 min-w-[260px] flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">

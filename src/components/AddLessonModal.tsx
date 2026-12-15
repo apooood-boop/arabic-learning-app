@@ -300,8 +300,7 @@ export function AddLessonModal({
         if (!res.ok) {
           const missing = Math.max(1, res.missingPoints ?? 35);
           setError(
-            res.message ||
-              `ينقصك ${missing} نقطة لشراء حزمة النصوص المخصصة (+3 نصوص) · You need ${missing} more points for Custom Reading Pack.`
+            `You need ${missing} more points · ينقصك ${missing} نقطة لشراء حزمة النصوص المخصصة (+3 نصوص).`
           );
           return;
         }
@@ -906,7 +905,7 @@ export function AddLessonModal({
                   ) : (
                     <>
                       <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>فتح حزمة +3 نصوص (35)</span>
+                      <span>35 · Unlock +3</span>
                     </>
                   )}
                 </button>

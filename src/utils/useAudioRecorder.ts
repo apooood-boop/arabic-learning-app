@@ -44,6 +44,9 @@ export function useAudioRecorder() {
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [recorderError, setRecorderError] = useState<string | null>(null);
+  const [recorderErrorCode, setRecorderErrorCode] = useState<
+    'permission-denied' | 'not-found' | 'busy' | 'unsupported' | 'unknown' | null
+  >(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -76,6 +79,8 @@ export function useAudioRecorder() {
 
   const startRecording = useCallback(async (): Promise<boolean> => {
     if (!isAudioRecordingSupported) {
+      setRecorderErrorCode('unsupported');
+      setRecorderError('Audio recording is not supported in this browser.');
       return false;
     }
 
@@ -94,12 +99,20 @@ export function useAudioRecorder() {
     discardedRef.current = false;
     chunksRef.current = [];
     setRecorderError(null);
+    setRecorderErrorCode(null);
     setRecordingSeconds(0);
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (discardedRef.current) {
         for (const t of stream.getTracks()) t.stop();
+        return false;
+      }
+
+      if (stream.getAudioTracks().length === 0) {
+        for (const t of stream.getTracks()) t.stop();
+        setRecorderErrorCode('not-found');
+        setRecorderError('No active audio microphone track was detected.');
         return false;
       }
 
@@ -169,11 +182,17 @@ export function useAudioRecorder() {
       return true;
     } catch (err) {
       const name = err instanceof DOMException ? err.name : '';
-      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+        setRecorderErrorCode('permission-denied');
         setRecorderError('Microphone access was denied for audio capture.');
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setRecorderErrorCode('not-found');
         setRecorderError('No microphone input device was found.');
+      } else if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+        setRecorderErrorCode('busy');
+        setRecorderError('Microphone is busy or unavailable in another app or tab.');
       } else {
+        setRecorderErrorCode('unknown');
         setRecorderError('Could not capture audio recording in this browser.');
       }
       clearTimer();
@@ -240,6 +259,11 @@ export function useAudioRecorder() {
     isRecordingAudio,
     recordingSeconds,
     recorderError,
+    recorderErrorCode,
+    clearRecorderError: () => {
+      setRecorderError(null);
+      setRecorderErrorCode(null);
+    },
     startRecording,
     stopRecording,
     abortRecording,

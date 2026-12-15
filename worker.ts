@@ -10,7 +10,9 @@ import {
   registerSeenTopic,
   selectFallbackSeedsForLevel,
 } from './src/data/dailyCurriculumBank';
-import type { Lesson, ProficiencyLevel } from './src/types/arabic';
+import type { FreeSpeechEvaluation, Lesson, ProficiencyLevel } from './src/types/arabic';
+import { applySmartPartialTashkeel, stripTashkeel } from './src/utils/arabic';
+import { buildFallbackFreeSpeechEvaluation } from './src/utils/freeSpeechFallback';
 
 interface WorkerAssetsBinding {
   fetch(request: Request): Promise<Response>;
@@ -18,7 +20,6 @@ interface WorkerAssetsBinding {
 
 interface WorkerEnv {
   GEMINI_API_KEY?: string;
-  VITE_GEMINI_API_KEY?: string;
   SUPABASE_URL?: string;
   VITE_SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
@@ -28,7 +29,7 @@ interface WorkerEnv {
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-goog-api-key',
 };
 
@@ -61,10 +62,10 @@ function getDateKey(): string {
 }
 
 const WORKER_TEXT_MODEL_FALLBACK_ORDER = [
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
 ];
 
 async function generateDailyCurriculumDraftsOnWorker(params: {
@@ -81,12 +82,9 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
   modelUsed?: string;
   notice?: string;
 }> {
-  const { env, dateKey, missingCounts, existingTopics, clientApiKey } = params;
+  const { env, dateKey, missingCounts, existingTopics } = params;
   const seenTopics = buildExistingTopicSet(existingTopics);
-  const apiKey =
-    getTrimmedKey(clientApiKey) ||
-    getTrimmedKey(env.GEMINI_API_KEY) ||
-    getTrimmedKey(env.VITE_GEMINI_API_KEY);
+  const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
 
   const generatedLessons: Lesson[] = [];
   const filledCounts: Record<ProficiencyLevel, number> = {
@@ -110,18 +108,27 @@ async function generateDailyCurriculumDraftsOnWorker(params: {
       headers['x-goog-api-key'] = apiKey;
     }
 
-    const payload = {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.7,
-        maxOutputTokens: 8192,
-        responseMimeType: 'application/json',
-      },
-    };
-
     for (const modelName of WORKER_TEXT_MODEL_FALLBACK_ORDER) {
       const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
       let succeeded = false;
+
+      const generationConfig: Record<string, unknown> = {
+        maxOutputTokens: 8192,
+        responseMimeType: 'application/json',
+      };
+      if (modelName.startsWith('gemini-4')) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
+      } else {
+        generationConfig.temperature = 0.7;
+        if (modelName.startsWith('gemini-3')) {
+          generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+        }
+      }
+
+      const payload = {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig,
+      };
 
       for (let attempt = 0; attempt < 2; attempt++) {
         if (attempt > 0) {
@@ -391,17 +398,13 @@ export default {
         return jsonResponse({ error: { message: 'Invalid JSON request body.' } }, 400);
       }
 
-      const apiKey =
-        getTrimmedKey(env.GEMINI_API_KEY) ||
-        getTrimmedKey(env.VITE_GEMINI_API_KEY) ||
-        getTrimmedKey(rawBody.apiKey);
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
 
       if (!apiKey) {
         return jsonResponse(
           {
             error: {
-              message:
-                'Gemini API key is not configured on Worker (GEMINI_API_KEY / VITE_GEMINI_API_KEY).',
+              message: 'Gemini API key is not configured on Worker (GEMINI_API_KEY).',
             },
           },
           500
@@ -513,6 +516,320 @@ export default {
           502
         );
       }
+    }
+
+    if (url.pathname === '/api/speech/transcribe') {
+      if (request.method !== 'POST') {
+        return jsonResponse(
+          { error: { message: `Method ${request.method} not allowed. Use POST.` } },
+          405
+        );
+      }
+
+      let body: { base64Data?: string; mimeType?: string } = {};
+      try {
+        const parsed = (await request.json()) as unknown;
+        if (parsed && typeof parsed === 'object') {
+          body = parsed as typeof body;
+        }
+      } catch {
+        return jsonResponse({ ok: false, transcriptAr: '', error: 'Invalid JSON request body.' }, 400);
+      }
+
+      const cleanBase64 = typeof body.base64Data === 'string' ? body.base64Data.trim() : '';
+      if (!cleanBase64 || cleanBase64.length < 32) {
+        return jsonResponse({ ok: false, transcriptAr: '', error: 'Audio data is required.' }, 400);
+      }
+      if (cleanBase64.length > 6_000_000) {
+        return jsonResponse({ ok: false, transcriptAr: '', error: 'Audio recording is too large.' }, 413);
+      }
+
+      const rawMime =
+        typeof body.mimeType === 'string' ? body.mimeType.split(';')[0].trim().toLowerCase() : '';
+      const allowedMimes = new Set([
+        'audio/webm',
+        'audio/mp4',
+        'audio/m4a',
+        'audio/ogg',
+        'audio/wav',
+        'audio/mpeg',
+        'audio/aac',
+        'audio/flac',
+      ]);
+      const safeMime = allowedMimes.has(rawMime) ? rawMime : 'audio/webm';
+
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      if (!apiKey) {
+        return jsonResponse({ ok: false, transcriptAr: '', error: 'Transcription unavailable.' });
+      }
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (apiKey.startsWith('ya29.')) {
+        headers['Authorization'] = `Bearer ${apiKey}`;
+      } else {
+        headers['x-goog-api-key'] = apiKey;
+      }
+
+      for (const modelName of WORKER_TEXT_MODEL_FALLBACK_ORDER) {
+        try {
+          const upstream = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: 'Transcribe ONLY the spoken Arabic speech in this audio clip into clean Arabic script. No English commentary, no markdown. Return empty string if silent.',
+                      },
+                      {
+                        inlineData: {
+                          mimeType: safeMime,
+                          data: cleanBase64,
+                        },
+                      },
+                    ],
+                  },
+                ],
+              }),
+            }
+          );
+          if (!upstream.ok) {
+            if (upstream.status === 429) {
+              return jsonResponse(
+                { ok: false, transcriptAr: '', error: 'Quota temporarily exceeded (HTTP 429).' },
+                429
+              );
+            }
+            continue;
+          }
+          const outer = (await upstream.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const rawText = (outer?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+          const arabicOnly = rawText
+            .replace(/```(?:json|text|markdown)?/gi, '')
+            .replace(/```/g, '')
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter((l) => /[\u0600-\u06FF]/.test(l))
+            .join(' ')
+            .trim();
+          return jsonResponse({
+            ok: Boolean(arabicOnly),
+            transcriptAr: arabicOnly,
+            source: 'gemini',
+          });
+        } catch {
+          // Try next model
+        }
+      }
+
+      return jsonResponse({ ok: false, transcriptAr: '', error: 'Could not transcribe audio.' });
+    }
+
+    if (url.pathname === '/api/speech/evaluate') {
+      if (request.method !== 'POST') {
+        return jsonResponse(
+          { error: { message: `Method ${request.method} not allowed. Use POST.` } },
+          405
+        );
+      }
+
+      let body: { transcript?: string; level?: string } = {};
+      try {
+        const parsed = (await request.json()) as unknown;
+        if (parsed && typeof parsed === 'object') {
+          body = parsed as typeof body;
+        }
+      } catch {
+        return jsonResponse({ error: { message: 'Invalid JSON request body.' } }, 400);
+      }
+
+      const targetLevel: ProficiencyLevel =
+        body.level === 'beginner' || body.level === 'advanced' ? body.level : 'intermediate';
+      const cleanTranscript = typeof body.transcript === 'string' ? body.transcript.trim() : '';
+      if (!cleanTranscript) {
+        return jsonResponse(buildFallbackFreeSpeechEvaluation('', undefined, targetLevel));
+      }
+
+      const apiKey = getTrimmedKey(env.GEMINI_API_KEY);
+      if (!apiKey) {
+        return jsonResponse(
+          buildFallbackFreeSpeechEvaluation(
+            cleanTranscript,
+            'Showing built-in level-calibrated feedback.',
+            targetLevel
+          )
+        );
+      }
+
+      const levelGuidance =
+        targetLevel === 'beginner'
+          ? `LEVEL: BEGINNER (المبتدئ)
+- Focus on basic word clarity, simple sentence building, and general meaning. Wide warmth (86-98 when clear).
+- NEVER penalize harakat, diacritics, or i'rab. irabAdvisoryNotes MUST be [].`
+          : targetLevel === 'advanced'
+            ? `LEVEL: ADVANCED (المتقدم)
+- Evaluate crisp articulation, sound syntax, AND i'rab / word endings accuracy (impacts clarityScore).`
+            : `LEVEL: INTERMEDIATE (المتوسط)
+- Evaluate articulation contrasts and sentence structure/cohesion.
+- CRITICAL: Keep i'rab / word endings strictly as a GENTLE ADVISORY TIP with ZERO score deduction.`;
+
+      const prompt = `A ${targetLevel} learner spoke freely in Arabic: "${cleanTranscript}".
+${levelGuidance}
+Return JSON with: clarityScore (integer 0-100), strengthsAr (1-3 strings highlighted FIRST), strengthsEn (1-3 strings), encouragementAr, encouragementEn, pronunciationIssues (array of {spokenWordAr, targetWordAr, noteAr, noteEn}), sentenceSuggestions (array of {originalAr, naturalAlternativeAr, explanationAr, explanationEn}), irabAdvisoryNotes (array of {phraseAr, suggestedFormAr, noteAr, noteEn}), nextStepTipAr, nextStepTipEn.`;
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (apiKey.startsWith('ya29.')) {
+        headers['Authorization'] = `Bearer ${apiKey}`;
+      } else {
+        headers['x-goog-api-key'] = apiKey;
+      }
+
+      for (const modelName of WORKER_TEXT_MODEL_FALLBACK_ORDER) {
+        try {
+          const upstream = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 2048 },
+              }),
+            }
+          );
+          if (!upstream.ok) continue;
+          const outer = (await upstream.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const rawJson = (outer?.candidates?.[0]?.content?.parts?.[0]?.text || '')
+            .replace(/^```json\s*/i, '')
+            .replace(/^```\s*/i, '')
+            .replace(/\s*```$/i, '')
+            .trim();
+          const parsed = JSON.parse(rawJson) as Partial<FreeSpeechEvaluation>;
+          if (typeof parsed?.clarityScore !== 'number') continue;
+
+          const sanitizedIssues = Array.isArray(parsed.pronunciationIssues)
+            ? parsed.pronunciationIssues
+                .filter((i) => i?.spokenWordAr?.trim() && i?.targetWordAr?.trim())
+                .slice(0, 6)
+                .map((i) => ({
+                  spokenWordAr: i.spokenWordAr.trim(),
+                  targetWordAr: applySmartPartialTashkeel(i.targetWordAr.trim()),
+                  noteAr: i.noteAr?.trim() || 'انتبه لمخرج هذه الكلمة بوضوح.',
+                  noteEn: i.noteEn?.trim() || 'Listen to the target pronunciation for clarity.',
+                }))
+            : [];
+
+          const sanitizedSentences = Array.isArray(parsed.sentenceSuggestions)
+            ? parsed.sentenceSuggestions
+                .filter((s) => {
+                  const orig = s?.originalAr?.trim() || '';
+                  const alt = s?.naturalAlternativeAr?.trim() || '';
+                  if (!orig || !alt) return false;
+                  return targetLevel === 'advanced'
+                    ? orig !== alt
+                    : stripTashkeel(orig) !== stripTashkeel(alt);
+                })
+                .slice(0, 5)
+                .map((s) => ({
+                  originalAr: s.originalAr.trim(),
+                  naturalAlternativeAr: applySmartPartialTashkeel(s.naturalAlternativeAr.trim()),
+                  explanationAr: s.explanationAr?.trim() || 'صياغة أكثر سلاسة ووضوحاً.',
+                  explanationEn: s.explanationEn?.trim() || 'More natural everyday phrasing.',
+                }))
+            : [];
+
+          const sanitizedIrabNotes =
+            targetLevel === 'beginner' || !Array.isArray(parsed.irabAdvisoryNotes)
+              ? []
+              : parsed.irabAdvisoryNotes
+                  .filter((n) => n?.phraseAr?.trim() && n?.noteAr?.trim())
+                  .slice(0, targetLevel === 'intermediate' ? 2 : 3)
+                  .map((n) => ({
+                    phraseAr: n.phraseAr.trim(),
+                    suggestedFormAr: applySmartPartialTashkeel(
+                      (n.suggestedFormAr || n.phraseAr || '').trim()
+                    ),
+                    noteAr:
+                      targetLevel === 'intermediate' &&
+                      !n.noteAr.includes('لا تؤثر') &&
+                      !n.noteAr.includes('إرشاد')
+                        ? `ملاحظة إرشادية لطيفة (لا تؤثر على الدرجة): ${n.noteAr.trim()}`
+                        : n.noteAr.trim(),
+                    noteEn:
+                      n.noteEn?.trim() ||
+                      (targetLevel === 'intermediate'
+                        ? 'Advisory grammar note (zero score deduction).'
+                        : 'Grammar/ending note evaluated for advanced accuracy.'),
+                    affectedScore: targetLevel === 'advanced',
+                  }));
+
+          let calibratedScore = Math.max(40, Math.min(100, Math.round(parsed.clarityScore)));
+          if (targetLevel === 'beginner' && sanitizedIssues.length === 0) {
+            calibratedScore = Math.max(88, calibratedScore);
+          } else if (
+            targetLevel === 'intermediate' &&
+            sanitizedIssues.length === 0 &&
+            sanitizedSentences.length === 0
+          ) {
+            calibratedScore = Math.max(85, calibratedScore);
+          } else if (
+            targetLevel === 'advanced' &&
+            sanitizedIrabNotes.length > 0 &&
+            calibratedScore >= 96
+          ) {
+            calibratedScore = 94;
+          }
+
+          return jsonResponse({
+            transcriptAr: applySmartPartialTashkeel(cleanTranscript),
+            clarityScore: calibratedScore,
+            evaluationLevel: targetLevel,
+            strengthsAr:
+              Array.isArray(parsed.strengthsAr) && parsed.strengthsAr.length > 0
+                ? parsed.strengthsAr.slice(0, 3)
+                : ['أتقنت وضوح الكلمات وترابط التعبير في حديثك.'],
+            strengthsEn:
+              Array.isArray(parsed.strengthsEn) && parsed.strengthsEn.length > 0
+                ? parsed.strengthsEn.slice(0, 3)
+                : ['Clear word delivery and understandable phrasing.'],
+            encouragementAr:
+              parsed.encouragementAr?.trim() || 'أحسنت! حديثك واضح ويعبّر عن فكرتك بشكل جميل.',
+            encouragementEn:
+              parsed.encouragementEn?.trim() || 'Well done! You expressed your thoughts clearly.',
+            pronunciationIssues: sanitizedIssues,
+            sentenceSuggestions: sanitizedSentences,
+            irabAdvisoryNotes: sanitizedIrabNotes,
+            nextStepTipAr:
+              parsed.nextStepTipAr?.trim() || 'واصل الممارسة ببطء وهدوء لرفع الوضوح.',
+            nextStepTipEn:
+              parsed.nextStepTipEn?.trim() || 'Keep practicing steadily for greater fluency.',
+            source: 'gemini',
+          } satisfies FreeSpeechEvaluation);
+        } catch {
+          // Try next model or fallback
+        }
+      }
+
+      return jsonResponse(buildFallbackFreeSpeechEvaluation(cleanTranscript, undefined, targetLevel));
+    }
+
+    if (url.pathname === '/api/admin/feedback' || url.pathname.startsWith('/api/admin/feedback/')) {
+      return jsonResponse(
+        {
+          ok: false,
+          notConfigured: true,
+          error: 'Use direct authenticated Supabase RLS client for feedback management on Worker.',
+        },
+        501
+      );
     }
 
     if (url.pathname.startsWith('/api/')) {

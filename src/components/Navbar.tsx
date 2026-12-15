@@ -337,6 +337,10 @@ export function Navbar({
                   equippedFrameId={equippedProfileFrameId}
                   size="sm"
                   surface="dark"
+                  showFrameTooltip={!menuOpen}
+                  rankTitleAr={resolvedRank.titleAr}
+                  rankTitleEn={resolvedRank.titleEn}
+                  tooltipAlign="left"
                 />
                 <span className="hidden md:inline xl:hidden max-w-[110px] truncate text-xs font-semibold text-white">
                   {currentUser.name}
@@ -1208,11 +1212,11 @@ export function Navbar({
                 onClick={onOpenNotes}
                 aria-label={`ملاحظاتي · Notes${notesCount > 0 ? ` (${notesCount})` : ''}`}
                 title="ملاحظاتي · Notes"
-                className="inline-flex h-8 sm:h-9 min-w-[2.25rem] items-center justify-center gap-1 rounded-xl border border-[#FACC15]/55 bg-[#16200F] px-2 text-[#FACC15] hover:border-[#FEF08A] hover:bg-[#233018] shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+                className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#FACC15]/55 bg-[#16200F] text-[#FACC15] hover:border-[#FEF08A] hover:bg-[#233018] shadow-xs transition-colors shrink-0 cursor-pointer touch-manipulation active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
               >
                 <NotebookPen className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {notesCount > 0 && (
-                  <span className="inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-full bg-[#FACC15] px-1 font-mono text-[9.5px] font-extrabold leading-none tabular-nums text-[#16200F]">
+                  <span className="pointer-events-none absolute -top-1.5 -right-1.5 inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-full border border-[#16200F] bg-[#FACC15] px-1 font-mono text-[9.5px] font-extrabold leading-none tabular-nums text-[#16200F]">
                     {notesCount > 99 ? '99+' : notesCount}
                   </span>
                 )}

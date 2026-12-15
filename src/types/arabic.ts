@@ -32,6 +32,24 @@ export interface AdminManagedAccount {
   spendableBalance?: number;
 }
 
+export type PhraseCategory = 'idiom' | 'connector' | 'collocation';
+
+export interface DetectedArabicPhrase {
+  id?: string;
+  phraseAr: string;
+  diacritizedAr: string;
+  normalizedKey: string;
+  category: PhraseCategory;
+  categoryLabelAr: string;
+  categoryLabelEn: string;
+  meaningEn: string;
+  simpleArabicMeaning?: string;
+  transliteration?: string;
+  exampleAr?: string;
+  exampleEn?: string;
+  source?: 'curated' | 'gemini' | 'cache';
+}
+
 export interface SentencePair {
   arabic: string;
   english: string;
@@ -52,6 +70,8 @@ export interface WordAnalysis {
   level?: ProficiencyLevel;
   source?: 'gemini' | 'lexicon' | 'cache';
   notice?: string;
+  isPhrase?: boolean;
+  phraseCategory?: PhraseCategory;
 }
 
 export interface VocabCard extends WordAnalysis {

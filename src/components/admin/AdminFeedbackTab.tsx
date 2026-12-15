@@ -28,6 +28,9 @@ import {
 interface AdminFeedbackTabProps {
   currentUser: AuthUser;
   resetSignal: number;
+  externalSearchQuery?: string;
+  externalStatusFilter?: 'all' | FeedbackStatus;
+  externalTypeFilter?: 'all' | FeedbackType;
   onNotice: (msg: string | null) => void;
   onError: (msg: string | null) => void;
   onNewCountChange?: (count: number) => void;
@@ -79,6 +82,9 @@ function formatFeedbackTime(ts: number): string {
 export function AdminFeedbackTab({
   currentUser,
   resetSignal,
+  externalSearchQuery = '',
+  externalStatusFilter,
+  externalTypeFilter = 'all',
   onNotice,
   onError,
   onNewCountChange,
@@ -120,10 +126,28 @@ export function AdminFeedbackTab({
     };
   }, [items]);
 
+  const activeStatusFilter = externalStatusFilter ?? statusFilter;
+
   const filteredItems = useMemo(() => {
-    if (statusFilter === 'all') return items;
-    return items.filter((item) => item.status === statusFilter);
-  }, [items, statusFilter]);
+    const q = externalSearchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (activeStatusFilter !== 'all' && item.status !== activeStatusFilter) {
+        return false;
+      }
+      if (externalTypeFilter !== 'all' && item.type !== externalTypeFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.message.toLowerCase().includes(q) ||
+        item.userName.toLowerCase().includes(q) ||
+        (item.userEmail || '').toLowerCase().includes(q) ||
+        item.pageContext.toLowerCase().includes(q) ||
+        TYPE_META[item.type].labelAr.includes(q) ||
+        TYPE_META[item.type].labelEn.toLowerCase().includes(q)
+      );
+    });
+  }, [items, activeStatusFilter, externalTypeFilter, externalSearchQuery]);
 
   const handleToggleStatus = async (item: UserFeedbackItem) => {
     if (busyId) return;
@@ -181,48 +205,60 @@ export function AdminFeedbackTab({
     <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div
-          role="group"
-          aria-label="Filter user feedback by status"
-          className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1"
-        >
-          {(
-            [
-              { id: 'all', labelAr: 'الكل', labelEn: 'All', count: counts.all },
-              { id: 'new', labelAr: 'جديد', labelEn: 'New', count: counts.new },
-              {
-                id: 'resolved',
-                labelAr: 'تمت المراجعة',
-                labelEn: 'Resolved',
-                count: counts.resolved,
-              },
-            ] as const
-          ).map((tab) => {
-            const active = statusFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setStatusFilter(tab.id)}
-                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#2D3B22] text-[#FACC15]'
-                    : 'text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
-                }`}
-              >
-                <span className="font-arabic-cairo">{tab.labelAr}</span>
-                <span className="text-[10px] opacity-85">· {tab.labelEn}</span>
-                <span
-                  className={`font-mono text-[10px] tabular-nums rounded px-1 py-0.2 ${
-                    active ? 'bg-[#16200F] text-[#FEF08A]' : 'bg-[#EEF2E9] text-[#2D3B22]'
+        {externalStatusFilter === undefined ? (
+          <div
+            role="group"
+            aria-label="Filter user feedback by status"
+            className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE5D3] bg-white p-1"
+          >
+            {(
+              [
+                { id: 'all', labelAr: 'الكل', labelEn: 'All', count: counts.all },
+                { id: 'new', labelAr: 'جديد', labelEn: 'New', count: counts.new },
+                {
+                  id: 'resolved',
+                  labelAr: 'تمت المراجعة',
+                  labelEn: 'Resolved',
+                  count: counts.resolved,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#2D3B22] text-[#FACC15]'
+                      : 'text-[#4A5543] hover:bg-[#EEF2E9] hover:text-[#1F2718]'
                   }`}
                 >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  <span className="font-arabic-cairo">{tab.labelAr}</span>
+                  <span className="text-[10px] opacity-85">· {tab.labelEn}</span>
+                  <span
+                    className={`font-mono text-[10px] tabular-nums rounded px-1 py-0.2 ${
+                      active ? 'bg-[#16200F] text-[#FEF08A]' : 'bg-[#EEF2E9] text-[#2D3B22]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#4A5543]">
+            <span className="font-arabic-cairo font-bold text-[#2D3B22]">
+              النتائج: <span className="font-mono">{filteredItems.length}</span>
+            </span>
+            <span>·</span>
+            <span>جديد: <strong className="font-mono text-[#7A560B]">{counts.new}</strong></span>
+            <span>·</span>
+            <span>تمت المراجعة: <strong className="font-mono text-[#244316]">{counts.resolved}</strong></span>
+          </div>
+        )}
 
         <button
           type="button"

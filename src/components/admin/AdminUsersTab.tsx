@@ -36,6 +36,9 @@ interface AdminUsersTabProps {
   currentUser: AuthUser;
   accounts: AdminManagedAccount[];
   resetSignal: number;
+  externalSearchQuery?: string;
+  externalRoleFilter?: 'all' | UserRole;
+  hideInlineToolbar?: boolean;
   onAccountsChange: (nextAccounts: AdminManagedAccount[]) => void;
   onCurrentUserSynced?: (user: AuthUser | null) => void;
   onNotice: (message: string | null) => void;
@@ -46,6 +49,9 @@ export function AdminUsersTab({
   currentUser,
   accounts,
   resetSignal,
+  externalSearchQuery,
+  externalRoleFilter,
+  hideInlineToolbar = false,
   onAccountsChange,
   onCurrentUserSynced,
   onNotice,
@@ -84,17 +90,25 @@ export function AdminUsersTab({
     setSavingGrant(false);
   }, [resetSignal]);
 
+  const effectiveSearch = externalSearchQuery !== undefined ? externalSearchQuery : searchQuery;
+  const effectiveRoleFilter = externalRoleFilter ?? 'all';
+
   const filteredAccounts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return accounts;
-    return accounts.filter(
-      (acc) =>
+    const q = effectiveSearch.trim().toLowerCase();
+    return accounts.filter((acc) => {
+      if (effectiveRoleFilter !== 'all' && acc.role !== effectiveRoleFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         acc.name.toLowerCase().includes(q) ||
         acc.email.toLowerCase().includes(q) ||
+        acc.id.toLowerCase().includes(q) ||
         acc.role.toLowerCase().includes(q) ||
         ROLE_LABELS[acc.role].ar.includes(q)
-    );
-  }, [accounts, searchQuery]);
+      );
+    });
+  }, [accounts, effectiveSearch, effectiveRoleFilter]);
 
   const adminCount = accounts.filter((a) => a.role === 'admin').length;
   const moderatorCount = accounts.filter((a) => a.role === 'moderator').length;
@@ -262,37 +276,39 @@ export function AdminUsersTab({
 
   return (
     <>
-      <div className="border-b border-[#DCE5D3] bg-white px-5 sm:px-6 py-3.5 shrink-0">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#FACC15]/50 bg-[#16200F] px-2.5 py-1 font-semibold text-[#FEF08A]">
-              <Shield className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
-              <span>{adminCount} Admin</span>
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE5D3] bg-[#FBF3DC] px-2.5 py-1 font-semibold text-[#7A560B]">
-              <span>{moderatorCount} Moderator</span>
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE5D3] bg-[#EEF2E9] px-2.5 py-1 font-semibold text-[#2D3B22]">
-              <span>{studentCount} Student</span>
-            </span>
-          </div>
+      {!hideInlineToolbar && (
+        <div className="border-b border-[#DCE5D3] bg-white px-5 sm:px-6 py-3.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#FACC15]/50 bg-[#16200F] px-2.5 py-1 font-semibold text-[#FEF08A]">
+                <Shield className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
+                <span>{adminCount} Admin</span>
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE5D3] bg-[#FBF3DC] px-2.5 py-1 font-semibold text-[#7A560B]">
+                <span>{moderatorCount} Moderator</span>
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE5D3] bg-[#EEF2E9] px-2.5 py-1 font-semibold text-[#2D3B22]">
+                <span>{studentCount} Student</span>
+              </span>
+            </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6B7861]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="Search registered users by name, email, or role"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name, email, or role..."
-              className="min-h-[38px] w-full rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] pl-8 pr-3 py-1.5 text-xs text-[#1F2718] focus:border-[#3B4D2B] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FACC15]/40"
-            />
+            <div className="relative w-full sm:w-64">
+              <Search
+                className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6B7861]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Search registered users by name, email, or role"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search name, email, or role..."
+                className="min-h-[38px] w-full rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] pr-8 pl-3 py-1.5 text-xs text-[#1F2718] focus:border-[#3B4D2B] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FACC15]/40"
+              />
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-3">
         {filteredAccounts.length === 0 ? (

@@ -372,6 +372,10 @@ export function BadgesDrawer({
                 equippedFrameId={equippedProfileFrameId}
                 size="lg"
                 surface="light"
+                showFrameTooltip
+                rankTitleAr={qalamRankInfo.currentRank.titleAr}
+                rankTitleEn={qalamRankInfo.currentRank.titleEn}
+                tooltipAlign="left"
               />
               <div className="min-w-0">
                 <div className="flex items-center gap-2 min-w-0">

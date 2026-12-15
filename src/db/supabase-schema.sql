@@ -162,11 +162,17 @@ CREATE TABLE IF NOT EXISTS public.user_progress (
   daily_word_goal INTEGER NOT NULL DEFAULT 5,
   reader_preferences JSONB,
   rewards_wallet JSONB,
+  last_daily_claim_date TEXT,
+  daily_streak INTEGER NOT NULL DEFAULT 0,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE public.user_progress
   ADD COLUMN IF NOT EXISTS rewards_wallet JSONB;
+ALTER TABLE public.user_progress
+  ADD COLUMN IF NOT EXISTS last_daily_claim_date TEXT;
+ALTER TABLE public.user_progress
+  ADD COLUMN IF NOT EXISTS daily_streak INTEGER NOT NULL DEFAULT 0;
 
 -- ==============================================================================
 -- 6b. Table: admin_point_grants (Spendable-only Admin bonus points ledger)

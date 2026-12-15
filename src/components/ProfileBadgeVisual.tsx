@@ -36,11 +36,19 @@ export function FramedUserAvatar({
   equippedFrameId,
   size = 'sm',
   surface = 'dark',
+  showFrameTooltip = false,
+  rankTitleAr,
+  rankTitleEn,
+  tooltipAlign = 'left',
 }: {
   initials: string;
   equippedFrameId?: string | null;
   size?: 'sm' | 'md' | 'lg';
   surface?: 'dark' | 'light';
+  showFrameTooltip?: boolean;
+  rankTitleAr?: string;
+  rankTitleEn?: string;
+  tooltipAlign?: 'left' | 'right' | 'center';
 }) {
   const frameVisual = getShopCollectibleVisual(equippedFrameId);
   const hasGoldFrame = Boolean(frameVisual && frameVisual.kind === 'frame');
@@ -58,8 +66,15 @@ export function FramedUserAvatar({
       : 'ring-[2.5px] ring-[#FACC15] ring-offset-2 ring-offset-[#24301B] shadow-[0_0_12px_rgba(250,204,21,0.42)]'
     : '';
 
+  const alignClass =
+    tooltipAlign === 'right'
+      ? 'right-0'
+      : tooltipAlign === 'center'
+      ? 'left-1/2 -translate-x-1/2'
+      : 'left-0';
+
   return (
-    <span className="relative inline-flex shrink-0">
+    <span className="group/avatar relative inline-flex shrink-0">
       <span
         className={`flex items-center justify-center font-bold bg-gradient-to-br from-[#D4A338] to-[#E8B948] text-[#1F2718] shadow-2xs transition-all ${sizeClass} ${frameRingClass}`}
       >
@@ -71,6 +86,24 @@ export function FramedUserAvatar({
           className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#78350F] bg-[#FEF08A] text-[#92400E] shadow-xs"
         >
           <Sparkles className="h-2 w-2" />
+        </span>
+      )}
+      {showFrameTooltip && hasGoldFrame && frameVisual && (
+        <span
+          role="tooltip"
+          className={`pointer-events-none invisible opacity-0 group-hover/avatar:visible group-hover/avatar:opacity-100 group-focus-within/avatar:visible group-focus-within/avatar:opacity-100 transition-all duration-150 absolute top-full mt-2.5 z-50 w-max max-w-[min(16rem,calc(100vw-2rem))] rounded-xl border border-[#D4A338]/55 bg-[#1B2413] px-3 py-2 text-left text-[11px] text-[#FAFBF8] shadow-xl ${alignClass}`}
+        >
+          <span dir="rtl" lang="ar" className="block font-arabic-cairo font-bold text-[#FACC15]">
+            {frameVisual.titleAr}
+          </span>
+          <span className="block text-[10.5px] font-semibold text-white">
+            {frameVisual.titleEn}
+          </span>
+          {(rankTitleAr || rankTitleEn) && (
+            <span className="mt-1 block border-t border-white/15 pt-1 text-[10px] text-[#DCE5D3]">
+              الرتبة: {rankTitleAr} · {rankTitleEn}
+            </span>
+          )}
         </span>
       )}
     </span>

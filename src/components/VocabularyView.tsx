@@ -56,6 +56,7 @@ import {
 } from '../types/arabic';
 import {
   applySmartPartialTashkeel,
+  getCardPhraseMeta,
   LEVEL_LABELS,
   speakArabic,
   stripTashkeel,
@@ -990,23 +991,32 @@ export function VocabularyView({
       setGridAudioState(null);
       return;
     }
+    const phraseMeta = getCardPhraseMeta(card);
     const { wordType } = enrichWordMeta(
       card.wordWithTashkeel,
       card.partOfSpeech,
       card.wordType,
       card.root
     );
+    const resolvedWordType = wordType || (phraseMeta.isPhrase ? phraseMeta.labelAr : '');
     const vocalizedText = card.hasCustomEdits
       ? card.wordWithTashkeel
-      : card.vocalizedWord ||
-        getLexiconSpeechText(card.word, card.wordWithTashkeel, wordType, card.partOfSpeech);
+      : phraseMeta.isPhrase
+        ? card.vocalizedWord || card.wordWithTashkeel
+        : card.vocalizedWord ||
+          getLexiconSpeechText(
+            card.word,
+            card.wordWithTashkeel,
+            resolvedWordType,
+            card.partOfSpeech
+          );
 
     speakArabic(card.wordWithTashkeel, {
       rate: speechRate,
-      mode: 'word',
+      mode: phraseMeta.isPhrase ? 'example' : 'word',
       vocalizedText,
       meaningHint: card.englishMeaning,
-      wordType,
+      wordType: resolvedWordType,
       partOfSpeech: card.partOfSpeech,
       onLoading: () => setGridAudioState({ cardId: card.id, phase: 'loading' }),
       onStart: () => setGridAudioState({ cardId: card.id, phase: 'playing' }),
@@ -2271,12 +2281,15 @@ export function VocabularyView({
                       (candidate) =>
                         !cardTags.some((t) => t.toLowerCase() === candidate.toLowerCase())
                     );
+                    const phraseMeta = getCardPhraseMeta(card);
                     const { wordType, root } = enrichWordMeta(
                       card.wordWithTashkeel,
                       card.partOfSpeech,
                       card.wordType,
                       card.root
                     );
+                    const displayWordType = wordType || (phraseMeta.isPhrase ? phraseMeta.labelAr : '');
+                    const effectiveRoot = phraseMeta.isPhrase ? '' : root;
 
                     const masteryInfo = computeSrsMastery(card);
                     const isSelected = selectedCardIds.has(card.id);
@@ -2314,12 +2327,12 @@ export function VocabularyView({
                               />
                             </label>
                             <SrsMasteryRing card={card} size="sm" showLabel showDetail />
-                            {wordType && (
+                            {displayWordType && (
                               <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#5A6552] shrink-0">
                                 <span aria-hidden="true" className="text-[#DCE5D3]">
                                   ·
                                 </span>
-                                <span className="font-arabic-cairo">{wordType}</span>
+                                <span className="font-arabic-cairo">{displayWordType}</span>
                               </span>
                             )}
                           </div>
@@ -2382,14 +2395,21 @@ export function VocabularyView({
 
                         {/* Visual Proficiency Status Badge & Level Strip */}
                         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
-                          <VocabStatusBadge
-                            status={card.status}
-                            srsRating={card.srsRating}
-                          />
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            {wordType && (
+                            <VocabStatusBadge
+                              status={card.status}
+                              srsRating={card.srsRating}
+                            />
+                            {phraseMeta.isPhrase && (
+                              <span className="rounded-md border border-[#E5CE8F] bg-[#FBF3DC] px-2 py-0.5 text-[10px] font-bold text-[#7A5B10]">
+                                عبارة · Phrase
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            {displayWordType && (
                               <span className="xl:hidden rounded-md border border-[#DCE5D3] bg-[#FAFBF8] px-2 py-0.5 font-arabic-cairo text-[10px] font-semibold text-[#5A6552]">
-                                {wordType}
+                                {displayWordType}
                               </span>
                             )}
                             {card.level && (
@@ -2405,16 +2425,20 @@ export function VocabularyView({
                           <p
                             dir="rtl"
                             lang="ar"
-                            className="font-arabic-scheherazade text-4xl font-bold text-[#1F2718] leading-[1.75] break-words"
+                            className={`font-arabic-scheherazade font-bold text-[#1F2718] break-words ${
+                              phraseMeta.isPhrase
+                                ? 'text-2xl sm:text-3xl leading-[1.7]'
+                                : 'text-4xl leading-[1.75]'
+                            }`}
                           >
                             {card.hasCustomEdits
                               ? card.wordWithTashkeel
                               : applySmartPartialTashkeel(card.wordWithTashkeel)}
                           </p>
 
-                          {(root || card.partOfSpeech) && (
+                          {(effectiveRoot || card.partOfSpeech) && (
                             <div className="flex flex-wrap items-center justify-center gap-1.5">
-                              {root && (
+                              {effectiveRoot && (
                                 <span
                                   dir="rtl"
                                   className="inline-flex items-center gap-1 rounded-lg border border-[#E5CE8F] bg-[#FBF3DC] px-2.5 py-0.5 text-[11px] font-bold text-[#1F2718]"
@@ -2422,7 +2446,9 @@ export function VocabularyView({
                                   <span className="font-arabic-cairo font-extrabold text-[#7A5B10]">
                                     الجذر:
                                   </span>
-                                  <span className="font-mono tracking-wider font-bold">{root}</span>
+                                  <span className="font-mono tracking-wider font-bold">
+                                    {effectiveRoot}
+                                  </span>
                                 </span>
                               )}
                               {card.partOfSpeech && (
@@ -2846,12 +2872,15 @@ export function VocabularyView({
                       gridAudioState?.cardId === card.id && gridAudioState.phase === 'playing';
                     const isDetailsOpen = expandedListCardId === card.id;
                     const cardTags = normalizeVocabTags(card.tags);
+                    const phraseMeta = getCardPhraseMeta(card);
                     const { wordType, root } = enrichWordMeta(
                       card.wordWithTashkeel,
                       card.partOfSpeech,
                       card.wordType,
                       card.root
                     );
+                    const displayWordType = wordType || (phraseMeta.isPhrase ? phraseMeta.labelAr : '');
+                    const effectiveRoot = phraseMeta.isPhrase ? '' : root;
                     const masteryInfo = computeSrsMastery(card);
                     const isSelected = selectedCardIds.has(card.id);
                     const isSpeakingEn = speakingTranslationId === card.id;
@@ -2909,9 +2938,14 @@ export function VocabularyView({
 
                               <SrsMasteryRing card={card} size="sm" showLabel />
 
-                              {wordType && (
+                              {phraseMeta.isPhrase && (
+                                <span className="rounded-md border border-[#E5CE8F] bg-[#FBF3DC] px-2 py-0.5 text-[11px] font-bold text-[#7A5B10]">
+                                  عبارة · Phrase
+                                </span>
+                              )}
+                              {displayWordType && (
                                 <span className="rounded-md border border-[#DCE5D3] bg-[#FAFBF8] px-2 py-0.5 font-arabic-cairo text-[11px] font-semibold text-[#2D3B22]">
-                                  {wordType}
+                                  {displayWordType}
                                 </span>
                               )}
                               {card.partOfSpeech && (
@@ -2924,13 +2958,13 @@ export function VocabularyView({
                                   {LEVEL_LABELS[card.level].en}
                                 </span>
                               )}
-                              {root && (
+                              {effectiveRoot && (
                                 <span
                                   dir="rtl"
                                   className="inline-flex items-center gap-1 rounded-md border border-[#E5CE8F] bg-[#FBF3DC] px-2 py-0.5 text-[11px] font-bold text-[#1F2718]"
                                 >
                                   <span className="font-arabic-cairo text-[#7A5B10]">الجذر:</span>
-                                  <span className="font-mono tracking-wider">{root}</span>
+                                  <span className="font-mono tracking-wider">{effectiveRoot}</span>
                                 </span>
                               )}
                             </div>
@@ -2967,7 +3001,11 @@ export function VocabularyView({
                                   <p
                                     dir="rtl"
                                     lang="ar"
-                                    className="font-arabic-scheherazade text-3xl sm:text-[34px] font-bold text-[#1F2718] leading-[1.45] break-words"
+                                    className={`font-arabic-scheherazade font-bold text-[#1F2718] break-words ${
+                                      phraseMeta.isPhrase
+                                        ? 'text-2xl sm:text-[26px] leading-[1.6]'
+                                        : 'text-3xl sm:text-[34px] leading-[1.45]'
+                                    }`}
                                   >
                                     {card.hasCustomEdits
                                       ? card.wordWithTashkeel

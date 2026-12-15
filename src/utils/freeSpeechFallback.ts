@@ -23,29 +23,48 @@ export function buildFallbackFreeSpeechEvaluation(
 
   // Gentle level-calibrated heuristics for fallback without ever penalizing intermediate for i'rab
   const irabAdvisoryNotes: NonNullable<FreeSpeechEvaluation['irabAdvisoryNotes']> = [];
-  const hasPrepFollowedByMasdarPl = /(?:في|إلى|عن|على|من)\s+[\u0621-\u064A]+ون\b/.test(
-    stripTashkeel(trimmed)
-  );
-  if (hasPrepFollowedByMasdarPl && level !== 'beginner') {
-    const matchedFrag = stripTashkeel(trimmed).match(
-      /(?:في|إلى|عن|على|من)\s+[\u0621-\u064A]+ون\b/
-    )?.[0];
-    if (matchedFrag) {
-      const fixedFrag = matchedFrag.replace(/ون$/, 'ين');
-      irabAdvisoryNotes.push({
-        phraseAr: matchedFrag,
-        suggestedFormAr: fixedFrag,
-        noteAr:
-          level === 'intermediate'
-            ? 'ملاحظة إعرابية إرشادية (لا تؤثر على الدرجة): بعد حرف الجر يُنصب/يُجر جمع المذكر السالم بالياء «ـين».'
-            : 'تقييم الإعراب: بعد حرف الجر يُجر جمع المذكر السالم بالياء «ـين» بدلاً من الواو.',
-        noteEn:
-          level === 'intermediate'
-            ? 'Advisory I’rab tip (no score impact): after a preposition, sound masculine plurals end in ـين.'
-            : 'I’rab check: after a preposition, masculine plural takes ـين.',
-        affectedScore: level === 'advanced',
-      });
-    }
+  const bareTrimmed = stripTashkeel(trimmed);
+  const prepMasdarMatch = bareTrimmed.match(/(?:في|إلى|عن|على|من)\s+([\u0621-\u064A]{3,}ون)\b/);
+  if (prepMasdarMatch && level !== 'beginner') {
+    const matchedFrag = prepMasdarMatch[0];
+    const fixedFrag = matchedFrag.replace(/ون$/, 'ين');
+    irabAdvisoryNotes.push({
+      phraseAr: matchedFrag,
+      suggestedFormAr: fixedFrag,
+      noteAr:
+        level === 'intermediate'
+          ? 'ملاحظة إعرابية إرشادية (لا تؤثر على الدرجة): بعد حرف الجر يُنصب/يُجر جمع المذكر السالم بالياء «ـين».'
+          : 'تقييم الإعراب: بعد حرف الجر يُجر جمع المذكر السالم بالياء «ـين» بدلاً من الواو.',
+      noteEn:
+        level === 'intermediate'
+          ? 'Advisory I’rab tip (zero score impact): after a preposition, sound masculine plurals end in ـين.'
+          : 'I’rab check: after a preposition, masculine plural takes ـين.',
+      affectedScore: level === 'advanced',
+    });
+  }
+
+  const innaPluralMatch = bareTrimmed.match(/(?:إن|أن|لعل|ليت|كان)\s+([\u0621-\u064A]{3,}ون)\b/);
+  if (
+    innaPluralMatch &&
+    level !== 'beginner' &&
+    irabAdvisoryNotes.length < 2 &&
+    !/^كان\s/.test(innaPluralMatch[0])
+  ) {
+    const matchedFrag = innaPluralMatch[0];
+    const fixedFrag = matchedFrag.replace(/ون$/, 'ين');
+    irabAdvisoryNotes.push({
+      phraseAr: matchedFrag,
+      suggestedFormAr: fixedFrag,
+      noteAr:
+        level === 'intermediate'
+          ? 'ملاحظة إعرابية إرشادية (لا تؤثر على الدرجة): اسم «إنّ» وأخواتها يُنصب بالياء «ـين» في جمع المذكر السالم.'
+          : 'تقييم الإعراب: اسم «إنّ» وأخواتها منصوب بالياء «ـين» في جمع المذكر السالم.',
+      noteEn:
+        level === 'intermediate'
+          ? 'Advisory I’rab tip (zero score impact): nouns after إنّ/أنّ take accusative ـين in masculine plural.'
+          : 'I’rab check: nouns after إنّ/أنّ take accusative ـين.',
+      affectedScore: level === 'advanced',
+    });
   }
 
   let clarityScore: number;
@@ -53,21 +72,21 @@ export function buildFallbackFreeSpeechEvaluation(
     clarityScore = 60;
   } else if (level === 'beginner') {
     clarityScore = Math.max(
-      82,
-      Math.min(98, 90 + Math.min(6, Math.floor(arabicWords.length / 2)) - issues.length * 5)
+      84,
+      Math.min(98, 91 + Math.min(6, Math.floor(arabicWords.length / 2)) - issues.length * 5)
     );
   } else if (level === 'advanced') {
-    const irabPenalty = irabAdvisoryNotes.some((n) => n.affectedScore) ? 6 : 0;
+    const irabPenalty = irabAdvisoryNotes.filter((n) => n.affectedScore).length * 6;
     const lengthBonus = arabicWords.length >= 6 ? 4 : arabicWords.length >= 3 ? 2 : 0;
     clarityScore = Math.max(
       70,
-      Math.min(95, 84 + lengthBonus - issues.length * 7 - irabPenalty)
+      Math.min(95, 85 + lengthBonus - issues.length * 7 - irabPenalty)
     );
   } else {
     // Intermediate: NEVER deduct for irabAdvisoryNotes
     clarityScore = Math.max(
-      76,
-      Math.min(96, 86 + Math.min(8, Math.floor(arabicWords.length / 3)) - issues.length * 6)
+      78,
+      Math.min(96, 87 + Math.min(8, Math.floor(arabicWords.length / 3)) - issues.length * 6)
     );
   }
 

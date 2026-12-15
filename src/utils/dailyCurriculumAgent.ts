@@ -10,7 +10,6 @@ import {
 } from '../data/dailyCurriculumBank';
 import { SAMPLE_LESSONS } from '../data/lessons';
 import { AuthUser, Lesson, ProficiencyLevel } from '../types/arabic';
-import { getClientGeminiApiKey } from './geminiAuth';
 import { isSupabaseConfigured } from './supabaseClient';
 import { upsertLessonsBatchToCloud } from './supabaseSync';
 import { isValidUuid, toDeterministicUuid } from './uuid';
@@ -157,7 +156,6 @@ async function requestCurriculumDraftsFromApi(params: {
 }> {
   const existingTopics = collectExistingTopicStrings(params.existingLessons);
   const seenTopics = buildExistingTopicSet(existingTopics);
-  const apiKey = getClientGeminiApiKey() || undefined;
   const uniqueSuffix = params.onDemand ? Date.now().toString(36).slice(-4) : undefined;
 
   // Compute slot offsets so new on-demand drafts for the same date/level never reuse slot IDs
@@ -193,7 +191,6 @@ async function requestCurriculumDraftsFromApi(params: {
           date: params.dateKey,
           missingCounts: params.requestedCounts,
           existingTopics,
-          apiKey,
           onDemand: params.onDemand,
         }),
         signal: controller.signal,

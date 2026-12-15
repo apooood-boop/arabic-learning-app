@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FreeSpeechEvaluation, ProficiencyLevel } from '../types/arabic';
 import { applySmartPartialTashkeel, normalizeArabicWord, stripTashkeel } from './arabic';
+export { buildFallbackFreeSpeechEvaluation } from './freeSpeechFallback';
 
 export interface LevelEvalRubricMeta {
   badgeAr: string;
@@ -13,32 +14,32 @@ export interface LevelEvalRubricMeta {
 
 export const LISTENING_LEVEL_EVAL_RUBRIC: Record<ProficiencyLevel, LevelEvalRubricMeta> = {
   beginner: {
-    badgeAr: 'محور التقييم: الكلمة والجملة',
-    badgeEn: 'Focus: Words & Meaning',
+    badgeAr: 'المبتدئ = الكلمة والجملة',
+    badgeEn: 'Beginner = Words & Meaning',
     focusSummaryAr:
       'نركّز على وضوح الكلمة وبناء الجملة وفهم المعنى العام بمرونة واسعة دون تشدد في الحركات والإعراب.',
     focusSummaryEn:
-      'Focuses on clear words, basic sentence building, and general meaning — flexible on harakat & case endings.',
-    irabRuleAr: 'مرونة كاملة بدون خصم على الحركات والإعراب',
+      'Focuses on clear words, basic sentence building, and general comprehension — flexible on harakat & I’rab.',
+    irabRuleAr: 'مرونة كاملة · بدون خصم على الحركات والإعراب',
     irabRuleEn: 'No penalty on diacritics or I’rab',
   },
   intermediate: {
-    badgeAr: 'محور التقييم: النطق والتركيب',
-    badgeEn: 'Focus: Articulation & Structure',
+    badgeAr: 'المتوسط = النطق والتركيب',
+    badgeEn: 'Intermediate = Articulation & Structure',
     focusSummaryAr:
-      'دقة أعلى في مخارج الحروف وترابط الجملة، مع بقاء الإعراب ملاحظة إرشادية لطيفة لا تنقص الدرجة.',
+      'دقة أعلى في مخارج الحروف وترابط الجملة وسلامتها، مع بقاء الإعراب ملاحظة إرشادية لطيفة فقط لا تنقص الدرجة.',
     focusSummaryEn:
-      'Sharper letter articulation and sentence flow; I’rab appears as a gentle advisory note with zero score deduction.',
-    irabRuleAr: 'الإعراب إرشادي فقط · لا ينقص الدرجة',
-    irabRuleEn: 'Advisory I’rab only · Zero score impact',
+      'Sharper letter articulation and sentence cohesion; I’rab appears as a gentle advisory note with zero score deduction.',
+    irabRuleAr: 'الإعراب إرشادي لطيف فقط · بدون خصم على الدرجة',
+    irabRuleEn: 'Advisory I’rab only · Zero score deduction',
   },
   advanced: {
-    badgeAr: 'محور التقييم: النطق والتركيب والإعراب',
-    badgeEn: 'Focus: Articulation, Syntax & I’rab',
+    badgeAr: 'المتقدّم = النطق والتركيب والإعراب',
+    badgeEn: 'Advanced = Articulation, Syntax & I’rab',
     focusSummaryAr:
-      'تقييم متكامل لدقة النطق وسلامة التركيب اللغوي وصحة الإعراب وأواخر الكلمات ضمن الدرجة.',
+      'تقييم متكامل لدقة النطق وسلامة التركيب اللغوي وصحة الإعراب وأواخر الكلمات بشكل مؤثر في التقييم.',
     focusSummaryEn:
-      'Integrated scoring across crisp articulation, eloquent syntax, and accurate word endings & I’rab.',
+      'Integrated scoring across crisp articulation, sound syntax, and accurate word endings & I’rab.',
     irabRuleAr: 'الإعراب وأواخر الكلمات مؤثر في التقييم',
     irabRuleEn: 'Word endings & I’rab factored into score',
   },
@@ -157,7 +158,10 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
   const finalSegmentsRef = useRef<string[]>([]);
   const accumulatedBaseTranscriptRef = useRef('');
+  const latestTranscriptRef = useRef('');
+  const latestInterimRef = useRef('');
   const manualStopRef = useRef(false);
+  const fatalErrorRef = useRef(false);
   const timerRef = useRef<number | null>(null);
 
   const clearTimer = useCallback(() => {
@@ -167,9 +171,24 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
     }
   }, []);
 
+  const getSnapshotTranscript = useCallback(() => {
+    return [latestTranscriptRef.current, latestInterimRef.current].filter(Boolean).join(' ').trim();
+  }, []);
+
   const stop = useCallback(() => {
     manualStopRef.current = true;
     clearTimer();
+    const combined = [latestTranscriptRef.current, latestInterimRef.current]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    if (combined) {
+      finalSegmentsRef.current = [combined];
+      latestTranscriptRef.current = combined;
+      setTranscript(combined);
+    }
+    latestInterimRef.current = '';
+    setInterimTranscript('');
     const rec = recognitionRef.current;
     if (rec) {
       try {
@@ -179,11 +198,11 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
       }
     }
     setIsListening(false);
-    setInterimTranscript('');
   }, [clearTimer]);
 
   const reset = useCallback(() => {
     manualStopRef.current = true;
+    fatalErrorRef.current = false;
     clearTimer();
     if (recognitionRef.current) {
       try {
@@ -195,6 +214,8 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
     }
     finalSegmentsRef.current = [];
     accumulatedBaseTranscriptRef.current = '';
+    latestTranscriptRef.current = '';
+    latestInterimRef.current = '';
     setIsListening(false);
     setTranscript('');
     setInterimTranscript('');
@@ -219,8 +240,11 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
     }
 
     manualStopRef.current = false;
+    fatalErrorRef.current = false;
     finalSegmentsRef.current = [];
     accumulatedBaseTranscriptRef.current = '';
+    latestTranscriptRef.current = '';
+    latestInterimRef.current = '';
     setTranscript('');
     setInterimTranscript('');
     setErrorKind(null);
@@ -261,28 +285,35 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
         const combinedFinal = [base, finalized].filter(Boolean).join(' ').trim();
         if (combinedFinal) {
           finalSegmentsRef.current = [combinedFinal];
+          latestTranscriptRef.current = combinedFinal;
           setTranscript(combinedFinal);
         }
-        setInterimTranscript(interim.trim());
+        const cleanInterim = interim.trim();
+        latestInterimRef.current = cleanInterim;
+        setInterimTranscript(cleanInterim);
       };
 
       rec.onerror = (event) => {
         const code = (event?.error || '').toLowerCase();
         if (code === 'not-allowed' || code === 'service-not-allowed') {
+          fatalErrorRef.current = true;
           setErrorKind('permission-denied');
         } else if (code === 'audio-capture') {
+          fatalErrorRef.current = true;
           setErrorKind('no-mic');
         } else if (code === 'no-speech') {
           if (!continuous) {
             setErrorKind('no-speech');
           }
         } else if (code === 'network') {
+          fatalErrorRef.current = true;
           setErrorKind('network');
         } else if (code === 'aborted') {
           if (!manualStopRef.current && !continuous) {
             setErrorKind('aborted');
           }
         } else {
+          fatalErrorRef.current = true;
           setErrorKind('unknown');
         }
         if ((code !== 'no-speech' && code !== 'aborted') || !continuous) {
@@ -292,10 +323,15 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
       };
 
       rec.onend = () => {
-        // In continuous mode, if not stopped manually, auto-restart to preserve continuous recording
-        if (continuous && !manualStopRef.current && recognitionRef.current === rec) {
-          if (finalSegmentsRef.current[0]) {
-            accumulatedBaseTranscriptRef.current = finalSegmentsRef.current[0];
+        // In continuous mode, if not stopped manually and no fatal error occurred, auto-restart
+        if (
+          continuous &&
+          !manualStopRef.current &&
+          !fatalErrorRef.current &&
+          recognitionRef.current === rec
+        ) {
+          if (latestTranscriptRef.current) {
+            accumulatedBaseTranscriptRef.current = latestTranscriptRef.current;
           }
           try {
             rec.start();
@@ -307,21 +343,30 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
 
         clearTimer();
         setIsListening(false);
-        setInterimTranscript((currentInterim) => {
-          if (currentInterim.trim() && finalSegmentsRef.current.length === 0) {
-            const finalWithInterim = [accumulatedBaseTranscriptRef.current, currentInterim.trim()]
-              .filter(Boolean)
-              .join(' ');
-            setTranscript(finalWithInterim);
+        const pendingInterim = latestInterimRef.current.trim();
+        if (pendingInterim) {
+          const merged = [
+            latestTranscriptRef.current || accumulatedBaseTranscriptRef.current,
+            pendingInterim,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+          if (merged) {
+            finalSegmentsRef.current = [merged];
+            latestTranscriptRef.current = merged;
+            setTranscript(merged);
           }
-          return '';
-        });
+        }
+        latestInterimRef.current = '';
+        setInterimTranscript('');
       };
 
       recognitionRef.current = rec;
       rec.start();
       return true;
     } catch {
+      fatalErrorRef.current = true;
       setErrorKind('unknown');
       clearTimer();
       setIsListening(false);
@@ -348,6 +393,7 @@ export function useArabicSpeechRecognition(options?: { continuous?: boolean }) {
     transcript,
     interimTranscript,
     combinedTranscript: [transcript, interimTranscript].filter(Boolean).join(' ').trim(),
+    getSnapshotTranscript,
     errorKind,
     errorMessage: errorKind ? getSpeechRecognitionErrorMessage(errorKind) : null,
     elapsedSeconds,
@@ -1256,135 +1302,5 @@ export function evaluateDictationInput(
     advisoryIrabEn,
     nextStepTipAr,
     nextStepTipEn,
-  };
-}
-
-export function buildFallbackFreeSpeechEvaluation(
-  transcriptRaw: string,
-  notice?: string,
-  level: ProficiencyLevel = 'intermediate'
-): FreeSpeechEvaluation {
-  const trimmed = transcriptRaw.trim();
-  const words = trimmed.split(/\s+/).filter(Boolean);
-  const arabicWords = words.filter((w) => /[\u0600-\u06FF]/.test(w));
-
-  const issues: FreeSpeechEvaluation['pronunciationIssues'] = [];
-  const nonArabicTokens = words.filter((w) => /[A-Za-z]/.test(w));
-  if (nonArabicTokens.length > 0) {
-    issues.push({
-      spokenWordAr: nonArabicTokens[0],
-      targetWordAr: arabicWords[0] || 'العربية',
-      noteAr: 'التُقطت كلمة بغير العربية — جرّب نطقها بوضوح بالعربية.',
-      noteEn: 'A non-Arabic word was picked up here — try pronouncing it cleanly in Arabic.',
-    });
-  }
-
-  // Gentle level-calibrated heuristics for fallback without ever penalizing intermediate for i'rab
-  const irabAdvisoryNotes: NonNullable<FreeSpeechEvaluation['irabAdvisoryNotes']> = [];
-  const hasPrepFollowedByMasdarPl = /(?:في|إلى|عن|على|من)\s+[\u0621-\u064A]+ون\b/.test(
-    stripTashkeel(trimmed)
-  );
-  if (hasPrepFollowedByMasdarPl && level !== 'beginner') {
-    const matchedFrag = stripTashkeel(trimmed).match(
-      /(?:في|إلى|عن|على|من)\s+[\u0621-\u064A]+ون\b/
-    )?.[0];
-    if (matchedFrag) {
-      const fixedFrag = matchedFrag.replace(/ون$/, 'ين');
-      irabAdvisoryNotes.push({
-        phraseAr: matchedFrag,
-        suggestedFormAr: fixedFrag,
-        noteAr:
-          level === 'intermediate'
-            ? 'ملاحظة إعرابية إرشادية (لا تؤثر على الدرجة): بعد حرف الجر يُنصب/يُجر جمع المذكر السالم بالياء «ـين».'
-            : 'تقييم الإعراب: بعد حرف الجر يُجر جمع المذكر السالم بالياء «ـين» بدلاً من الواو.',
-        noteEn:
-          level === 'intermediate'
-            ? 'Advisory I’rab tip (no score impact): after a preposition, sound masculine plurals end in ـين.'
-            : 'I’rab check: after a preposition, masculine plural takes ـين.',
-        affectedScore: level === 'advanced',
-      });
-    }
-  }
-
-  let clarityScore: number;
-  if (arabicWords.length === 0) {
-    clarityScore = 60;
-  } else if (level === 'beginner') {
-    clarityScore = Math.max(
-      82,
-      Math.min(98, 90 + Math.min(6, Math.floor(arabicWords.length / 2)) - issues.length * 5)
-    );
-  } else if (level === 'advanced') {
-    const irabPenalty = irabAdvisoryNotes.some((n) => n.affectedScore) ? 6 : 0;
-    const lengthBonus = arabicWords.length >= 6 ? 4 : arabicWords.length >= 3 ? 2 : 0;
-    clarityScore = Math.max(
-      70,
-      Math.min(95, 84 + lengthBonus - issues.length * 7 - irabPenalty)
-    );
-  } else {
-    // Intermediate: NEVER deduct for irabAdvisoryNotes
-    clarityScore = Math.max(
-      76,
-      Math.min(96, 86 + Math.min(8, Math.floor(arabicWords.length / 3)) - issues.length * 6)
-    );
-  }
-
-  const strengthsAr =
-    arabicWords.length >= 4
-      ? [
-          level === 'beginner'
-            ? 'أتقنت نطق الكلمات وبناء جملة واضحة مفهومة المعنى.'
-            : level === 'advanced'
-              ? 'أتقنت التعبير المتصل ووضوح المفردات العربية في حديثك.'
-              : 'أتقنت وضوح الكلمات وترابط الفكرة في حديثك.',
-        ]
-      : ['أتقنت البدء بجملة عربية واضحة ومباشرة.'];
-
-  const strengthsEn =
-    arabicWords.length >= 4
-      ? [
-          level === 'beginner'
-            ? 'Clear word pronunciation and easy-to-follow sentence building.'
-            : level === 'advanced'
-              ? 'Strong lexical clarity and cohesive Arabic expression.'
-              : 'Clear articulation and connected phrasing across your thought.',
-        ]
-      : ['Great clear start with an understandable Arabic phrase.'];
-
-  const nextStepTipAr =
-    level === 'beginner'
-      ? 'جرّب إضافة كلمة ربط بسيطة مثل «و» أو «لأن» لتوسيع جملتك القادمة.'
-      : level === 'advanced'
-        ? 'احرص على توحيد ضبط أواخر الكلمات وأدوات الربط بين الجمل الطويلة.'
-        : 'أضف جملة ثانية مع إبراز مخارج الحروف المتقاربة مثل (ح/هـ، ص/س، ق/ك).';
-
-  const nextStepTipEn =
-    level === 'beginner'
-      ? 'Try adding a simple connector like «و» (and) or «لأن» (because) in your next sentence.'
-      : level === 'advanced'
-        ? 'Keep consistent case endings and smooth rhetorical connectors across longer clauses.'
-        : 'Expand with a second linked sentence while keeping crisp consonant articulation.';
-
-  return {
-    transcriptAr: applySmartPartialTashkeel(trimmed),
-    clarityScore,
-    evaluationLevel: level,
-    strengthsAr,
-    strengthsEn,
-    encouragementAr:
-      arabicWords.length >= 4
-        ? 'رائع! حديثك باللغة العربية متدفق ومفهوم. استمر في التدرّب بحرية وثقة.'
-        : 'بداية جميلة! عبّرت بوضوح، ويمكنك إضافة جملة أخرى لتوسيع الفكرة.',
-    encouragementEn:
-      arabicWords.length >= 4
-        ? 'Wonderful! Your spoken Arabic flows clearly and naturally. Keep expressing yourself with confidence.'
-        : 'Nice start! You spoke clearly — feel free to add another sentence to expand your thought.',
-    pronunciationIssues: issues,
-    sentenceSuggestions: [],
-    irabAdvisoryNotes,
-    nextStepTipAr,
-    nextStepTipEn,
-    source: 'fallback',
-    notice,
   };
 }

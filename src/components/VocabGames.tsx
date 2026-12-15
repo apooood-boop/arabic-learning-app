@@ -983,14 +983,23 @@ export function QuizMode({
   );
   const firstExample = currentQuestion.card.examples[0];
   const cardTags = normalizeVocabTags(currentQuestion.card.tags);
-  const strippedTarget = stripTashkeel(currentQuestion.card.wordWithTashkeel).trim();
-  const targetLettersOnly = strippedTarget.replace(/[\s\p{P}\u0640]/gu, '');
-  const lettersCount = targetLettersOnly.length || strippedTarget.length;
-  const lastLetterHint =
-    targetLettersOnly.length > 0
-      ? targetLettersOnly[targetLettersOnly.length - 1]
-      : strippedTarget.length > 0
-      ? strippedTarget[strippedTarget.length - 1]
+  const rawHintSource =
+    currentQuestion.kind === 'fill_blank'
+      ? currentQuestion.fillBlank.expectedArabic
+      : currentQuestion.card.wordWithTashkeel;
+  const strippedTarget = stripTashkeel(rawHintSource).trim();
+  const rawLettersOnly = strippedTarget.replace(/[\s\p{P}\u0640]/gu, '');
+  const coreLetters =
+    rawLettersOnly.startsWith('ال') && rawLettersOnly.length > 3
+      ? rawLettersOnly.slice(2)
+      : rawLettersOnly;
+  const lettersCount = coreLetters.length || rawLettersOnly.length;
+  const useMiddleHint = coreLetters.length >= 3 && coreLetters.endsWith('ة');
+  const hintLetterChar =
+    coreLetters.length >= 2
+      ? useMiddleHint
+        ? coreLetters[Math.floor(coreLetters.length / 2)]
+        : coreLetters[coreLetters.length - 1]
       : '';
 
   return (
@@ -1415,7 +1424,7 @@ export function QuizMode({
                   />
                 )}
 
-                {!isQuestionAnswered && lastLetterHint && (
+                {!isQuestionAnswered && lettersCount > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowLetterHint((prev) => !prev)}
@@ -1424,9 +1433,18 @@ export function QuizMode({
                     <Sparkles className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                     {showLetterHint ? (
                       <span dir="ltr" className="inline-flex items-center gap-1 text-left">
-                        <span>{lettersCount} letters · Ends with &ldquo;</span>
-                        <bdi dir="rtl" className="font-arabic-cairo font-bold">{lastLetterHint}</bdi>
-                        <span>&rdquo;</span>
+                        <span>
+                          {lettersCount} {lettersCount === 1 ? 'letter' : 'letters'}
+                        </span>
+                        {hintLetterChar && (
+                          <>
+                            <span>· {useMiddleHint ? 'Middle letter' : 'Ends with'} &ldquo;</span>
+                            <bdi dir="rtl" className="font-arabic-cairo font-bold">
+                              {hintLetterChar}
+                            </bdi>
+                            <span>&rdquo;</span>
+                          </>
+                        )}
                       </span>
                     ) : (
                       <span>Letter Hint · تلميح</span>

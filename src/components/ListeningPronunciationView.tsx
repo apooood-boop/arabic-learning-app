@@ -92,6 +92,7 @@ import {
 import {
   evaluateFreeArabicSpeechClient,
   generateListeningPracticeBatchClient,
+  transcribeArabicAudioClient,
 } from '../utils/geminiClient';
 import {
   buildAutoDictationItemsFromSources,
@@ -810,9 +811,9 @@ export function ListeningPronunciationView({
     },
     scorePercent?: number,
     transcriptAr?: string
-  ) => {
+  ): Promise<SavedPronunciationRecording | null> => {
     const audioResult = await audioRecorder.stopRecording();
-    if (!audioResult) return;
+    if (!audioResult) return null;
 
     const rec: SavedPronunciationRecording = {
       key: target.key,
@@ -830,6 +831,7 @@ export function ListeningPronunciationView({
     savedRecordingsRef.current = { ...savedRecordingsRef.current, [rec.key]: rec };
     setSavedRecordings((prev) => ({ ...prev, [rec.key]: rec }));
     await savePronunciationRecording(rec);
+    return rec;
   };
 
   const handleDeleteSavedRecording = async (key: string) => {
@@ -2375,6 +2377,7 @@ export function ListeningPronunciationView({
   const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
   const [showSpeakGuide, setShowSpeakGuide] = useState(false);
   const [freeManualDraft, setFreeManualDraft] = useState('');
+  const [freeTranscribing, setFreeTranscribing] = useState(false);
   const [freeEvaluating, setFreeEvaluating] = useState(false);
   const [freeEvaluation, setFreeEvaluation] = useState<FreeSpeechEvaluation | null>(null);
   const [freeHintNotice, setFreeHintNotice] = useState<string | null>(null);
@@ -2441,9 +2444,12 @@ export function ListeningPronunciationView({
 
   const handleStartFreeSpeaking = async () => {
     stopAllAudioPlayback();
+    freeSpeech.reset();
+    audioRecorder.clearRecorderError();
     setFreeEvaluation(null);
     setFreeHintNotice(null);
     setFreeManualDraft('');
+    setFreeTranscribing(false);
     waitingToEvaluateRef.current = false;
     setIsStartingFreeSpeaking(true);
     activeCaptureTargetRef.current = {
@@ -2454,36 +2460,96 @@ export function ListeningPronunciationView({
       english: activePromptIdea?.titleEn || 'Free Arabic Speaking',
     };
 
+    // Start MediaRecorder first so browser prompts once cleanly without mic lock contention
+    const startedAudio = audioRecorder.isAudioRecordingSupported
+      ? await audioRecorder.startRecording()
+      : false;
+
     let startedRec = false;
-    if (freeSpeech.isSupported) {
+    const micBlockedOrMissing =
+      audioRecorder.recorderErrorCode === 'permission-denied' ||
+      audioRecorder.recorderErrorCode === 'not-found';
+
+    if (freeSpeech.isSupported && !micBlockedOrMissing && (startedAudio || !audioRecorder.isAudioRecordingSupported)) {
       startedRec = freeSpeech.start();
     }
-    const startedAudio = await audioRecorder.startRecording();
+
     setIsStartingFreeSpeaking(false);
 
-    if (!startedRec && !startedAudio && audioRecorder.recorderError) {
-      setFreeHintNotice(audioRecorder.recorderError);
+    if (!startedAudio && !startedRec) {
+      activeCaptureTargetRef.current = null;
+      if (!audioRecorder.recorderError && !freeSpeech.errorMessage) {
+        setFreeHintNotice(
+          'تعذّر تشغيل الميكروفون في هذا المتصفح. تأكد من السماح بالوصول أو اكتب حديثك العربي أدناه.'
+        );
+      }
     }
   };
 
   const handleFinishFreeSpeaking = async () => {
     setIsStartingFreeSpeaking(false);
     waitingToEvaluateRef.current = false;
-    const capturedInterim = (freeSpeech.combinedTranscript || freeManualDraft).trim();
+    const snapshotBeforeStop = (freeSpeech.getSnapshotTranscript() || freeManualDraft).trim();
     freeSpeech.stop();
 
-    const finalSpoken = (freeSpeech.combinedTranscript || capturedInterim || freeManualDraft).trim();
+    if (freeSpeech.isSupported) {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+    }
+
+    const webSpeechText = (
+      freeSpeech.getSnapshotTranscript() ||
+      snapshotBeforeStop ||
+      freeManualDraft
+    ).trim();
+
     const pendingTarget = activeCaptureTargetRef.current;
+    let savedAudio: SavedPronunciationRecording | null = null;
     if (pendingTarget && pendingTarget.mode === 'free') {
       activeCaptureTargetRef.current = null;
-      void persistCapturedRecording(pendingTarget, undefined, finalSpoken || undefined);
+      savedAudio = await persistCapturedRecording(
+        pendingTarget,
+        undefined,
+        webSpeechText || undefined
+      );
     } else if (audioRecorder.isRecordingAudio) {
-      void audioRecorder.stopRecording();
+      await audioRecorder.stopRecording();
+    }
+
+    let finalSpoken = webSpeechText;
+    let transcribeErr: string | undefined;
+
+    if (!finalSpoken && savedAudio?.blob) {
+      setFreeTranscribing(true);
+      try {
+        const transcribed = await transcribeArabicAudioClient(savedAudio.blob, savedAudio.mimeType);
+        if (transcribed.transcriptAr.trim()) {
+          finalSpoken = transcribed.transcriptAr.trim();
+          const updatedSaved: SavedPronunciationRecording = {
+            ...savedAudio,
+            transcriptAr: finalSpoken,
+          };
+          savedRecordingsRef.current = {
+            ...savedRecordingsRef.current,
+            [updatedSaved.key]: updatedSaved,
+          };
+          setSavedRecordings((prev) => ({ ...prev, [updatedSaved.key]: updatedSaved }));
+          void savePronunciationRecording(updatedSaved);
+        } else {
+          transcribeErr = transcribed.error;
+        }
+      } finally {
+        setFreeTranscribing(false);
+      }
     }
 
     if (finalSpoken) {
       setFreeManualDraft(finalSpoken);
       void runFreeEvaluation(finalSpoken);
+    } else if (savedAudio?.blob) {
+      setFreeHintNotice(
+        transcribeErr ||
+          'تم حفظ تسجيلك الصوتي، ولكن لم يُلتقط كلام عربي واضح. يمكنك إعادة المحاولة أو كتابة ما قلته أدناه.'
+      );
     } else {
       setFreeHintNotice('لم يتم التقاط كلام كافٍ. يمكنك إعادة المحاولة أو كتابة ما تريد قوله أدناه.');
     }
@@ -3314,6 +3380,13 @@ export function ListeningPronunciationView({
                       </span>
                     </>
                   )}
+                  <span aria-hidden="true">·</span>
+                  <span
+                    title={LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].focusSummaryAr}
+                    className="rounded-md border border-[#C6D9B7] bg-[#EEF5E8] px-2 py-0.5 font-arabic-cairo text-[11px] font-bold text-[#244316]"
+                  >
+                    {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].badgeAr}
+                  </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
@@ -5494,16 +5567,24 @@ export function ListeningPronunciationView({
       {activeMode === 'free' && (
         <section className="rounded-3xl border border-[#DCE5D3] bg-white p-5 sm:p-7 shadow-xs space-y-6">
           <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5 border-b border-[#EEF2E9] pb-4">
-            <div className="min-w-0 flex-1 space-y-1">
-              <h2
-                dir="rtl"
-                lang="ar"
-                className="font-arabic-cairo text-[clamp(1.125rem,2.3vw,1.35rem)] font-bold text-[#2D3B22]"
-              >
-                تكلم / قل شيئاً
-              </h2>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2
+                  dir="rtl"
+                  lang="ar"
+                  className="font-arabic-cairo text-[clamp(1.125rem,2.3vw,1.35rem)] font-bold text-[#2D3B22]"
+                >
+                  تكلم / قل شيئاً
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-lg border border-[#C6D9B7] bg-[#EEF5E8] px-2.5 py-0.5 font-arabic-cairo text-[11px] font-bold text-[#244316]">
+                  <span>{LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].badgeAr}</span>
+                  <span className="text-[#5A6552] font-semibold">
+                    · {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].irabRuleAr}
+                  </span>
+                </span>
+              </div>
               <p className="text-xs sm:text-[13px] text-[#5A6552] leading-relaxed">
-                Speak freely in Arabic about any story, news, or daily thought — get gentle, practical feedback without nitpicking.
+                Speak freely in Arabic about any story, news, or daily thought — get gentle, practical feedback tailored to your active level.
               </p>
             </div>
 
@@ -5706,11 +5787,20 @@ export function ListeningPronunciationView({
                 <button
                   type="button"
                   onClick={handleStartFreeSpeaking}
-                  disabled={freeEvaluating || isStartingFreeSpeaking}
+                  disabled={freeEvaluating || freeTranscribing || isStartingFreeSpeaking}
                   className="inline-flex min-h-[52px] items-center gap-3 rounded-2xl bg-[#2D3B22] px-7 py-3.5 text-sm font-bold text-[#FACC15] hover:bg-[#3B4D2B] disabled:opacity-60 transition-colors shadow-md whitespace-nowrap cursor-pointer touch-manipulation"
                 >
-                  <Mic className="h-5 w-5" aria-hidden="true" />
-                  <span className="font-arabic-cairo text-base">تحدّث · Start Speaking</span>
+                  {freeTranscribing ? (
+                    <>
+                      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                      <span className="font-arabic-cairo text-base">جارٍ استخراج النص من التسجيل...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="h-5 w-5" aria-hidden="true" />
+                      <span className="font-arabic-cairo text-base">تحدّث · Start Speaking</span>
+                    </>
+                  )}
                 </button>
               ) : (
                 <div className="flex flex-wrap items-center justify-center gap-3">
@@ -5730,7 +5820,7 @@ export function ListeningPronunciationView({
 
                   <button
                     type="button"
-                    onClick={handleFinishFreeSpeaking}
+                    onClick={() => void handleFinishFreeSpeaking()}
                     className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#C2410C] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#9A3412] transition-colors shadow-sm whitespace-nowrap cursor-pointer touch-manipulation"
                   >
                     <Square className="h-4 w-4 fill-current" aria-hidden="true" />
@@ -5746,37 +5836,60 @@ export function ListeningPronunciationView({
                     {freeSpeech.combinedTranscript ||
                       (isStartingFreeSpeaking
                         ? 'جارٍ تهيئة الميكروفون وبدء التسجيل...'
-                        : 'تحدّث بطبيعتك باللغة العربية... سيظهر كلامك هنا ويتم تسجيل صوتك للمقارنة.')}
+                        : 'تحدّث بطبيعتك باللغة العربية... يتم تسجيل صوتك الآن، وسيتم تحويله وتقييمه فور الضغط على إنهاء.')}
                   </p>
                 </div>
               )}
             </div>
 
             {/* Graceful Error / Unsupported Mic Fallback */}
-            {(!freeSpeech.isSupported || freeSpeech.errorMessage || audioRecorder.recorderError || freeHintNotice) && (
-              <div role="status" className="rounded-2xl border border-[#E8C97A] bg-[#FEF9EC] p-4 space-y-2 text-xs text-[#6E4F0E]">
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-[#C2410C] mt-0.5" aria-hidden="true" />
-                  <div className="space-y-1">
-                    <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#1F2718]">
-                      {freeSpeech.errorMessage?.ar ||
-                        (audioRecorder.recorderError?.toLowerCase().includes('denied')
-                          ? 'تم رفض إذن الميكروفون. يرجى السماح بالوصول للميكروفون من إعدادات المتصفح ثم إعادة المحاولة.'
-                          : audioRecorder.recorderError?.toLowerCase().includes('not found')
-                            ? 'لم يتم العثور على ميكروفون متصل بجهازك. تأكد من توصيل الميكروفون ثم حاول مجدداً.'
-                            : freeHintNotice ||
-                              audioRecorder.recorderError ||
-                              'التعرّف الصوتي غير مدعوم في هذا المتصفح — يمكنك تسجيل صوتك للمقارنة أو كتابة حديثك بالعربية أدناه للحصول على نفس التقييم اللطيف.')}
-                    </p>
-                    {freeSpeech.errorMessage?.en ? (
-                      <p>{freeSpeech.errorMessage.en}</p>
-                    ) : audioRecorder.recorderError ? (
-                      <p>{audioRecorder.recorderError}</p>
-                    ) : null}
+            {(() => {
+              const neitherSupported =
+                !freeSpeech.isSupported && !audioRecorder.isAudioRecordingSupported;
+              const speechErrActive =
+                Boolean(freeSpeech.errorMessage) &&
+                freeSpeech.errorKind !== 'unsupported' &&
+                !audioRecorder.isRecordingAudio;
+              const showNotice =
+                neitherSupported ||
+                Boolean(audioRecorder.recorderError) ||
+                Boolean(freeHintNotice) ||
+                speechErrActive;
+              if (!showNotice) return null;
+
+              const arNotice =
+                audioRecorder.recorderErrorCode === 'permission-denied'
+                  ? 'تم رفض إذن الميكروفون. يرجى السماح بالوصول للميكروفون من إعدادات المتصفح ثم إعادة المحاولة.'
+                  : audioRecorder.recorderErrorCode === 'not-found'
+                    ? 'لم يتم العثور على ميكروفون متصل بجهازك. تأكد من توصيل الميكروفون ثم حاول مجدداً.'
+                    : audioRecorder.recorderErrorCode === 'busy'
+                      ? 'الميكروفون مشغول حالياً في تطبيق أو تبويب آخر. أغلقه ثم أعد المحاولة أو اكتب النص أدناه.'
+                      : freeHintNotice ||
+                        (speechErrActive ? freeSpeech.errorMessage?.ar : undefined) ||
+                        audioRecorder.recorderError ||
+                        'التسجيل الصوتي غير مدعوم في هذا المتصفح — يمكنك كتابة حديثك بالعربية أدناه للحصول على نفس التقييم اللطيف.';
+
+              const enNotice =
+                audioRecorder.recorderError ||
+                (speechErrActive ? freeSpeech.errorMessage?.en : undefined) ||
+                (neitherSupported
+                  ? 'Audio capture is not supported in this browser; type your Arabic sentences below for evaluation.'
+                  : undefined);
+
+              return (
+                <div role="status" className="rounded-2xl border border-[#E8C97A] bg-[#FEF9EC] p-4 space-y-2 text-xs text-[#6E4F0E]">
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-[#C2410C] mt-0.5" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p dir="rtl" lang="ar" className="font-arabic-cairo font-bold text-[#1F2718]">
+                        {arNotice}
+                      </p>
+                      {enNotice && <p>{enNotice}</p>}
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Editable Transcript / Manual Fallback Composer */}
             {!(freeSpeech.isListening || audioRecorder.isRecordingAudio) && (
@@ -5796,6 +5909,7 @@ export function ListeningPronunciationView({
                         setFreeManualDraft('');
                         setFreeEvaluation(null);
                         setFreeHintNotice(null);
+                        audioRecorder.clearRecorderError();
                         freeSpeech.reset();
                       }}
                       className="inline-flex items-center gap-1 text-xs font-medium text-[#5A6552] hover:text-[#2D3B22] whitespace-nowrap cursor-pointer"
@@ -5820,7 +5934,7 @@ export function ListeningPronunciationView({
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    disabled={freeEvaluating}
+                    disabled={freeEvaluating || freeTranscribing}
                     onClick={() => void runFreeEvaluation(freeManualDraft || freeSpeech.transcript)}
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2D3B22] px-5 py-2 text-xs font-bold text-white hover:bg-[#3B4D2B] disabled:opacity-60 whitespace-nowrap cursor-pointer"
                   >
