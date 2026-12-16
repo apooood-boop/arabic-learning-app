@@ -49,6 +49,7 @@ import { isCardDueForQuickStudy, QuickStudyModal } from './components/QuickStudy
 import { ReadingHistoryView } from './components/ReadingHistoryView';
 import { RewardsShopModal } from './components/RewardsShopModal';
 import { stopAllAppAudio } from './utils/audioManager';
+import { updateActiveArabicPlaybackRate } from './utils/arabic';
 import {
   getDefaultSpeechRateForLevel,
   normalizeSpeechRate,
@@ -830,6 +831,7 @@ export default function App() {
   const handleChangeSpeechRate = useCallback(
     (nextRate: SpeechSpeedValue) => {
       const normalized = normalizeSpeechRate(nextRate);
+      updateActiveArabicPlaybackRate(normalized);
       try {
         window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(normalized));
         window.localStorage.setItem(SPEECH_RATE_MANUAL_STORAGE_KEY, 'true');
@@ -4012,6 +4014,7 @@ export default function App() {
     setActiveLessonId(null);
     setWordSelection(null);
     const levelRate = getDefaultSpeechRateForLevel(level);
+    updateActiveArabicPlaybackRate(levelRate);
     try {
       window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(levelRate));
       window.localStorage.removeItem(SPEECH_RATE_MANUAL_STORAGE_KEY);
