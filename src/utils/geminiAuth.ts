@@ -2,6 +2,9 @@ export interface ServerGeminiStatus {
   configured: boolean;
   source: string;
   runtime?: string;
+  status?: string;
+  message?: string;
+  reachable?: boolean;
 }
 
 export interface ServerGeminiPingResult {
@@ -14,43 +17,122 @@ export interface ServerGeminiPingResult {
   message: string;
 }
 
+async function tryReadGeminiStatusEndpoint(
+  method: 'GET' | 'POST',
+  signal?: AbortSignal
+): Promise<ServerGeminiStatus | null> {
+  try {
+    const cacheBuster = `t=${Date.now()}`;
+    const url =
+      method === 'GET' ? `/api/gemini/status?${cacheBuster}` : '/api/gemini/status';
+    const res = await fetch(url, {
+      method,
+      cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+        ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(method === 'POST' ? { body: JSON.stringify({}) } : {}),
+      signal,
+    });
+    if (!res.ok) {
+      return null;
+    }
+    const text = await res.text().catch(() => '');
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.startsWith('<')) {
+      return null;
+    }
+    const data = JSON.parse(trimmed) as {
+      configured?: boolean;
+      status?: string;
+      source?: string;
+      runtime?: string;
+      message?: string;
+    };
+    if (!data || typeof data !== 'object' || typeof data.configured !== 'boolean') {
+      return null;
+    }
+    const configured = Boolean(data.configured || data.status === 'configured');
+    return {
+      configured,
+      reachable: true,
+      status: typeof data.status === 'string' ? data.status : configured ? 'configured' : 'missing',
+      source:
+        data.source ||
+        (configured ? 'Server Environment (GEMINI_API_KEY)' : 'None'),
+      runtime: typeof data.runtime === 'string' ? data.runtime : undefined,
+      message: typeof data.message === 'string' ? data.message : undefined,
+    };
+  } catch (err) {
+    if (
+      err instanceof DOMException &&
+      (err.name === 'TimeoutError' || err.name === 'AbortError')
+    ) {
+      throw err;
+    }
+    return null;
+  }
+}
+
 export async function fetchServerGeminiStatus(
   signal?: AbortSignal
 ): Promise<ServerGeminiStatus> {
   try {
-    const res = await fetch('/api/gemini/status', { signal });
-    if (!res.ok) {
-      return { configured: false, source: `Server returned HTTP ${res.status}` };
+    const fromGet = await tryReadGeminiStatusEndpoint('GET', signal);
+    if (fromGet) return fromGet;
+
+    const fromPost = await tryReadGeminiStatusEndpoint('POST', signal);
+    if (fromPost) return fromPost;
+
+    // Fallback to /api/gemini/ping if /api/gemini/status was unreachable or returned non-JSON
+    const pingFallback = await pingServerGeminiHealth(signal);
+    if (pingFallback.runtime || pingFallback.ok || pingFallback.configured) {
+      return {
+        configured: pingFallback.configured,
+        reachable: true,
+        source: pingFallback.source,
+        runtime: pingFallback.runtime,
+        message: pingFallback.message,
+      };
     }
-    const data = (await res.json()) as {
-      configured?: boolean;
-      source?: string;
-      runtime?: string;
-    };
-    return {
-      configured: Boolean(data?.configured),
-      source:
-        data?.source ||
-        (data?.configured ? 'Server Environment (GEMINI_API_KEY)' : 'None'),
-      runtime: typeof data?.runtime === 'string' ? data.runtime : undefined,
-    };
+
+    return { configured: false, reachable: false, source: 'Unavailable' };
   } catch {
-    return { configured: false, source: 'Unavailable' };
+    return { configured: false, reachable: false, source: 'Unavailable' };
   }
 }
 
 export async function pingServerGeminiHealth(
   signal?: AbortSignal
 ): Promise<ServerGeminiPingResult> {
-  try {
-    const res = await fetch('/api/gemini/ping', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+  const attemptPing = async (method: 'POST' | 'GET') => {
+    const url = method === 'GET' ? `/api/gemini/ping?t=${Date.now()}` : '/api/gemini/ping';
+    return fetch(url, {
+      method,
+      cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+        ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      },
       signal,
-      body: JSON.stringify({}),
+      ...(method === 'POST' ? { body: JSON.stringify({}) } : {}),
     });
+  };
+
+  try {
+    let res = await attemptPing('POST');
+    if (res.status === 405) {
+      res = await attemptPing('GET');
+    }
     const text = await res.text().catch(() => '');
-    const parsed = text.trim() ? (JSON.parse(text) as Partial<ServerGeminiPingResult>) : null;
+    const trimmed = text.trim();
+    const parsed =
+      trimmed && !trimmed.startsWith('<')
+        ? (JSON.parse(trimmed) as Partial<ServerGeminiPingResult>)
+        : null;
     if (parsed && typeof parsed === 'object') {
       return {
         ok: Boolean(parsed.ok),
@@ -72,7 +154,7 @@ export async function pingServerGeminiHealth(
     }
     return {
       ok: false,
-      configured: true,
+      configured: false,
       status: res.status || 502,
       source: 'Unavailable',
       message: `Unexpected server ping response (HTTP ${res.status}).`,
