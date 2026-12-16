@@ -12,7 +12,9 @@ import {
 } from './src/data/dailyCurriculumBank';
 import {
   buildResilientWordAnalysis,
+  enrichWordMeta,
   lookupFallbackWord,
+  transliterateArabic,
 } from './src/data/fallbackLexicon';
 import {
   doesPhraseMatchTokensAt,
@@ -684,11 +686,65 @@ function extractInteractionsAudio(outer: unknown): { data: string; mimeType?: st
   return null;
 }
 
+function extractInteractionsText(outer: unknown): string {
+  if (!outer || typeof outer !== 'object') return '';
+  const obj = outer as {
+    output_text?: string;
+    outputs?: Array<{ type?: string; text?: string }>;
+    steps?: Array<{
+      type?: string;
+      content?: Array<{ type?: string; text?: string }>;
+    }>;
+  };
+  if (typeof obj.output_text === 'string' && obj.output_text.trim()) {
+    return obj.output_text.trim();
+  }
+  if (Array.isArray(obj.outputs)) {
+    const joined = obj.outputs
+      .filter((item) => item?.type === 'text' && typeof item.text === 'string')
+      .map((item) => item.text || '')
+      .join('\n')
+      .trim();
+    if (joined) return joined;
+  }
+  if (Array.isArray(obj.steps)) {
+    for (let i = obj.steps.length - 1; i >= 0; i -= 1) {
+      const step = obj.steps[i];
+      if (step?.type === 'user_input') break;
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        const joined = step.content
+          .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+          .map((c) => c.text || '')
+          .join('\n')
+          .trim();
+        if (joined) return joined;
+      }
+    }
+  }
+  return '';
+}
+
+function parseGeminiErrorMessage(rawText: string, status: number): string {
+  const fallback = `HTTP ${status}`;
+  if (!rawText) return fallback;
+  try {
+    const parsed = JSON.parse(rawText) as { error?: { message?: string }; message?: string };
+    const msg = parsed?.error?.message || parsed?.message;
+    if (typeof msg === 'string' && msg.trim()) {
+      return msg.trim().slice(0, 260);
+    }
+  } catch {
+    // Keep trimmed plain text
+  }
+  return rawText.trim().slice(0, 260) || fallback;
+}
+
 async function runWorkerGeminiTextJson<T>(params: {
   apiKey: string;
   prompt: string;
   systemInstruction?: string;
   preferredModels?: string[];
+  responseJsonSchema?: Record<string, unknown>;
   timeoutMs?: number;
   maxOutputTokens?: number;
 }): Promise<{
@@ -702,20 +758,92 @@ async function runWorkerGeminiTextJson<T>(params: {
     ? params.preferredModels
     : WORKER_TEXT_MODEL_FALLBACK_ORDER;
   const headers = buildGeminiAuthHeaders(params.apiKey);
-  const timeoutMs = params.timeoutMs ?? 12000;
+  const timeoutMs = params.timeoutMs ?? 13000;
 
   let lastStatus = 502;
   let lastMessage = 'Gemini API request failed.';
 
   for (const modelName of modelsToTry) {
+    const useInteractions = modelName.startsWith('gemini-4') || modelName.startsWith('gemini-3');
+
+    if (useInteractions) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const interactionBody: Record<string, unknown> = {
+          model: modelName,
+          input: params.prompt,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            ...(params.responseJsonSchema ? { schema: params.responseJsonSchema } : {}),
+          },
+          generation_config: {
+            thinking_level: modelName.startsWith('gemini-4') ? 'low' : 'minimal',
+          },
+          store: false,
+        };
+        if (params.systemInstruction) {
+          interactionBody.system_instruction = params.systemInstruction;
+        }
+
+        const upstream = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/interactions',
+          {
+            method: 'POST',
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify(interactionBody),
+          }
+        );
+        const rawText = await upstream.text().catch(() => '');
+        if (!upstream.ok) {
+          lastStatus = upstream.status;
+          lastMessage = parseGeminiErrorMessage(rawText, upstream.status);
+          if (upstream.status === 429) {
+            return {
+              data: null,
+              quotaExceeded: true,
+              errorStatus: 429,
+              errorMessage: lastMessage,
+            };
+          }
+          if (upstream.status === 401 || upstream.status === 403) {
+            return {
+              data: null,
+              errorStatus: upstream.status,
+              errorMessage: lastMessage,
+            };
+          }
+          // Fall through to :generateContent on 400/404/5xx if applicable
+        } else {
+          const outer = JSON.parse(rawText) as unknown;
+          const innerText = extractInteractionsText(outer);
+          const parsed = parseModelJsonSafe<T>(innerText);
+          if (parsed !== null) {
+            return { data: parsed, modelUsed: modelName };
+          }
+          lastMessage = 'Empty or unparseable JSON response from Gemini Interactions API.';
+        }
+      } catch (err) {
+        lastMessage =
+          err instanceof Error && err.name === 'AbortError'
+            ? 'TIMEOUT_UPSTREAM'
+            : err instanceof Error
+              ? err.message
+              : String(err);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // Standard generateContent path (fallback for 2.5 models or if Interactions endpoint returned 400/404)
     const generationConfig: Record<string, unknown> = {
       maxOutputTokens: params.maxOutputTokens ?? 4096,
       responseMimeType: 'application/json',
     };
-    if (modelName.startsWith('gemini-4')) {
-      generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
-    } else if (modelName.startsWith('gemini-3')) {
-      generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+    if (params.responseJsonSchema) {
+      generationConfig.responseJsonSchema = params.responseJsonSchema;
     }
 
     const payload: Record<string, unknown> = {
@@ -743,7 +871,7 @@ async function runWorkerGeminiTextJson<T>(params: {
       const rawText = await upstream.text().catch(() => '');
       if (!upstream.ok) {
         lastStatus = upstream.status;
-        lastMessage = rawText || `HTTP ${upstream.status}`;
+        lastMessage = parseGeminiErrorMessage(rawText, upstream.status);
         if (upstream.status === 429) {
           return {
             data: null,
@@ -772,7 +900,12 @@ async function runWorkerGeminiTextJson<T>(params: {
       }
       lastMessage = 'Empty or unparseable JSON response from Gemini API.';
     } catch (err) {
-      lastMessage = err instanceof Error ? err.message : String(err);
+      lastMessage =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'TIMEOUT_UPSTREAM'
+          : err instanceof Error
+            ? err.message
+            : String(err);
     } finally {
       clearTimeout(timer);
     }
@@ -863,20 +996,26 @@ async function handleWorkerTtsRequest(
     Boolean(apiKey) && Date.now() >= workerGeminiTtsCooldownUntil && cleanText.length <= 900;
 
   if (canAttemptGeminiTts && apiKey) {
-    const geminiTimeoutMs =
-      mode === 'word' ? 10000 : cleanText.length > 420 ? 18000 : 14000;
+    const primaryTimeoutMs =
+      mode === 'word' ? 7500 : cleanText.length > 420 ? 15000 : 10500;
+    const secondaryTimeoutMs =
+      mode === 'word' ? 6500 : cleanText.length > 420 ? 12000 : 8500;
     const headers = buildGeminiAuthHeaders(apiKey);
 
     // Primary: Gemini 3.8 Neural TTS via /v1beta/interactions (supports speech_metadata + WAV output)
-    const interactionAttempts: Array<{ model: string; withMetadata: boolean }> = [
-      { model: 'gemini-3.8-flash-lite-tts', withMetadata: true },
-      { model: 'gemini-3.8-flash-lite-tts', withMetadata: false },
-      { model: 'gemini-3.8-flash-tts', withMetadata: true },
+    const interactionAttempts: Array<{ model: string; withMetadata: boolean; timeoutMs: number }> = [
+      { model: 'gemini-3.8-flash-lite-tts', withMetadata: true, timeoutMs: primaryTimeoutMs },
+      { model: 'gemini-3.8-flash-lite-tts', withMetadata: false, timeoutMs: secondaryTimeoutMs },
+      { model: 'gemini-3.8-flash-tts', withMetadata: true, timeoutMs: secondaryTimeoutMs },
     ];
 
+    let skipPlainMetadataRetry = false;
     for (const attempt of interactionAttempts) {
+      if (!attempt.withMetadata && skipPlainMetadataRetry) {
+        continue;
+      }
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), geminiTimeoutMs);
+      const timer = setTimeout(() => controller.abort(), attempt.timeoutMs);
       try {
         const inputPayload = attempt.withMetadata
           ? [
@@ -937,6 +1076,9 @@ async function handleWorkerTtsRequest(
             fallbackReason = 'quota_429';
             break;
           }
+          if (upstream.status >= 500) {
+            skipPlainMetadataRetry = true;
+          }
           fallbackReason = `interactions_${upstream.status}`;
           continue;
         }
@@ -959,8 +1101,11 @@ async function handleWorkerTtsRequest(
         }
         fallbackReason = 'empty_interaction_audio';
       } catch (err) {
-        fallbackReason =
-          err instanceof Error && err.name === 'AbortError' ? 'timeout' : 'network_error';
+        const isTimeout = err instanceof Error && err.name === 'AbortError';
+        if (isTimeout) {
+          skipPlainMetadataRetry = true;
+        }
+        fallbackReason = isTimeout ? 'timeout' : 'network_error';
       } finally {
         clearTimeout(timer);
       }
@@ -969,7 +1114,7 @@ async function handleWorkerTtsRequest(
     // Secondary Neural Fallback: gemini-2.5-flash-preview-tts via :generateContent (when interactions didn't short-circuit on auth/quota)
     if (fallbackReason !== 'auth_401' && fallbackReason !== 'auth_403' && fallbackReason !== 'quota_429') {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), geminiTimeoutMs);
+      const timer = setTimeout(() => controller.abort(), secondaryTimeoutMs);
       try {
         const promptText =
           pace === 'natural'
@@ -1132,10 +1277,18 @@ async function handleWorkerWordAnalyze(
       ? (sourceObj.phraseCategory as PhraseCategory)
       : undefined;
 
+  const rawBypassCache = sourceObj.bypassCache;
+  const bypassCache =
+    typeof rawBypassCache === 'string'
+      ? rawBypassCache.trim().toLowerCase() === 'true' || rawBypassCache.trim() === '1'
+      : Boolean(rawBypassCache);
+
   const cacheKey = `v3::${targetLevel}::${isMultiWordPhrase ? 'phr' : 'w'}::${normalizeArabicWord(trimmedWord)}::${trimmedContext.slice(0, 80)}`;
-  const cached = workerWordCache.get(cacheKey);
-  if (cached) {
-    return jsonResponse({ ...cached, source: 'cache' });
+  if (!bypassCache) {
+    const cached = workerWordCache.get(cacheKey);
+    if (cached && cached.source === 'gemini') {
+      return jsonResponse({ ...cached, source: 'cache' });
+    }
   }
 
   const { apiKey } = await resolveWorkerGeminiKey(env);
@@ -1143,10 +1296,9 @@ async function handleWorkerWordAnalyze(
     const fallback = buildResilientWordAnalysis(
       trimmedWord,
       trimmedContext,
-      'Using built-in Arabic analysis mode for instant translation.',
+      'Missing GEMINI_API_KEY on Worker. Using built-in Arabic analysis.',
       targetLevel
     );
-    setWorkerWordCache(cacheKey, fallback);
     return jsonResponse(fallback);
   }
 
@@ -1155,6 +1307,43 @@ async function handleWorkerWordAnalyze(
       targetLevel === 'intermediate' || targetLevel === 'advanced';
     const curatedSeed = isMultiWordPhrase ? findCuratedPhrase(trimmedWord) : null;
     const targetPhraseHint = curatedSeed ? curatedSeed.category : phraseCategory;
+
+    const wordAnalyzeSchema: Record<string, unknown> = {
+      type: 'object',
+      properties: {
+        wordWithTashkeel: { type: 'string' },
+        vocalizedWord: { type: 'string' },
+        partOfSpeech: { type: 'string' },
+        wordType: { type: 'string' },
+        root: { type: 'string' },
+        transliteration: { type: 'string' },
+        ...(includeSimpleArabicMeaning ? { simpleArabicMeaning: { type: 'string' } } : {}),
+        englishMeaning: { type: 'string' },
+        examples: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              arabic: { type: 'string' },
+              english: { type: 'string' },
+              contextLabel: { type: 'string' },
+            },
+            required: ['arabic', 'english'],
+          },
+        },
+      },
+      required: [
+        'wordWithTashkeel',
+        'vocalizedWord',
+        'partOfSpeech',
+        'wordType',
+        'root',
+        'transliteration',
+        ...(includeSimpleArabicMeaning ? ['simpleArabicMeaning'] : []),
+        'englishMeaning',
+        'examples',
+      ],
+    };
 
     const prompt = isMultiWordPhrase
       ? `Analyze this Arabic multi-word expression, idiom, collocation, or discourse connector as ONE single cohesive unit for a ${targetLevel} learner.
@@ -1209,8 +1398,14 @@ Return strict JSON with keys:
       prompt,
       systemInstruction:
         'You are a native-speaking Arabic linguist and curriculum designer. Return strictly valid compact JSON matching the requested schema.',
-      preferredModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite'],
-      timeoutMs: 9000,
+      preferredModels: [
+        'gemini-4-hydrogen',
+        'gemini-3.5-flash-lite',
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+      ],
+      responseJsonSchema: wordAnalyzeSchema,
+      timeoutMs: 13000,
     });
 
     const parsed = sdkResult.data;
@@ -1225,9 +1420,20 @@ Return strict JSON with keys:
       parsed.english ||
       ''
     ).trim();
-    if (!rawMeaning || !Array.isArray(parsed.examples) || parsed.examples.length < 1) {
-      throw new Error('Incomplete example sentences returned from Gemini API.');
+    if (!rawMeaning) {
+      throw new Error('Empty meaning returned from Gemini API.');
     }
+
+    const validParsedExamples = Array.isArray(parsed.examples)
+      ? parsed.examples
+          .filter((ex) => Boolean(ex?.arabic?.trim() && ex?.english?.trim()))
+          .slice(0, 3)
+          .map((ex) => ({
+            arabic: applySmartPartialTashkeel(ex.arabic.trim()),
+            english: ex.english.trim(),
+            contextLabel: ex.contextLabel?.trim(),
+          }))
+      : [];
 
     const resolvedPartOfSpeechBase =
       (parsed.partOfSpeech || parsed.pos || '').trim() || 'Word';
@@ -1254,6 +1460,21 @@ Return strict JSON with keys:
       phraseMeta.isPhrase && !/idiom|connector|phrase/i.test(resolvedPartOfSpeechBase)
         ? phraseMeta.labelEn
         : resolvedPartOfSpeechBase;
+    const enrichedMeta = enrichWordMeta(
+      finalDisplayWord,
+      resolvedPartOfSpeech,
+      phraseMeta.isPhrase ? phraseMeta.labelAr : resolvedWordType,
+      parsed.root
+    );
+    const finalWordType = phraseMeta.isPhrase
+      ? phraseMeta.labelAr
+      : enrichedMeta.wordType || resolvedWordType;
+    const finalVocalizedWord = stripFinalIrabForSpeech(parsed.vocalizedWord || finalDisplayWord, {
+      wordType: finalWordType,
+      partOfSpeech: resolvedPartOfSpeech,
+    });
+    const finalTransliteration =
+      (parsed.transliteration || '').trim() || transliterateArabic(finalVocalizedWord || finalDisplayWord);
     const cleanSimpleArabicMeaning =
       includeSimpleArabicMeaning &&
       typeof parsed.simpleArabicMeaning === 'string' &&
@@ -1261,27 +1482,22 @@ Return strict JSON with keys:
         ? applySmartPartialTashkeel(parsed.simpleArabicMeaning.trim())
         : undefined;
 
+    const finalExamples =
+      validParsedExamples.length > 0
+        ? validParsedExamples
+        : buildResilientWordAnalysis(trimmedWord, trimmedContext, undefined, targetLevel).examples;
+
     const result: WordAnalysis = {
       word: stripTashkeel(finalDisplayWord),
       wordWithTashkeel: finalDisplayWord,
-      vocalizedWord: stripFinalIrabForSpeech(parsed.vocalizedWord || finalDisplayWord, {
-        wordType: phraseMeta.isPhrase ? phraseMeta.labelAr : resolvedWordType,
-        partOfSpeech: resolvedPartOfSpeech,
-      }),
+      vocalizedWord: finalVocalizedWord,
       partOfSpeech: resolvedPartOfSpeech,
-      wordType: phraseMeta.isPhrase ? phraseMeta.labelAr : resolvedWordType,
-      root: phraseMeta.isPhrase ? '' : formatMinimalArabicRoot(parsed.root),
-      transliteration: (parsed.transliteration || '').trim(),
+      wordType: finalWordType,
+      root: phraseMeta.isPhrase ? '' : formatMinimalArabicRoot(parsed.root || enrichedMeta.root),
+      transliteration: finalTransliteration,
       ...(cleanSimpleArabicMeaning ? { simpleArabicMeaning: cleanSimpleArabicMeaning } : {}),
       englishMeaning: rawMeaning,
-      examples: parsed.examples
-        .filter((ex) => Boolean(ex?.arabic?.trim() && ex?.english?.trim()))
-        .slice(0, 3)
-        .map((ex) => ({
-          arabic: applySmartPartialTashkeel(ex.arabic.trim()),
-          english: ex.english.trim(),
-          contextLabel: ex.contextLabel?.trim(),
-        })),
+      examples: finalExamples,
       level: targetLevel,
       source: 'gemini',
       ...(phraseMeta.isPhrase
@@ -1291,15 +1507,29 @@ Return strict JSON with keys:
 
     setWorkerWordCache(cacheKey, result);
     return jsonResponse(result);
-  } catch {
+  } catch (err: unknown) {
+    const rawMsg =
+      err instanceof Error ? err.message : 'Failed to analyze Arabic word with Gemini API.';
+    const isInvalidKey =
+      /API key|API_KEY_INVALID|PERMISSION_DENIED|UNAUTHENTICATED|401|403/i.test(rawMsg);
+    const isQuota = isGeminiQuotaError(rawMsg);
+    const isTimeout = /TIMEOUT_UPSTREAM|AbortError|timed out/i.test(rawMsg);
+
+    const friendlyNotice = isInvalidKey
+      ? 'Gemini API key was rejected on Worker.'
+      : isQuota
+        ? 'Gemini API free quota temporarily exceeded.'
+        : isTimeout
+          ? 'Gemini translation request timed out.'
+          : `Gemini translation request failed (${rawMsg.slice(0, 120)}).`;
+
     const fallback = buildResilientWordAnalysis(
       trimmedWord,
       trimmedContext,
-      'Gemini translation request failed. Using built-in Arabic analysis.',
+      `${friendlyNotice} Using built-in Arabic analysis.`,
       targetLevel
     );
-    setWorkerWordCache(cacheKey, fallback);
-    return jsonResponse(fallback);
+    return jsonResponse({ ...fallback, geminiError: rawMsg.slice(0, 220) });
   }
 }
 
