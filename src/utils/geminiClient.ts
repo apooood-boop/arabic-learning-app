@@ -444,13 +444,14 @@ export async function analyzeArabicWordClient(params: {
     }
   }
 
-  const pending = inFlightClientTasks.get(cacheKey);
+  const pendingKey = params.bypassCache ? `${cacheKey}::bypass` : cacheKey;
+  const pending = inFlightClientTasks.get(pendingKey);
   if (pending) {
     return pending as Promise<WordAnalysis>;
   }
 
   const task = (async (): Promise<WordAnalysis> => {
-    if (Date.now() < getCooldownUntil()) {
+    if (!params.bypassCache && Date.now() < getCooldownUntil()) {
       const cooldownMsg =
         getActiveQuotaNotice() ||
         'Gemini free quota is cooling down. Showing built-in Arabic analysis.';
@@ -466,8 +467,9 @@ export async function analyzeArabicWordClient(params: {
           level: targetLevel,
           isPhrase: isMultiWordPhrase,
           phraseCategory: params.phraseCategory,
+          bypassCache: Boolean(params.bypassCache),
         },
-        16000
+        20000
       );
 
       if (res.status === 429 || /RESOURCE_EXHAUSTED|quota|rate[- ]?limit/i.test(res.rawText)) {
@@ -490,7 +492,7 @@ export async function analyzeArabicWordClient(params: {
       return buildResilientWordAnalysis(
         trimmedWord,
         trimmedContext,
-        res.errorMessage || 'Showing built-in Arabic analysis.',
+        res.errorMessage || 'Gemini translation request failed. Showing built-in Arabic analysis.',
         targetLevel
       );
     } catch (err) {
@@ -506,11 +508,11 @@ export async function analyzeArabicWordClient(params: {
     }
   })();
 
-  inFlightClientTasks.set(cacheKey, task);
+  inFlightClientTasks.set(pendingKey, task);
   try {
     return await task;
   } finally {
-    inFlightClientTasks.delete(cacheKey);
+    inFlightClientTasks.delete(pendingKey);
   }
 }
 

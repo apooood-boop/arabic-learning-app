@@ -1524,19 +1524,25 @@ function resolveTtsPaceTier(
   naturalPace?: boolean,
   effectiveRate?: number
 ): TtsPaceTier {
+  if (typeof effectiveRate === 'number' && Number.isFinite(effectiveRate)) {
+    if (effectiveRate <= 0.875) {
+      return 'slow';
+    }
+    if (effectiveRate >= 1.075) {
+      return 'natural';
+    }
+    if (naturalPace || level === 'advanced') {
+      return effectiveRate < 0.95 ? 'medium' : 'natural';
+    }
+    if (level === 'beginner') {
+      return effectiveRate >= 0.95 ? 'medium' : 'slow';
+    }
+    return 'medium';
+  }
   if (naturalPace || level === 'advanced') {
     return 'natural';
   }
   if (level === 'beginner') {
-    return 'slow';
-  }
-  if (level === 'intermediate') {
-    return 'medium';
-  }
-  if (typeof effectiveRate === 'number' && effectiveRate >= 1.075) {
-    return 'natural';
-  }
-  if (typeof effectiveRate === 'number' && effectiveRate <= 0.875) {
     return 'slow';
   }
   return 'medium';
@@ -1844,11 +1850,7 @@ export function clearAllArabicAudioCaches(): { clearedMemory: number; clearedPer
 }
 
 function isStaticApiTtsUnavailable(): boolean {
-  return Date.now() < staticApiTtsRetryAfter;
-}
-
-function markStaticApiTtsUnavailable(): void {
-  staticApiTtsRetryAfter = Date.now() + 45_000;
+  return false;
 }
 
 function getClientGeminiCooldownUntil(): number {
@@ -2174,6 +2176,8 @@ function releaseActiveAudio() {
 
   if (activeAudioElement) {
     try {
+      activeAudioElement.onloadedmetadata = null;
+      activeAudioElement.oncanplay = null;
       activeAudioElement.onplay = null;
       activeAudioElement.ontimeupdate = null;
       activeAudioElement.onended = null;
@@ -2514,6 +2518,11 @@ export function speakArabic(
         scheduleSafetyTimer(audio.duration);
       };
 
+      audio.oncanplay = () => {
+        if (currentSpeechSession !== sessionId || activeAudioElement !== audio) return;
+        applyPitchPreservingTempo();
+      };
+
       audio.ontimeupdate = () => {
         if (currentSpeechSession !== sessionId || activeAudioElement !== audio) return;
         if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -2805,55 +2814,52 @@ export function speakArabic(
       contentType: string;
     } | null> => {
       const genController = new AbortController();
-      const genTimeoutMs = mode === 'word' ? 15000 : mode === 'example' ? 20000 : 25000;
+      const genTimeoutMs = mode === 'word' ? 20000 : mode === 'example' ? 25000 : 32000;
       const genTimer = window.setTimeout(
         () => genController.abort(new DOMException('Audio request timed out', 'TimeoutError')),
         genTimeoutMs
       );
 
       try {
-        // Primary backend `/api/tts` (Gemini Neural TTS on Node server)
-        if (!isStaticApiTtsUnavailable()) {
-          try {
-            const params = new URLSearchParams({
-              q: cleanForUrl,
-              mode,
-              style: naturalStyleHint,
-              pace: ttsPaceTier,
-            });
-            const res = await fetch(`/api/tts?${params.toString()}`, {
-              signal: genController.signal,
-            });
-            const ct = (res.headers.get('content-type') || '').toLowerCase();
-            const ttsSource = (res.headers.get('x-qalam-tts-source') || '').toLowerCase();
-            const ttsModel = res.headers.get('x-qalam-tts-model') || null;
-            const ttsFallbackReason = res.headers.get('x-qalam-tts-fallback-reason') || null;
+        // Primary backend `/api/tts` (Gemini Neural TTS — always attempted first)
+        try {
+          const params = new URLSearchParams({
+            q: cleanForUrl,
+            mode,
+            style: naturalStyleHint,
+            pace: ttsPaceTier,
+          });
+          const res = await fetch(`/api/tts?${params.toString()}`, {
+            signal: genController.signal,
+          });
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          const ttsSource = (res.headers.get('x-qalam-tts-source') || '').toLowerCase();
+          const ttsModel = res.headers.get('x-qalam-tts-model') || null;
+          const ttsFallbackReason = res.headers.get('x-qalam-tts-fallback-reason') || null;
 
-            if (res.ok && ct.startsWith('audio/')) {
-              const buf = await res.arrayBuffer();
-              if (buf.byteLength > 100) {
-                staticApiTtsRetryAfter = 0;
-                resolvedEnhanced = ttsSource === 'gemini' || ct.includes('wav');
-                lastTtsPlaybackSource = resolvedEnhanced ? 'gemini-wav' : 'server-fallback';
-                lastTtsModel = resolvedEnhanced ? ttsModel || 'gemini-3.8-flash-lite-tts' : null;
-                lastTtsFallbackReason = resolvedEnhanced ? null : ttsFallbackReason;
-                return { buffer: buf, contentType: ct };
-              }
-            } else if (res.status === 404 || res.status === 405 || ct.includes('text/html')) {
-              markStaticApiTtsUnavailable();
-              lastTtsFallbackReason = `http_${res.status}`;
-            } else {
-              geminiDiag = `Server TTS returned HTTP ${res.status}`;
-              lastTtsFallbackReason = `http_${res.status}`;
+          if (res.ok && ct.startsWith('audio/')) {
+            const buf = await res.arrayBuffer();
+            if (buf.byteLength > 100) {
+              staticApiTtsRetryAfter = 0;
+              resolvedEnhanced = ttsSource === 'gemini' || ct.includes('wav');
+              lastTtsPlaybackSource = resolvedEnhanced ? 'gemini-wav' : 'server-fallback';
+              lastTtsModel = resolvedEnhanced ? ttsModel || 'gemini-3.8-flash-lite-tts' : null;
+              lastTtsFallbackReason = resolvedEnhanced ? null : ttsFallbackReason;
+              return { buffer: buf, contentType: ct };
             }
-          } catch (serverErr) {
-            const errName = (serverErr as Error)?.name;
-            if (errName !== 'AbortError' && errName !== 'TimeoutError') {
-              console.info(
-                '[Qalam Audio] /api/tts unavailable:',
-                serverErr instanceof Error ? serverErr.message : serverErr
-              );
-            }
+          } else {
+            geminiDiag = `Server TTS returned HTTP ${res.status}`;
+            lastTtsFallbackReason = `http_${res.status}`;
+          }
+        } catch (serverErr) {
+          const errName = (serverErr as Error)?.name;
+          if (errName !== 'AbortError' && errName !== 'TimeoutError') {
+            console.info(
+              '[Qalam Audio] /api/tts unavailable:',
+              serverErr instanceof Error ? serverErr.message : serverErr
+            );
+          } else {
+            lastTtsFallbackReason = 'timeout';
           }
         }
 
@@ -2968,13 +2974,18 @@ export function speakArabic(
     if (currentSpeechSession !== sessionId) return;
 
     if (fetchedClip) {
-      if (fetchedClip.isEnhanced) {
-        const stored = setClientTtsCache(cacheKey, fetchedClip);
-        await playAudioBufferThroughContext(stored.buffer, stored.contentType, stored.blobUrl);
-      } else {
-        await playAudioBufferThroughContext(fetchedClip.buffer, fetchedClip.contentType);
+      try {
+        if (fetchedClip.isEnhanced) {
+          const stored = setClientTtsCache(cacheKey, fetchedClip);
+          await playAudioBufferThroughContext(stored.buffer, stored.contentType, stored.blobUrl);
+        } else {
+          await playAudioBufferThroughContext(fetchedClip.buffer, fetchedClip.contentType);
+        }
+        return;
+      } catch (playErr) {
+        console.warn('[Qalam Audio] Server TTS buffer playback failed:', playErr);
+        clientTtsAudioCache.delete(cacheKey);
       }
-      return;
     }
 
     // 3. FALLBACK 1: Public Google Web TTS (only when server/Gemini AI audio is unreachable)
@@ -3017,6 +3028,35 @@ function stopArabicSpeechInternal(): void {
 }
 
 registerArabicTtsStopper(stopArabicSpeechInternal);
+
+export function updateActiveArabicPlaybackRate(nextRate: number): void {
+  const clamped = Math.max(0.7, Math.min(1.35, Number(nextRate.toFixed(2))));
+  if (activeAudioElement) {
+    try {
+      activeAudioElement.defaultPlaybackRate = clamped;
+      activeAudioElement.playbackRate = clamped;
+      activeAudioElement.preservesPitch = true;
+      (activeAudioElement as unknown as { mozPreservesPitch?: boolean }).mozPreservesPitch = true;
+      (activeAudioElement as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+    } catch {
+      // Ignore playbackRate update errors
+    }
+  }
+  if (activeBufferSource) {
+    try {
+      activeBufferSource.playbackRate.value = clamped;
+    } catch {
+      // Ignore AudioBufferSourceNode update errors
+    }
+  }
+  if (activeUtterance) {
+    try {
+      activeUtterance.rate = clamped;
+    } catch {
+      // Ignore utterance rate update errors
+    }
+  }
+}
 
 export function stopArabicSpeech(): void {
   stopAllAppAudio();

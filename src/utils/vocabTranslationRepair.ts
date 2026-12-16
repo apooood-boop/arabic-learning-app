@@ -1,4 +1,4 @@
-import { enrichWordMeta, lookupFallbackWord } from '../data/fallbackLexicon';
+import { enrichWordMeta, lookupFallbackWord, transliterateArabic } from '../data/fallbackLexicon';
 import {
   AuthUser,
   ProficiencyLevel,
@@ -10,6 +10,7 @@ import {
   applySmartPartialTashkeel,
   countArabicWords,
   formatMinimalArabicRoot,
+  getCardPhraseMeta,
   inferArabicWordType,
   invalidateCachedArabicAudio,
   normalizeArabicWord,
@@ -60,6 +61,7 @@ export interface TranslationRepairSummary {
   affectedCount: number;
   fixedCount: number;
   retryCount: number;
+  geminiFailureReason?: string;
   fixedBreakdown?: TranslationRepairBreakdown;
   fixedWords: TranslationRepairFixedItem[];
   retryItems: TranslationRepairRetryItem[];
@@ -495,6 +497,21 @@ export async function repairMissingCardTranslations(params: {
         invalidateCachedArabicAudio(card.wordWithTashkeel, 'word');
       }
 
+      const phraseMeta = getCardPhraseMeta({
+        word: nextWordWithTashkeel,
+        wordWithTashkeel: nextWordWithTashkeel,
+        wordType: analysis.wordType || nextWordType,
+        partOfSpeech: nextPartOfSpeech,
+        isPhrase: card.isPhrase || analysis.isPhrase,
+        phraseCategory: card.phraseCategory || analysis.phraseCategory,
+      });
+
+      const resolvedPartOfSpeech =
+        phraseMeta.isPhrase && !/idiom|connector|phrase/i.test(nextPartOfSpeech)
+          ? phraseMeta.labelEn
+          : nextPartOfSpeech;
+      const resolvedWordType = phraseMeta.isPhrase ? phraseMeta.labelAr : nextWordType;
+
       const nextSimpleArabicMeaning =
         targetLevel === 'intermediate' || targetLevel === 'advanced'
           ? card.simpleArabicMeaning?.trim() ||
@@ -502,6 +519,14 @@ export async function repairMissingCardTranslations(params: {
             lexiconMatch?.simpleArabicMeaning?.trim() ||
             undefined
           : undefined;
+
+      const resolvedTransliteration =
+        card.hasCustomEdits && card.transliteration?.trim()
+          ? card.transliteration
+          : analysis.transliteration?.trim() ||
+            lexiconMatch?.transliteration?.trim() ||
+            card.transliteration?.trim() ||
+            transliterateArabic(nextVocalized || nextWordWithTashkeel);
 
       const updatedCard: VocabCard = {
         ...card,
@@ -514,16 +539,13 @@ export async function repairMissingCardTranslations(params: {
         normalizedKey: nextKey,
         englishMeaning: nextMeaning,
         simpleArabicMeaning: nextSimpleArabicMeaning,
-        transliteration:
-          card.hasCustomEdits && card.transliteration?.trim()
-            ? card.transliteration
-            : analysis.transliteration?.trim() ||
-              lexiconMatch?.transliteration?.trim() ||
-              card.transliteration ||
-              '',
-        partOfSpeech: nextPartOfSpeech,
-        wordType: nextWordType,
-        root: formatMinimalArabicRoot(nextRoot) || nextRoot || undefined,
+        transliteration: resolvedTransliteration,
+        partOfSpeech: resolvedPartOfSpeech,
+        wordType: resolvedWordType,
+        root: phraseMeta.isPhrase ? undefined : formatMinimalArabicRoot(nextRoot) || nextRoot || undefined,
+        ...(phraseMeta.isPhrase
+          ? { isPhrase: true, phraseCategory: phraseMeta.category }
+          : {}),
         examples: nextExamples,
       };
 
@@ -613,12 +635,15 @@ export async function repairMissingCardTranslations(params: {
     }
   }
 
+  const firstFailureReason = retryItems.find((item) => item.reason?.trim())?.reason?.trim();
+
   const summary: TranslationRepairSummary = {
     repairedAt: Date.now(),
     scannedCount: scopedCards.length,
     affectedCount: affectedEntries.length,
     fixedCount: fixedWords.length,
     retryCount: retryItems.length,
+    ...(firstFailureReason ? { geminiFailureReason: firstFailureReason } : {}),
     fixedBreakdown: breakdown,
     fixedWords,
     retryItems,
