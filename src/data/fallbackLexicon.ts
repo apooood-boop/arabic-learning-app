@@ -1559,6 +1559,146 @@ export function lookupFallbackWord(
   };
 }
 
+const ARABIC_CONSONANT_TRANSLIT: Record<string, string> = {
+  ا: 'ā',
+  أ: 'ʾ',
+  إ: 'ʾ',
+  آ: 'ʾā',
+  ب: 'b',
+  ت: 't',
+  ث: 'th',
+  ج: 'j',
+  ح: 'ḥ',
+  خ: 'kh',
+  د: 'd',
+  ذ: 'dh',
+  ر: 'r',
+  ز: 'z',
+  س: 's',
+  ش: 'sh',
+  ص: 'ṣ',
+  ض: 'ḍ',
+  ط: 'ṭ',
+  ظ: 'ẓ',
+  ع: 'ʿ',
+  غ: 'gh',
+  ف: 'f',
+  ق: 'q',
+  ك: 'k',
+  ل: 'l',
+  م: 'm',
+  ن: 'n',
+  ه: 'h',
+  و: 'w',
+  ي: 'y',
+  ى: 'ā',
+  ة: 'a',
+  ء: 'ʾ',
+  ئ: 'ʾ',
+  ؤ: 'ʾ',
+};
+
+const SHAMSIYYA_LETTERS = new Set([
+  'ت',
+  'ث',
+  'د',
+  'ذ',
+  'ر',
+  'ز',
+  'س',
+  'ش',
+  'ص',
+  'ض',
+  'ط',
+  'ظ',
+  'ل',
+  'ن',
+]);
+
+export function transliterateArabic(rawArabic: string): string {
+  const clean = rawArabic.replace(/\u0640/g, '').trim();
+  if (!clean) return '';
+
+  const tokens = clean.split(/\s+/).filter(Boolean);
+  const outTokens = tokens.map((token) => {
+    const bare = stripTashkeel(token);
+    if (!/[\u0621-\u064A]/.test(bare)) return '';
+    let result = '';
+    let startIdx = 0;
+
+    if (bare.startsWith('ال') && bare.length > 2) {
+      const sunChar = bare[2];
+      if (SHAMSIYYA_LETTERS.has(sunChar)) {
+        const sunSound = ARABIC_CONSONANT_TRANSLIT[sunChar] || '';
+        result += `a${sunSound}-`;
+      } else {
+        result += 'al-';
+      }
+      // Advance past ال (and any diacritics attached to those 2 letters)
+      let seenLetters = 0;
+      while (startIdx < token.length && seenLetters < 2) {
+        if (/[\u0621-\u064A]/.test(token[startIdx])) {
+          seenLetters += 1;
+        }
+        startIdx += 1;
+        while (startIdx < token.length && /[\u064B-\u065F\u0670]/.test(token[startIdx])) {
+          startIdx += 1;
+        }
+      }
+    }
+
+    for (let i = startIdx; i < token.length; i += 1) {
+      const ch = token[i];
+      if (/[\u064B-\u065F\u0670]/.test(ch)) continue;
+
+      let vowel = '';
+      let hasShadda = false;
+      let j = i + 1;
+      while (j < token.length && /[\u064B-\u065F\u0670]/.test(token[j])) {
+        const mark = token[j];
+        if (mark === '\u0651') hasShadda = true;
+        else if (mark === '\u064E' || mark === '\u0670') vowel = 'a';
+        else if (mark === '\u0650') vowel = 'i';
+        else if (mark === '\u064F') vowel = 'u';
+        else if (mark === '\u064B') vowel = 'an';
+        else if (mark === '\u064D') vowel = 'in';
+        else if (mark === '\u064C') vowel = 'un';
+        else if (mark === '\u0652') vowel = '';
+        j += 1;
+      }
+
+      if (ch === 'ا' && result && !result.endsWith('ʾ')) {
+        result = result.endsWith('a') ? `${result.slice(0, -1)}ā` : `${result}ā`;
+        continue;
+      }
+      if (ch === 'و' && vowel === '' && result.endsWith('u')) {
+        result = `${result.slice(0, -1)}ū`;
+        continue;
+      }
+      if (ch === 'ي' && vowel === '' && result.endsWith('i')) {
+        result = `${result.slice(0, -1)}ī`;
+        continue;
+      }
+
+      let mapped = ARABIC_CONSONANT_TRANSLIT[ch] || '';
+      if (ch === 'أ' && i === startIdx && (vowel === 'a' || vowel === 'u')) {
+        mapped = '';
+      } else if (ch === 'إ' && i === startIdx) {
+        mapped = '';
+        if (!vowel) vowel = 'i';
+      }
+      if (hasShadda && mapped && mapped !== 'ā') {
+        mapped = `${mapped}${mapped}`;
+      }
+      result += `${mapped}${vowel}`;
+    }
+
+    return result.replace(/--+/g, '-').replace(/^-|-$/g, '');
+  });
+
+  return outTokens.filter(Boolean).join(' ').trim();
+}
+
 export function buildResilientWordAnalysis(
   rawWord: string,
   contextSentence?: string,
@@ -1588,19 +1728,28 @@ export function buildResilientWordAnalysis(
     partOfSpeech,
   });
   const finalWordAr = applySmartPartialTashkeel(standaloneAr || cleanOriginal);
-  const cleanContext = (contextSentence?.trim() || cleanOriginal);
+  const vocalized = stripFinalIrabForSpeech(finalWordAr, {
+    wordType: resolvedWordType,
+    partOfSpeech,
+  });
+  const enriched = enrichWordMeta(cleanOriginal, partOfSpeech, resolvedWordType);
+  const simpleArabicMeaning =
+    level === 'intermediate' || level === 'advanced'
+      ? lookupSimpleArabicMeaningForLevel(cleanOriginal, level) ??
+        lookupSimpleArabicMeaningForLevel(finalWordAr, level)
+      : undefined;
+  const translit = transliterateArabic(vocalized || finalWordAr);
+  const cleanContext = contextSentence?.trim() || cleanOriginal;
 
   return {
     word: stripTashkeel(finalWordAr),
     wordWithTashkeel: finalWordAr,
-    vocalizedWord: stripFinalIrabForSpeech(cleanOriginal, {
-      wordType: resolvedWordType,
-      partOfSpeech,
-    }),
+    vocalizedWord: vocalized,
     partOfSpeech,
-    wordType: resolvedWordType,
-    root: isMultiWord ? '' : formatMinimalArabicRoot(cleanOriginal),
-    transliteration: '',
+    wordType: enriched.wordType || resolvedWordType,
+    root: isMultiWord ? '' : formatMinimalArabicRoot(enriched.root),
+    transliteration: translit,
+    ...(simpleArabicMeaning ? { simpleArabicMeaning } : {}),
     englishMeaning:
       'الترجمة الآلية مشغولة مؤقتًا — Live AI translation is temporarily busy. Please try again shortly.',
     examples:
