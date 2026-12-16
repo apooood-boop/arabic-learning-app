@@ -261,8 +261,11 @@ export function VocabPronounceChallenge({
           currentCard.partOfSpeech
         );
 
+    const cardLevel = currentCard.level ?? selectedLevel;
     speakArabic(currentCard.wordWithTashkeel, {
       rate: speechRate,
+      level: cardLevel,
+      naturalPace: cardLevel === 'advanced',
       mode: 'word',
       vocalizedText: speechText,
       meaningHint: currentCard.englishMeaning,
@@ -272,7 +275,7 @@ export function VocabPronounceChallenge({
       onStart: () => setAudioState('playing'),
       onEnd: () => setAudioState('idle'),
     });
-  }, [audioState, currentCard, speechRate]);
+  }, [audioState, currentCard, selectedLevel, speechRate]);
 
   const completeSuccess = useCallback(
     (card: VocabCard, via: 'mic' | 'manual') => {

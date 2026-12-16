@@ -20,7 +20,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { enrichWordMeta, getLexiconSamplePool, getLexiconSpeechText } from '../data/fallbackLexicon';
-import { PracticeStatus, SrsRating, VocabCard, WordAnalysis } from '../types/arabic';
+import {
+  PracticeStatus,
+  ProficiencyLevel,
+  SrsRating,
+  VocabCard,
+  WordAnalysis,
+} from '../types/arabic';
 import {
   applySmartPartialTashkeel,
   cleanWordEdgePunctuation,
@@ -350,6 +356,7 @@ function buildRandomQuizQuestions(
 
 export interface QuizModeProps {
   cards: VocabCard[];
+  selectedLevel?: ProficiencyLevel;
   speechRate: number;
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   scope?: 'all' | 'hard' | 'needs_review';
@@ -392,6 +399,7 @@ function QuizConfettiOverlay({
 
 export function QuizMode({
   cards,
+  selectedLevel,
   speechRate,
   onChangeSpeechRate,
   scope = 'all',
@@ -727,8 +735,11 @@ export function QuizMode({
       setWordAudioState('idle');
     } else {
       const c = currentQuestion.card;
+      const cardLevel = c.level ?? selectedLevel;
       speakArabic(c.wordWithTashkeel, {
         rate: speechRate,
+        level: cardLevel,
+        naturalPace: cardLevel === 'advanced',
         mode: 'word',
         vocalizedText: c.hasCustomEdits
           ? c.wordWithTashkeel
@@ -743,7 +754,7 @@ export function QuizMode({
         onError: () => setWordAudioState('idle'),
       });
     }
-  }, [currentQuestion, wordAudioState, speechRate]);
+  }, [currentQuestion, wordAudioState, speechRate, selectedLevel]);
 
   const isQuestionAnswered =
     currentQuestion?.kind === 'multiple_choice'
@@ -1628,12 +1639,14 @@ interface MatchPairItem {
   wordType?: WordAnalysis['wordType'];
   partOfSpeech?: string;
   englishMeaning: string;
+  level?: ProficiencyLevel;
   isUserCard: boolean;
   hasCustomEdits?: boolean;
 }
 
 interface SpeedMatchGameProps {
   cards: VocabCard[];
+  selectedLevel?: ProficiencyLevel;
   speechRate: number;
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   onRecordMatchComplete?: () => void;
@@ -1641,6 +1654,7 @@ interface SpeedMatchGameProps {
 
 export function SpeedMatchGame({
   cards,
+  selectedLevel,
   speechRate,
   onChangeSpeechRate,
   onRecordMatchComplete,
@@ -1669,6 +1683,7 @@ export function SpeedMatchGame({
         wordType: card.wordType,
         partOfSpeech: card.partOfSpeech,
         englishMeaning: card.englishMeaning,
+        level: card.level,
         isUserCard: true,
         hasCustomEdits: card.hasCustomEdits,
       }));
@@ -1776,8 +1791,11 @@ export function SpeedMatchGame({
     if (matchedIds.includes(pair.pairId) || mismatchPair || isFinished) return;
     unlockArabicAudioContext();
     if (!startedAt) setStartedAt(Date.now());
+    const pairLevel = pair.level ?? selectedLevel;
     speakArabic(pair.wordWithTashkeel, {
       rate: speechRate,
+      level: pairLevel,
+      naturalPace: pairLevel === 'advanced',
       mode: 'word',
       vocalizedText: pair.hasCustomEdits
         ? pair.wordWithTashkeel

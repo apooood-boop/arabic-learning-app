@@ -12,7 +12,6 @@ import {
   Lightbulb,
   Loader2,
   Lock,
-  NotebookPen,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -48,7 +47,11 @@ import {
 import { generateExamClient } from '../utils/geminiClient';
 import { ExamsSubState, sanitizeExamsSubState } from '../utils/navigationState';
 import { playCorrectSfx, playWrongSfx } from '../utils/uiSounds';
-import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
+import {
+  getDefaultSpeechRateForLevel,
+  SpeechSpeedControl,
+  type SpeechSpeedValue,
+} from './SpeechSpeedControl';
 
 export interface ExamAwardResult {
   awardedPoints: number;
@@ -204,8 +207,8 @@ export function ExamsView({
   onRateSrs,
   onRecordReview,
   onGoToLessons,
-  notesCount = 0,
-  onOpenNotes,
+  notesCount: _notesCount = 0,
+  onOpenNotes: _onOpenNotes,
   ownedRewardIds = [],
   onUnlockFeatureInPlace,
   onOpenDailyMissions,
@@ -459,8 +462,11 @@ export function ExamsView({
       setAudioState('idle');
       return;
     }
+    const activeLevel = exam?.level ?? examLevel;
     speakArabic(arabicText, {
       rate: speechRate,
+      level: activeLevel,
+      naturalPace: activeLevel === 'advanced',
       mode,
       vocalizedText: arabicText,
       onLoading: () => setAudioState('loading'),
@@ -527,29 +533,6 @@ export function ExamsView({
               AI-crafted vocabulary &amp; comprehension exams built directly from your newly saved words and level.
             </p>
           </div>
-
-          {onOpenNotes && (
-            <div className="w-full flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenNotes({
-                    type: 'exam',
-                    label: 'الامتحانات · Exams',
-                  })
-                }
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
-              >
-                <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span className="font-arabic-cairo">ملاحظاتي · Notes</span>
-                {notesCount > 0 && (
-                  <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
-                    ({notesCount})
-                  </span>
-                )}
-              </button>
-            </div>
-          )}
         </div>
       </div>
 
@@ -724,6 +707,7 @@ export function ExamsView({
                       aria-selected={isSelected}
                       onClick={() => {
                         setExamLevel(lvl);
+                        onChangeSpeechRate?.(getDefaultSpeechRateForLevel(lvl));
                         setLevelDropdownOpen(false);
                       }}
                       className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer text-left ${

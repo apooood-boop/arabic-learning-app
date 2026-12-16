@@ -12,7 +12,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import { SrsRating, VocabCard } from '../types/arabic';
+import { ProficiencyLevel, SrsRating, VocabCard } from '../types/arabic';
 import { enrichWordMeta, getLexiconSpeechText } from '../data/fallbackLexicon';
 import {
   applySmartPartialTashkeel,
@@ -29,6 +29,7 @@ import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl'
 
 interface Flashcard3DProps {
   card: VocabCard;
+  selectedLevel?: ProficiencyLevel;
   speechRate?: number;
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   large?: boolean;
@@ -48,6 +49,7 @@ interface Flashcard3DProps {
 
 export function Flashcard3D({
   card,
+  selectedLevel,
   speechRate = 1,
   onChangeSpeechRate,
   large = false,
@@ -161,8 +163,11 @@ export function Flashcard3D({
               displayWordType,
               card.partOfSpeech
             );
+      const cardLevel = card.level ?? selectedLevel;
       speakArabic(text, {
         rate: speechRate,
+        level: cardLevel,
+        naturalPace: cardLevel === 'advanced',
         mode: phraseMeta.isPhrase ? 'example' : 'word',
         vocalizedText,
         meaningHint: card.englishMeaning,
@@ -191,8 +196,11 @@ export function Flashcard3D({
         },
       });
     } else {
+      const cardLevel = card.level ?? selectedLevel;
       speakArabic(text, {
         rate: speechRate,
+        level: cardLevel,
+        naturalPace: cardLevel === 'advanced',
         mode: 'example',
         vocalizedText: text,
         onLoading: () => {

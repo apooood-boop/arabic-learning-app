@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Gauge, Lock } from 'lucide-react';
 
-export type SpeechSpeedValue = 1.1 | 1.05 | 1 | 0.9 | 0.85 | 0.8 | 0.75;
+import type { ProficiencyLevel } from '../types/arabic';
+
+export type SpeechSpeedValue = 1.2 | 1.15 | 1.1 | 1.05 | 1 | 0.9 | 0.85 | 0.8 | 0.75;
 
 export interface SpeechSpeedOption {
   rate: SpeechSpeedValue;
@@ -13,24 +15,37 @@ export interface SpeechSpeedOption {
   brisk?: boolean;
 }
 
-export const ADVANCED_DEFAULT_SPEECH_RATE: SpeechSpeedValue = 1.05;
+export const ADVANCED_DEFAULT_SPEECH_RATE: SpeechSpeedValue = 1.1;
 
 export const SPEECH_SPEED_OPTIONS: readonly SpeechSpeedOption[] = [
-  { rate: 1.1, label: '110%', shortTitle: 'Brisk native speed (110%)', hint: 'Brisk', brisk: true },
-  { rate: 1.05, label: '105%', shortTitle: 'Natural native speed (105%)', hint: 'Natural', brisk: true },
-  { rate: 1, label: '100%', shortTitle: 'Normal speed (100%)', hint: 'Normal' },
+  { rate: 1.2, label: '120%', shortTitle: 'Fast native speed (120%)', hint: 'Fast', brisk: true },
+  { rate: 1.15, label: '115%', shortTitle: 'Brisk fluent speed (115%)', hint: 'Fluent+', brisk: true },
+  { rate: 1.1, label: '110%', shortTitle: 'Natural eloquent MSA speed (110%)', hint: 'Native', brisk: true },
+  { rate: 1.05, label: '105%', shortTitle: 'Smooth fluent speed (105%)', hint: 'Smooth', brisk: true },
+  { rate: 1, label: '100%', shortTitle: 'Balanced intermediate speed (100%)', hint: 'Normal' },
   { rate: 0.9, label: '90%', shortTitle: '90% speed', hint: 'Clear' },
-  { rate: 0.85, label: '85%', shortTitle: '85% speed', hint: 'Gentle' },
+  { rate: 0.85, label: '85%', shortTitle: 'Calm beginner speed (85%)', hint: 'Calm' },
   { rate: 0.8, label: '80%', shortTitle: 'Slow 80% speed', hint: 'Slow' },
   { rate: 0.75, label: '75%', shortTitle: 'Extra slow 75% speed', hint: 'Extra slow', secondary: true },
 ] as const;
 
 export const SPEECH_RATE_STORAGE_KEY = 'qalam_speech_rate_v1';
+export const SPEECH_RATE_MANUAL_STORAGE_KEY = 'qalam_speech_rate_manual_v1';
+
+export function getDefaultSpeechRateForLevel(
+  level?: ProficiencyLevel | null
+): SpeechSpeedValue {
+  if (level === 'beginner') return 0.85;
+  if (level === 'advanced') return ADVANCED_DEFAULT_SPEECH_RATE;
+  return 1;
+}
 
 export function normalizeSpeechRate(rawRate?: number | null): SpeechSpeedValue {
   if (typeof rawRate !== 'number' || !Number.isFinite(rawRate)) {
     return 1;
   }
+  if (rawRate >= 1.175) return 1.2;
+  if (rawRate >= 1.125) return 1.15;
   if (rawRate >= 1.075) return 1.1;
   if (rawRate >= 1.025) return 1.05;
   if (rawRate >= 0.95) return 1;
@@ -82,8 +97,8 @@ export function SpeechSpeedControl({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const menuWidth = 156;
-    const estimatedHeight = 252;
+    const menuWidth = 160;
+    const estimatedHeight = 296;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUp = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
     const top = openUp
@@ -211,7 +226,7 @@ export function SpeechSpeedControl({
               position: 'fixed',
               top: `${coords.top}px`,
               left: `${coords.left}px`,
-              width: '156px',
+              width: '160px',
               transform: coords.openUp ? 'translateY(-100%)' : undefined,
             }}
             onClick={(e) => e.stopPropagation()}
@@ -233,7 +248,7 @@ export function SpeechSpeedControl({
                 السرعة
               </span>
             </div>
-            <div className="space-y-0.5">
+            <div className="space-y-0.5 max-h-[min(70vh,300px)] overflow-y-auto">
               {SPEECH_SPEED_OPTIONS.map((opt) => {
                 const isLocked = lockedRates.includes(opt.rate);
                 const isActive = !isLocked && activeRate === opt.rate;

@@ -50,7 +50,9 @@ import { ReadingHistoryView } from './components/ReadingHistoryView';
 import { RewardsShopModal } from './components/RewardsShopModal';
 import { stopAllAppAudio } from './utils/audioManager';
 import {
+  getDefaultSpeechRateForLevel,
   normalizeSpeechRate,
+  SPEECH_RATE_MANUAL_STORAGE_KEY,
   SPEECH_RATE_STORAGE_KEY,
   type SpeechSpeedValue,
 } from './components/SpeechSpeedControl';
@@ -119,6 +121,7 @@ import {
   AdminPointGrantRecord,
   ArabicFontStyle,
   AuthUser,
+  DetectedArabicPhrase,
   Lesson,
   NoteContextTag,
   PointEarningEntry,
@@ -766,12 +769,16 @@ export default function App() {
 
   useEffect(() => {
     try {
-      let nextRate = normalizeSpeechRate(preferences.speechRate);
-      const storedRaw = window.localStorage.getItem(SPEECH_RATE_STORAGE_KEY);
-      if (storedRaw !== null) {
-        const parsed = Number(storedRaw);
-        if (Number.isFinite(parsed)) {
-          nextRate = normalizeSpeechRate(parsed);
+      const isManualRate =
+        window.localStorage.getItem(SPEECH_RATE_MANUAL_STORAGE_KEY) === 'true';
+      let nextRate = getDefaultSpeechRateForLevel(selectedLevel);
+      if (isManualRate) {
+        const storedRaw = window.localStorage.getItem(SPEECH_RATE_STORAGE_KEY);
+        if (storedRaw !== null) {
+          const parsed = Number(storedRaw);
+          if (Number.isFinite(parsed)) {
+            nextRate = normalizeSpeechRate(parsed);
+          }
         }
       }
       window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(nextRate));
@@ -805,6 +812,9 @@ export default function App() {
         const normalizedTheme = normalizeReadingTheme(next.readingTheme);
         try {
           window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(normalizedRate));
+          if (normalizedRate !== prev.speechRate) {
+            window.localStorage.setItem(SPEECH_RATE_MANUAL_STORAGE_KEY, 'true');
+          }
         } catch {
           // Ignore storage errors
         }
@@ -822,6 +832,7 @@ export default function App() {
       const normalized = normalizeSpeechRate(nextRate);
       try {
         window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(normalized));
+        window.localStorage.setItem(SPEECH_RATE_MANUAL_STORAGE_KEY, 'true');
       } catch {
         // Ignore storage errors
       }
@@ -1260,17 +1271,21 @@ export default function App() {
             setDailyWordGoal(cloudProgress.dailyWordGoal);
           }
           if (cloudProgress.readerPreferences) {
+            let isManualRate = false;
             let storedLocalRate: SpeechSpeedValue | null = null;
             try {
+              isManualRate =
+                window.localStorage.getItem(SPEECH_RATE_MANUAL_STORAGE_KEY) === 'true';
               const rawRate = window.localStorage.getItem(SPEECH_RATE_STORAGE_KEY);
-              if (rawRate !== null && Number.isFinite(Number(rawRate))) {
+              if (isManualRate && rawRate !== null && Number.isFinite(Number(rawRate))) {
                 storedLocalRate = normalizeSpeechRate(Number(rawRate));
               }
             } catch {
               storedLocalRate = null;
             }
+            const hydratedLevel = cloudProgress.selectedLevel ?? selectedLevel;
             const nextRate =
-              storedLocalRate ?? normalizeSpeechRate(cloudProgress.readerPreferences.speechRate);
+              storedLocalRate ?? getDefaultSpeechRateForLevel(hydratedLevel);
             try {
               window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(nextRate));
             } catch {
@@ -1288,6 +1303,25 @@ export default function App() {
               speechRate: nextRate,
               readingTheme: nextTheme,
             });
+          } else if (cloudProgress.selectedLevel) {
+            let isManualRate = false;
+            try {
+              isManualRate =
+                window.localStorage.getItem(SPEECH_RATE_MANUAL_STORAGE_KEY) === 'true';
+            } catch {
+              isManualRate = false;
+            }
+            if (!isManualRate) {
+              const levelRate = getDefaultSpeechRateForLevel(cloudProgress.selectedLevel);
+              try {
+                window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(levelRate));
+              } catch {
+                // Ignore storage errors
+              }
+              setPreferences((prev) =>
+                prev.speechRate === levelRate ? prev : { ...prev, speechRate: levelRate }
+              );
+            }
           }
           if (cloudProgress.rewardsWallet) {
             const cw = cloudProgress.rewardsWallet;
@@ -3977,6 +4011,16 @@ export default function App() {
     setSelectedLevel(level);
     setActiveLessonId(null);
     setWordSelection(null);
+    const levelRate = getDefaultSpeechRateForLevel(level);
+    try {
+      window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(levelRate));
+      window.localStorage.removeItem(SPEECH_RATE_MANUAL_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setPreferences((prev) =>
+      prev.speechRate === levelRate ? prev : { ...prev, speechRate: levelRate }
+    );
   };
 
   const handleVocabSubStateChange = useCallback((next: VocabularySubState) => {
@@ -5323,6 +5367,247 @@ export default function App() {
     }
   };
 
+  const handleQuickSavePhrase = (
+    phraseAr: string,
+    contextSentence: string,
+    detectedPhrase?: DetectedArabicPhrase
+  ): boolean => {
+    const cleanPhrase = phraseAr.trim();
+    if (!cleanPhrase) return false;
+
+    recordStudyActivity();
+    const rawNormalized = normalizeArabicWord(cleanPhrase);
+    const normalizedKey = normalizeStandaloneArabicKey(cleanPhrase) || rawNormalized;
+    const sourceLevel: ProficiencyLevel = activeLesson?.level ?? selectedLevel;
+    const cacheKey = getCacheKey(cleanPhrase, contextSentence, sourceLevel);
+
+    if (vocabStatusMap.has(normalizedKey) || vocabStatusMap.has(rawNormalized)) {
+      const existing = vocabCards.find(
+        (c) =>
+          c.normalizedKey === normalizedKey ||
+          c.normalizedKey === rawNormalized ||
+          normalizeStandaloneArabicKey(c.wordWithTashkeel) === normalizedKey
+      );
+      showVocabToast({
+        wordAr: existing?.wordWithTashkeel || applySmartPartialTashkeel(cleanPhrase),
+        meaning: existing?.englishMeaning || 'Saved in your flashcards',
+        alreadySaved: true,
+      });
+      return true;
+    }
+
+    const validCached =
+      analysisCache[cacheKey] && !isFakePlaceholderTranslation(analysisCache[cacheKey])
+        ? analysisCache[cacheKey]
+        : null;
+    const curatedBaseline = lookupFallbackWord(
+      cleanPhrase,
+      contextSentence,
+      undefined,
+      sourceLevel
+    );
+
+    let resolvedBase: WordAnalysis | null = validCached ?? curatedBaseline;
+    if (!resolvedBase && detectedPhrase?.meaningEn) {
+      const metaCategoryAr = detectedPhrase.categoryLabelAr || 'تركيب شائع';
+      const metaCategoryEn = detectedPhrase.categoryLabelEn || 'Phrase';
+      resolvedBase = {
+        word: stripTashkeel(detectedPhrase.diacritizedAr || cleanPhrase),
+        wordWithTashkeel: applySmartPartialTashkeel(detectedPhrase.diacritizedAr || cleanPhrase),
+        vocalizedWord: stripFinalIrabForSpeech(detectedPhrase.diacritizedAr || cleanPhrase),
+        partOfSpeech: metaCategoryEn,
+        wordType: metaCategoryAr,
+        root: '',
+        transliteration: detectedPhrase.transliteration || '',
+        ...(detectedPhrase.simpleArabicMeaning &&
+        (sourceLevel === 'intermediate' || sourceLevel === 'advanced')
+          ? { simpleArabicMeaning: detectedPhrase.simpleArabicMeaning }
+          : {}),
+        englishMeaning: detectedPhrase.meaningEn,
+        examples: [
+          ...(detectedPhrase.exampleAr && detectedPhrase.exampleEn
+            ? [
+                {
+                  arabic: detectedPhrase.exampleAr,
+                  english: detectedPhrase.exampleEn,
+                  contextLabel: `${metaCategoryEn} · Example`,
+                },
+              ]
+            : []),
+          ...(contextSentence
+            ? [
+                {
+                  arabic: applySmartPartialTashkeel(contextSentence),
+                  english: 'Original sentence from your lesson passage.',
+                  contextLabel: 'Lesson Context',
+                },
+              ]
+            : []),
+        ],
+        level: sourceLevel,
+        source: detectedPhrase.source === 'gemini' ? 'gemini' : 'lexicon',
+        isPhrase: true,
+        phraseCategory: detectedPhrase.category,
+      };
+    }
+
+    const standaloneRaw = normalizeStandaloneVocabWord(
+      resolvedBase?.wordWithTashkeel || cleanPhrase,
+      {
+        wordType: resolvedBase?.wordType,
+        partOfSpeech: resolvedBase?.partOfSpeech,
+      }
+    );
+    const standaloneWordAr = applySmartPartialTashkeel(
+      standaloneRaw || resolvedBase?.wordWithTashkeel || cleanPhrase
+    );
+    const standaloneKey = normalizeStandaloneArabicKey(standaloneWordAr) || normalizedKey;
+    const resolvedPhraseCategory =
+      resolvedBase?.phraseCategory ?? detectedPhrase?.category ?? 'collocation';
+    const defaultPhraseLabelAr =
+      resolvedPhraseCategory === 'idiom'
+        ? 'تعبير اصطلاحي'
+        : resolvedPhraseCategory === 'connector'
+          ? 'أداة ربط'
+          : 'تركيب شائع';
+    const defaultPhraseLabelEn =
+      resolvedPhraseCategory === 'idiom'
+        ? 'Idiom'
+        : resolvedPhraseCategory === 'connector'
+          ? 'Connector'
+          : 'Phrase';
+
+    const instantAnalysis: WordAnalysis = resolvedBase ?? {
+      word: stripTashkeel(standaloneWordAr) || stripTashkeel(cleanPhrase),
+      wordWithTashkeel: standaloneWordAr,
+      vocalizedWord: stripFinalIrabForSpeech(standaloneWordAr, {
+        wordType: defaultPhraseLabelAr,
+        partOfSpeech: defaultPhraseLabelEn,
+      }),
+      partOfSpeech: defaultPhraseLabelEn,
+      wordType: defaultPhraseLabelAr,
+      root: '',
+      transliteration: '',
+      englishMeaning: 'Translation pending — tap Translate or Edit to retry',
+      examples: contextSentence
+        ? [
+            {
+              arabic: applySmartPartialTashkeel(contextSentence),
+              english: 'Original sentence from your lesson passage.',
+              contextLabel: 'Lesson Context',
+            },
+          ]
+        : [],
+      level: sourceLevel,
+      isPhrase: true,
+      phraseCategory: resolvedPhraseCategory,
+    };
+
+    const newCardId = `vocab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const resolvedCardLevel = instantAnalysis.level ?? sourceLevel;
+    const resolvedSimpleArMeaning =
+      (resolvedCardLevel === 'intermediate' || resolvedCardLevel === 'advanced') &&
+      instantAnalysis.simpleArabicMeaning?.trim()
+        ? instantAnalysis.simpleArabicMeaning.trim()
+        : undefined;
+
+    const newCard: VocabCard = {
+      ...instantAnalysis,
+      id: newCardId,
+      userId:
+        currentUser && !currentUser.isGuest
+          ? resolvedCloudUserId || currentUser.id
+          : undefined,
+      word: stripTashkeel(standaloneWordAr) || instantAnalysis.word,
+      wordWithTashkeel: standaloneWordAr,
+      normalizedKey: standaloneKey,
+      lessonId: activeLesson?.id,
+      lessonTitle: activeLesson?.titleEn,
+      level: resolvedCardLevel,
+      simpleArabicMeaning: resolvedSimpleArMeaning,
+      isPhrase: true,
+      phraseCategory: resolvedPhraseCategory,
+      root: '',
+      vocalizedWord:
+        instantAnalysis.vocalizedWord ||
+        stripFinalIrabForSpeech(standaloneWordAr, {
+          wordType: instantAnalysis.wordType,
+          partOfSpeech: instantAnalysis.partOfSpeech,
+        }),
+      status: 'needs_review',
+      createdAt: Date.now(),
+    };
+
+    setVocabCards((prev) => [newCard, ...prev]);
+    recordStudyActivity('added', newCardId);
+    playWordSavedSfx();
+    showVocabToast({
+      wordAr: newCard.wordWithTashkeel,
+      meaning:
+        newCard.englishMeaning && !newCard.englishMeaning.includes('Translation pending')
+          ? newCard.englishMeaning
+          : 'Added to Flashcards',
+      alreadySaved: false,
+    });
+
+    if (instantAnalysis.source !== 'gemini' && instantAnalysis.source !== 'cache') {
+      void fetchWordAnalysis({
+        word: cleanPhrase,
+        contextSentence,
+        lessonLevel: sourceLevel,
+        isPhrase: true,
+        phraseCategory: resolvedPhraseCategory,
+        detectedPhrase,
+        anchorRect: { top: 0, left: 0, bottom: 0, right: 0, width: 0 },
+      })
+        .then((enriched) => {
+          if (enriched.source === 'gemini') {
+            const enrichedStandaloneAr = applySmartPartialTashkeel(
+              normalizeStandaloneVocabWord(enriched.wordWithTashkeel, {
+                wordType: enriched.wordType,
+                partOfSpeech: enriched.partOfSpeech,
+              }) || enriched.wordWithTashkeel
+            );
+            setVocabCards((prev) =>
+              prev.map((card) => {
+                if (card.id !== newCardId || card.hasCustomEdits) return card;
+                const finalLevel = enriched.level ?? card.level;
+                const finalPhraseCategory = enriched.phraseCategory ?? card.phraseCategory;
+                const finalSimpleAr =
+                  finalLevel === 'intermediate' || finalLevel === 'advanced'
+                    ? enriched.simpleArabicMeaning?.trim() || card.simpleArabicMeaning?.trim() || undefined
+                    : undefined;
+                return {
+                  ...card,
+                  ...enriched,
+                  word: stripTashkeel(enrichedStandaloneAr) || enriched.word,
+                  wordWithTashkeel: enrichedStandaloneAr,
+                  id: card.id,
+                  normalizedKey:
+                    normalizeStandaloneArabicKey(enrichedStandaloneAr) || card.normalizedKey,
+                  lessonId: card.lessonId,
+                  lessonTitle: card.lessonTitle,
+                  level: finalLevel,
+                  isPhrase: true,
+                  ...(finalPhraseCategory ? { phraseCategory: finalPhraseCategory } : {}),
+                  root: '',
+                  simpleArabicMeaning: finalSimpleAr,
+                  examples: mergeUniqueExamples(card.examples || [], enriched.examples || []),
+                  status: card.status,
+                  createdAt: card.createdAt,
+                };
+              })
+            );
+          }
+        })
+        .catch(() => {
+          // Keep locally saved baseline silently
+        });
+    }
+
+    return true;
+  };
+
   const handleUpdateVocabStatus = (id: string, status: PracticeStatus) => {
     recordStudyActivity('reviewed', id);
     setVocabCards((prev) =>
@@ -6086,6 +6371,7 @@ export default function App() {
                 vocabStatusMap={vocabStatusMap}
                 activeWordKey={activeWordKey}
                 onSelectWord={handleSelectWord}
+                onQuickSavePhrase={handleQuickSavePhrase}
                 onBackToList={() => {
                   setActiveLessonId(null);
                   setActiveNavSection('levels');
@@ -7361,6 +7647,7 @@ export default function App() {
           <QuickStudyModal
             isOpen={isQuickStudyOpen}
             cards={vocabCards}
+            selectedLevel={selectedLevel}
             speechRate={preferences.speechRate}
             onChangeSpeechRate={handleChangeSpeechRate}
             onRateSrs={(id, rating) => {

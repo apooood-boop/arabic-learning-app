@@ -2206,14 +2206,26 @@ const handleTtsRequest = async (req: any, res: any) => {
     sourceObj.mode === 'word' || sourceObj.mode === 'example'
       ? sourceObj.mode
       : 'sentence';
+  const pace =
+    sourceObj.pace === 'natural' || sourceObj.pace === 'slow'
+      ? sourceObj.pace
+      : 'medium';
   const rawStyle = typeof sourceObj.style === 'string' ? sourceObj.style.trim() : '';
   const hasExplicitCustomStyle =
     Boolean(rawStyle) && !/at normal tempo/i.test(rawStyle);
   const styleHint = hasExplicitCustomStyle
     ? rawStyle.slice(0, 260)
-    : mode === 'word'
-      ? 'Deliberate, unhurried, crystal-clear Modern Standard Arabic textbook pronunciation. Articulate every letter cleanly from start to finish with zero clipping, honoring every Fatha, Kasra, Damma, Shaddah, and Sukun, and ending cleanly on the final consonant without adding trailing case vowels.'
-      : 'Clear, warm, unhurried Modern Standard Arabic reading at a steady natural learner pace. Articulate every letter and visible diacritic accurately without rushing or dropping word endings.';
+    : pace === 'natural'
+      ? mode === 'word'
+        ? 'Natural, effortless, fluent Modern Standard Arabic pronunciation of an eloquent native speaker at normal everyday tempo. Articulate every letter and harakah crisply with zero artificial slowdown, ending cleanly in pausal form.'
+        : 'Fluent, expressive Modern Standard Arabic reading at the natural everyday speaking cadence of an eloquent native speaker—smooth, connected phrasing with accurate diacritics and zero artificial slowdown.'
+      : pace === 'slow'
+        ? mode === 'word'
+          ? 'Calm, deliberate, unhurried Modern Standard Arabic learner pronunciation. Articulate every letter cleanly from start to finish with zero clipping, honoring every Fatha, Kasra, Damma, Shaddah, and Sukun, and ending cleanly on the final consonant without adding trailing case vowels.'
+          : 'Calm, warm, unhurried Modern Standard Arabic reading for beginners, articulating every word and visible diacritic clearly without rushing.'
+        : mode === 'word'
+          ? 'Balanced, clear, fluid Modern Standard Arabic pronunciation at a comfortable everyday pace. Articulate every letter and visible diacritic cleanly, ending in pausal form with zero clipping.'
+          : 'Smooth, warm, articulate Modern Standard Arabic reading at a balanced intermediate pace with natural phrasing and clear diacritics.';
 
   const preparedQuery =
     mode === 'word' && !/[\u064B-\u065F\u0670]/.test(rawQuery)
@@ -2229,7 +2241,7 @@ const handleTtsRequest = async (req: any, res: any) => {
     return res.status(400).json({ error: 'Arabic text is required for TTS.' });
   }
 
-  const cacheKey = `gemini::v3::${mode}::${cleanText}`;
+  const cacheKey = `gemini::v4::${mode}::${pace}::${cleanText}`;
   const cachedAudio = serverTtsCache.get(cacheKey);
   if (cachedAudio) {
     res.setHeader('Content-Type', cachedAudio.contentType);
@@ -2276,9 +2288,17 @@ const handleTtsRequest = async (req: any, res: any) => {
                 ],
               },
             ]
-          : mode === 'word'
-            ? `Pronounce ONLY this Arabic word or short phrase clearly at an unhurried, deliberate learner pace. Enunciate the opening letter, every internal harakah (Fatha, Kasra, Damma, Shaddah, Sukun), and the final consonant cleanly in pausal form with zero clipping: ${cleanText}`
-            : `Read this Arabic text clearly at a steady, unhurried native learner pace, respecting every visible diacritic and natural pause: ${cleanText}`;
+          : pace === 'natural'
+            ? mode === 'word'
+              ? `Pronounce ONLY this Arabic word or short phrase at a natural, fluent everyday Modern Standard Arabic native speaker pace with no artificial slowdown, articulating every harakah and pausal ending crisply: ${cleanText}`
+              : `Read this Arabic text fluently at the natural everyday speaking cadence of an eloquent native speaker, smoothly connecting phrases without artificial slowdown: ${cleanText}`
+            : pace === 'slow'
+              ? mode === 'word'
+                ? `Pronounce ONLY this Arabic word or short phrase calmly at an unhurried, deliberate beginner learner pace. Enunciate the opening letter, every internal harakah (Fatha, Kasra, Damma, Shaddah, Sukun), and the final consonant cleanly in pausal form with zero clipping: ${cleanText}`
+                : `Read this Arabic text calmly at an unhurried, crystal-clear beginner pace, giving each word clear articulation and natural pauses: ${cleanText}`
+              : mode === 'word'
+                ? `Pronounce ONLY this Arabic word or short phrase at a balanced, fluid Modern Standard Arabic pace, articulating every harakah and the pausal ending cleanly with zero clipping: ${cleanText}`
+                : `Read this Arabic text smoothly at a balanced intermediate pace, respecting every visible diacritic and natural phrasing: ${cleanText}`;
 
         const ttsTimeout = new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('TTS_TIMEOUT')), geminiTimeoutMs)
@@ -2339,9 +2359,17 @@ const handleTtsRequest = async (req: any, res: any) => {
     if (fallbackReason !== 'auth_401' && fallbackReason !== 'auth_403' && fallbackReason !== 'quota_429') {
       try {
         const promptText =
-          mode === 'word'
-            ? `Pronounce ONLY this Arabic word or short phrase clearly at an unhurried, deliberate learner pace. Enunciate the opening letter, every internal harakah (Fatha, Kasra, Damma, Shaddah, Sukun), and the final consonant cleanly in pausal form with zero clipping: ${cleanText}`
-            : `Read this Arabic text clearly at a steady, unhurried native learner pace, respecting every visible diacritic and natural pause: ${cleanText}`;
+          pace === 'natural'
+            ? mode === 'word'
+              ? `Pronounce ONLY this Arabic word or short phrase at a natural, fluent everyday Modern Standard Arabic native speaker pace with no artificial slowdown, articulating every harakah and pausal ending crisply: ${cleanText}`
+              : `Read this Arabic text fluently at the natural everyday speaking cadence of an eloquent native speaker, smoothly connecting phrases without artificial slowdown: ${cleanText}`
+            : pace === 'slow'
+              ? mode === 'word'
+                ? `Pronounce ONLY this Arabic word or short phrase calmly at an unhurried, deliberate beginner learner pace. Enunciate the opening letter, every internal harakah (Fatha, Kasra, Damma, Shaddah, Sukun), and the final consonant cleanly in pausal form with zero clipping: ${cleanText}`
+                : `Read this Arabic text calmly at an unhurried, crystal-clear beginner pace, giving each word clear articulation and natural pauses: ${cleanText}`
+              : mode === 'word'
+                ? `Pronounce ONLY this Arabic word or short phrase at a balanced, fluid Modern Standard Arabic pace, articulating every harakah and the pausal ending cleanly with zero clipping: ${cleanText}`
+                : `Read this Arabic text smoothly at a balanced intermediate pace, respecting every visible diacritic and natural phrasing: ${cleanText}`;
 
         const ttsTimeout = new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('TTS_TIMEOUT')), geminiTimeoutMs)

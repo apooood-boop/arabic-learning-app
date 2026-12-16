@@ -360,6 +360,8 @@ export function AddVocabCardModal({
     if (target === 'word') {
       speakArabic(clean, {
         rate: speechRate,
+        level,
+        naturalPace: level === 'advanced',
         mode: 'word',
         vocalizedText: vocalizedOverride && stripTashkeel(vocalizedOverride) === stripTashkeel(clean)
           ? vocalizedOverride
@@ -387,6 +389,8 @@ export function AddVocabCardModal({
     } else {
       speakArabic(clean, {
         rate: speechRate,
+        level,
+        naturalPace: level === 'advanced',
         mode: 'example',
         vocalizedText: clean,
         onLoading: () => {

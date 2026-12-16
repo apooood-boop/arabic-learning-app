@@ -14,7 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getLexiconSpeechText } from '../data/fallbackLexicon';
-import { SrsRating, VocabCard } from '../types/arabic';
+import { ProficiencyLevel, SrsRating, VocabCard } from '../types/arabic';
 import { speakArabic, stopArabicSpeech, unlockArabicAudioContext } from '../utils/arabic';
 import { stopAllAppAudio } from '../utils/audioManager';
 import { hasSystemModifierKey, isEditableKeyboardTarget } from '../utils/keyboard';
@@ -56,6 +56,7 @@ export function pickRandomQuickStudyCards(
 interface QuickStudyModalProps {
   isOpen: boolean;
   cards: VocabCard[];
+  selectedLevel?: ProficiencyLevel;
   speechRate: number;
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   onRateSrs: (id: string, rating: SrsRating) => void;
@@ -74,6 +75,7 @@ interface QuickStudyModalProps {
 export function QuickStudyModal({
   isOpen,
   cards,
+  selectedLevel,
   speechRate,
   onChangeSpeechRate,
   onRateSrs,
@@ -180,8 +182,11 @@ export function QuickStudyModal({
       setAudioState('idle');
       return;
     }
+    const cardLevel = currentCard.level ?? selectedLevel;
     speakArabic(currentCard.wordWithTashkeel, {
       rate: speechRate,
+      level: cardLevel,
+      naturalPace: cardLevel === 'advanced',
       mode: 'word',
       vocalizedText: currentCard.hasCustomEdits
         ? currentCard.wordWithTashkeel
@@ -200,7 +205,7 @@ export function QuickStudyModal({
       onEnd: () => setAudioState('idle'),
       onError: () => setAudioState('idle'),
     });
-  }, [audioState, currentCard, speechRate]);
+  }, [audioState, currentCard, selectedLevel, speechRate]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -504,6 +509,7 @@ export function QuickStudyModal({
 
               <Flashcard3D
                 card={currentCard}
+                selectedLevel={selectedLevel}
                 speechRate={speechRate}
                 onChangeSpeechRate={onChangeSpeechRate}
                 controlledFlipped={isFlipped}

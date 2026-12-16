@@ -199,6 +199,8 @@ export function EditVocabCardModal({
     if (target === 'word') {
       speakArabic(clean, {
         rate: speechRate,
+        level: card.level,
+        naturalPace: card.level === 'advanced',
         mode: 'word',
         vocalizedText: clean,
         meaningHint: englishMeaning,
@@ -224,6 +226,8 @@ export function EditVocabCardModal({
     } else {
       speakArabic(clean, {
         rate: speechRate,
+        level: card.level,
+        naturalPace: card.level === 'advanced',
         mode: 'example',
         vocalizedText: clean,
         onLoading: () => {

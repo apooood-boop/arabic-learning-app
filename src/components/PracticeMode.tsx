@@ -6,14 +6,13 @@ import {
   HelpCircle,
   Layers,
   Loader2,
-  NotebookPen,
   RotateCcw,
   RotateCw,
   Volume2,
   Zap,
 } from 'lucide-react';
 import { getLexiconSpeechText } from '../data/fallbackLexicon';
-import { NoteContextTag, PracticeStatus, SrsRating, VocabCard } from '../types/arabic';
+import { NoteContextTag, PracticeStatus, ProficiencyLevel, SrsRating, VocabCard } from '../types/arabic';
 import { speakArabic, stopArabicSpeech, stripTashkeel, unlockArabicAudioContext } from '../utils/arabic';
 import { stopAllAppAudio } from '../utils/audioManager';
 import {
@@ -29,6 +28,7 @@ export type PracticeScope = 'all' | 'hard' | 'needs_review';
 
 interface PracticeModeProps {
   cards: VocabCard[];
+  selectedLevel?: ProficiencyLevel;
   speechRate: number;
   onChangeSpeechRate?: (nextRate: SpeechSpeedValue) => void;
   initialScope?: PracticeScope;
@@ -91,6 +91,7 @@ function buildPrioritizedQueueIds(
 
 export function PracticeMode({
   cards,
+  selectedLevel,
   speechRate,
   onChangeSpeechRate,
   initialScope = 'all',
@@ -103,8 +104,8 @@ export function PracticeMode({
   onGoToLessons,
   onGoToVocabulary,
   onRecordReview,
-  notesCount = 0,
-  onOpenNotes,
+  notesCount: _notesCount = 0,
+  onOpenNotes: _onOpenNotes,
   embeddedInVocab = false,
 }: PracticeModeProps) {
   const [gameMode, setGameMode] = useState<GameModeType>('classic');
@@ -261,6 +262,8 @@ export function PracticeMode({
         } else {
           speakArabic(currentCard.wordWithTashkeel, {
             rate: speechRate,
+            level: currentCard.level ?? selectedLevel,
+            naturalPace: (currentCard.level ?? selectedLevel) === 'advanced',
             mode: 'word',
             vocalizedText: currentCard.hasCustomEdits
               ? currentCard.wordWithTashkeel
@@ -290,7 +293,7 @@ export function PracticeMode({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [gameMode, currentCard, isComplete, isFlipped, wordAudioState, speechRate, handleSrsRate]);
+  }, [gameMode, currentCard, isComplete, isFlipped, wordAudioState, speechRate, selectedLevel, handleSrsRate]);
 
   if (cards.length === 0) {
     return (
@@ -419,31 +422,6 @@ export function PracticeMode({
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {onOpenNotes && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenNotes({
-                        type: 'vocab',
-                        label:
-                          gameMode === 'classic' && currentCard
-                            ? `كلمة: ${stripTashkeel(currentCard.wordWithTashkeel)}`
-                            : 'التدريب · Practice Arena',
-                        refId: gameMode === 'classic' && currentCard ? currentCard.id : undefined,
-                      })
-                    }
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors cursor-pointer"
-                  >
-                    <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                    <span className="font-arabic-cairo">ملاحظاتي · Notes</span>
-                    {notesCount > 0 && (
-                      <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
-                        ({notesCount})
-                      </span>
-                    )}
-                  </button>
-                )}
-
                 {(gameMode === 'classic' || gameMode === 'quiz') && (
                   <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/15 bg-[#16200F]/80 p-1">
                     <button
@@ -692,6 +670,7 @@ export function PracticeMode({
               {/* Center 3D Flashcard */}
               <Flashcard3D
                 card={currentCard}
+                selectedLevel={selectedLevel}
                 speechRate={speechRate}
                 onChangeSpeechRate={onChangeSpeechRate}
                 large
@@ -744,6 +723,8 @@ export function PracticeMode({
                           } else {
                             speakArabic(currentCard.wordWithTashkeel, {
                               rate: speechRate,
+                              level: currentCard.level ?? selectedLevel,
+                              naturalPace: (currentCard.level ?? selectedLevel) === 'advanced',
                               mode: 'word',
                               vocalizedText: currentCard.hasCustomEdits
                                 ? currentCard.wordWithTashkeel

@@ -21,7 +21,6 @@ import {
   MessageCircle,
   Mic,
   Music2,
-  NotebookPen,
   PenLine,
   Play,
   RefreshCw,
@@ -114,8 +113,8 @@ import { useAudioRecorder } from '../utils/useAudioRecorder';
 import { PronunciationComparePanel } from './PronunciationComparePanel';
 import { SoundCueGraphic } from './SoundCueGraphic';
 import {
-  ADVANCED_DEFAULT_SPEECH_RATE,
   formatSpeedPercent,
+  getDefaultSpeechRateForLevel,
   normalizeSpeechRate,
   SpeechSpeedControl,
   type SpeechSpeedValue,
@@ -253,8 +252,8 @@ export function ListeningPronunciationView({
   onChangeSpeechRate,
   persistedState,
   onPersistedStateChange,
-  notesCount = 0,
-  onOpenNotes,
+  notesCount: _notesCount = 0,
+  onOpenNotes: _onOpenNotes,
   ownedRewardIds = [],
   onUnlockFeatureInPlace,
   onOpenDailyMissions,
@@ -456,9 +455,13 @@ export function ListeningPronunciationView({
   } | null>(null);
   const [showSavedLibrary, setShowSavedLibrary] = useState(false);
 
-  const [advancedSpeechRate, setAdvancedSpeechRate] = useState<SpeechSpeedValue>(
-    ADVANCED_DEFAULT_SPEECH_RATE
+  const [localFallbackRate, setLocalFallbackRate] = useState<SpeechSpeedValue>(() =>
+    normalizeSpeechRate(speechRate)
   );
+  useEffect(() => {
+    setLocalFallbackRate(normalizeSpeechRate(speechRate));
+  }, [speechRate]);
+
   const savedRecordingsRef = useRef<Record<string, SavedPronunciationRecording>>({});
   const userAudioRef = useRef<HTMLAudioElement | null>(null);
   const userAudioUrlRef = useRef<string | null>(null);
@@ -476,8 +479,9 @@ export function ListeningPronunciationView({
     english?: string;
   } | null>(null);
 
-  const rawActiveRate =
-    practiceLevel === 'advanced' ? advancedSpeechRate : normalizeSpeechRate(speechRate);
+  const rawActiveRate = onChangeSpeechRate
+    ? normalizeSpeechRate(speechRate)
+    : localFallbackRate;
   const activeRate: SpeechSpeedValue =
     !hasSlowSpeed && rawActiveRate <= 0.75 ? 0.8 : rawActiveRate;
   const activeRateLabel = formatSpeedPercent(activeRate);
@@ -486,18 +490,12 @@ export function ListeningPronunciationView({
     const normalized = normalizeSpeechRate(nextRate);
     if (normalized === 0.75 && !hasSlowSpeed) {
       handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () => {
-        if (practiceLevel === 'advanced') {
-          setAdvancedSpeechRate(0.75);
-        } else {
-          onChangeSpeechRate?.(0.75);
-        }
+        setLocalFallbackRate(0.75);
+        onChangeSpeechRate?.(0.75);
       });
       return;
     }
-    if (practiceLevel === 'advanced') {
-      setAdvancedSpeechRate(normalized);
-      return;
-    }
+    setLocalFallbackRate(normalized);
     onChangeSpeechRate?.(normalized);
   };
 
@@ -635,9 +633,10 @@ export function ListeningPronunciationView({
       setPlayingId(id);
       speakArabic(chunkText, {
         rate: effectiveRate,
+        level: practiceLevel,
         mode: usePhraseBreakdown ? 'example' : mode,
         vocalizedText: usePhraseBreakdown ? chunkText : (options?.vocalizedText ?? textAr),
-        naturalPace: !usePhraseBreakdown && practiceLevel === 'advanced' && effectiveRate >= 1,
+        naturalPace: !usePhraseBreakdown && practiceLevel === 'advanced',
         onEnd: () => {
           if (loopSessionRef.current !== sessionToken) return;
           if (chunkIdx + 1 < phraseChunks.length) {
@@ -785,9 +784,10 @@ export function ListeningPronunciationView({
 
     speakArabic(cleanSpeech, {
       rate: activeRate,
+      level: practiceLevel,
       mode: modelMode,
       vocalizedText: modelTextAr,
-      naturalPace: practiceLevel === 'advanced' && activeRate >= 1,
+      naturalPace: practiceLevel === 'advanced',
       onEnd: () => {
         if (compareSessionRef.current !== sessionId) return;
         setPlayingId((cur) => (cur === modelClipId ? null : cur));
@@ -2606,6 +2606,7 @@ export function ListeningPronunciationView({
                   type="button"
                   onClick={() => {
                     setPracticeLevel(lvl);
+                    handleStudioSpeedChange(getDefaultSpeechRateForLevel(lvl));
                     setGenNotice(null);
                   }}
                   className={`min-h-[40px] sm:min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation ${
@@ -2640,27 +2641,6 @@ export function ListeningPronunciationView({
                   <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
                   <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </button>
-            )}
-
-            {onOpenNotes && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenNotes({
-                    type: 'listening',
-                    label: 'الاستماع والنطق · Listening & Pronunciation',
-                  })
-                }
-                className="inline-flex min-h-[44px] sm:min-h-[40px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
-              >
-                <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span className="font-arabic-cairo">ملاحظاتي · Notes</span>
-                {notesCount > 0 && (
-                  <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
-                    ({notesCount})
-                  </span>
                 )}
               </button>
             )}
@@ -2844,7 +2824,9 @@ export function ListeningPronunciationView({
                   handleAttemptUnlock(REWARD_AUDIO_SLOW_SPEED_ID, () => handleStudioSpeedChange(0.75));
                   return;
                 }
-                handleStudioSpeedChange(activeRate === 0.75 ? 1 : 0.75);
+                handleStudioSpeedChange(
+                  activeRate === 0.75 ? getDefaultSpeechRateForLevel(practiceLevel) : 0.75
+                );
               }}
               className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 hasSlowSpeed
@@ -2866,7 +2848,7 @@ export function ListeningPronunciationView({
                 </span>
               ) : (
                 <span className="text-[10px] font-bold tabular-nums">
-                  {activeRate === 0.75 ? '0.75x' : '1x'}
+                  {activeRate === 0.75 ? '0.75x' : `${activeRate}x`}
                 </span>
               )}
             </button>
@@ -6176,7 +6158,7 @@ export function ListeningPronunciationView({
                               type="button"
                               onClick={() =>
                                 playClip(`free-word-${idx}`, stripFinalIrabForSpeech(issue.targetWordAr), {
-                                  rate: Math.min(activeRate, practiceLevel === 'advanced' ? 0.9 : 0.85),
+                                  rate: activeRate,
                                   mode: 'word',
                                   vocalizedText: issue.targetWordAr,
                                 })

@@ -249,6 +249,8 @@ export function VocabQuickPracticeModal({
 
     speakArabic(card.wordWithTashkeel, {
       rate: speechRate,
+      level: card.level,
+      naturalPace: card.level === 'advanced',
       mode: 'word',
       vocalizedText,
       meaningHint: card.englishMeaning,
@@ -286,6 +288,8 @@ export function VocabQuickPracticeModal({
     stopAllAppAudio();
     speakArabic(arabicSentence, {
       rate: speechRate,
+      level: card.level,
+      naturalPace: card.level === 'advanced',
       mode: 'example',
       vocalizedText: arabicSentence,
       onLoading: () => {

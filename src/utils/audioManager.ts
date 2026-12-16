@@ -170,7 +170,7 @@ export function speakEnglishSpeech(
   try {
     const utterance = new SpeechSynthesisUtterance(cleanText);
     utterance.lang = 'en-US';
-    utterance.rate = Math.max(0.75, Math.min(1.15, options.rate ?? 1));
+    utterance.rate = Math.max(0.75, Math.min(1.25, options.rate ?? 1));
     utterance.volume = 1;
 
     const voices = window.speechSynthesis.getVoices() || [];

@@ -29,6 +29,7 @@ import {
 } from '../../utils/arabic';
 import { stopAllAppAudio } from '../../utils/audioManager';
 import { analyzeArabicWordClient, hasInstantLexiconMatch } from '../../utils/geminiClient';
+import { getDefaultSpeechRateForLevel } from '../SpeechSpeedControl';
 
 const DRAFT_LEVEL_LABELS: Record<ProficiencyLevel, { ar: string; en: string }> = {
   beginner: { ar: 'مبتدئ', en: 'Beginner' },
@@ -809,7 +810,9 @@ export function AdminDraftsTab({
                             setIsSpeakingDraft(true);
                             void speakArabic(activeDraft.textAr, {
                               mode: 'sentence',
-                              rate: 0.95,
+                              level: activeDraft.level,
+                              naturalPace: activeDraft.level === 'advanced',
+                              rate: getDefaultSpeechRateForLevel(activeDraft.level),
                               onEnd: () => setIsSpeakingDraft(false),
                               onError: () => setIsSpeakingDraft(false),
                             });
@@ -948,7 +951,9 @@ export function AdminDraftsTab({
                               setIsSpeakingDraft(false);
                               void speakArabic(activeInspectedWord.normalized, {
                                 mode: 'word',
-                                rate: 0.9,
+                                level: activeDraft.level,
+                                naturalPace: activeDraft.level === 'advanced',
+                                rate: getDefaultSpeechRateForLevel(activeDraft.level),
                               });
                             }}
                             className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:bg-[#EEF2E9] cursor-pointer touch-manipulation"

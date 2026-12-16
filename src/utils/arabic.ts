@@ -1406,6 +1406,7 @@ export const TTS_FAILED_MESSAGE =
 
 export interface SpeakArabicOptions {
   rate?: number;
+  level?: ProficiencyLevel;
   mode?: 'word' | 'example' | 'sentence';
   vocalizedText?: string;
   meaningHint?: string;
@@ -1451,8 +1452,11 @@ const inFlightTtsRequests = new Map<
   Promise<{ buffer: ArrayBuffer; contentType: string } | null>
 >();
 const MAX_CLIENT_TTS_CACHE = 200;
-const PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v4';
-const LEGACY_PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v3';
+const PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v5';
+const LEGACY_PERSISTENT_TTS_CACHE_KEYS = [
+  'qalam_tts_audio_cache_v3',
+  'qalam_tts_audio_cache_v4',
+];
 const MAX_PERSISTENT_TTS_ENTRIES = 40;
 const MAX_PERSISTENT_CLIP_B64_CHARS = 420_000;
 const CLIENT_GEMINI_COOLDOWN_KEY = 'qalam_gemini_tts_cooldown_until';
@@ -1473,8 +1477,10 @@ let lastTtsFallbackReason: string | null = null;
 
 if (typeof window !== 'undefined') {
   try {
-    window.localStorage?.removeItem(LEGACY_PERSISTENT_TTS_CACHE_KEY);
-    window.sessionStorage?.removeItem(LEGACY_PERSISTENT_TTS_CACHE_KEY);
+    for (const legacyKey of LEGACY_PERSISTENT_TTS_CACHE_KEYS) {
+      window.localStorage?.removeItem(legacyKey);
+      window.sessionStorage?.removeItem(legacyKey);
+    }
     window.sessionStorage?.removeItem(STATIC_API_TTS_UNAVAILABLE_KEY);
     const prevCooldown = Number(window.sessionStorage?.getItem(CLIENT_GEMINI_COOLDOWN_KEY) || 0);
     if (Number.isFinite(prevCooldown) && prevCooldown - Date.now() > 15 * 60 * 1000) {
@@ -1511,9 +1517,35 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+type TtsPaceTier = 'slow' | 'medium' | 'natural';
+
+function resolveTtsPaceTier(
+  level?: ProficiencyLevel,
+  naturalPace?: boolean,
+  effectiveRate?: number
+): TtsPaceTier {
+  if (naturalPace || level === 'advanced') {
+    return 'natural';
+  }
+  if (level === 'beginner') {
+    return 'slow';
+  }
+  if (level === 'intermediate') {
+    return 'medium';
+  }
+  if (typeof effectiveRate === 'number' && effectiveRate >= 1.075) {
+    return 'natural';
+  }
+  if (typeof effectiveRate === 'number' && effectiveRate <= 0.875) {
+    return 'slow';
+  }
+  return 'medium';
+}
+
 function buildNormalizedTtsCacheKey(
   mode: 'word' | 'example' | 'sentence',
-  rawText: string
+  rawText: string,
+  paceTier: TtsPaceTier = 'medium'
 ): string {
   const cleanedPreservingHarakat = rawText
     .replace(/\u0640/g, '')
@@ -1522,9 +1554,9 @@ function buildNormalizedTtsCacheKey(
     .trim();
 
   if (mode === 'word') {
-    return `word::${cleanedPreservingHarakat || normalizeArabicWord(rawText)}`;
+    return `word::${paceTier}::${cleanedPreservingHarakat || normalizeArabicWord(rawText)}`;
   }
-  return `phrase::${cleanedPreservingHarakat.slice(0, 320)}`;
+  return `phrase::${paceTier}::${cleanedPreservingHarakat.slice(0, 320)}`;
 }
 
 function readPersistentTtsMap(): Record<string, StoredTtsClip> {
@@ -1620,17 +1652,20 @@ export function invalidateCachedArabicAudio(
     : ['word', 'example', 'sentence'];
 
   const keysToRemove = new Set<string>();
+  const paceTiers: TtsPaceTier[] = ['slow', 'medium', 'natural'];
   for (const m of candidateModes) {
-    keysToRemove.add(buildNormalizedTtsCacheKey(m, clean));
-    keysToRemove.add(buildNormalizedTtsCacheKey(m, stripTashkeel(clean)));
-    if (m === 'word') {
-      const irabStripped = stripFinalIrabForSpeech(clean);
-      const standalone = normalizeStandaloneVocabWord(clean);
-      keysToRemove.add(buildNormalizedTtsCacheKey('word', irabStripped));
-      keysToRemove.add(buildNormalizedTtsCacheKey('word', standalone));
-      keysToRemove.add(buildNormalizedTtsCacheKey('word', stripTashkeel(irabStripped)));
-    } else {
-      keysToRemove.add(buildNormalizedTtsCacheKey(m, sanitizeArabicForSpeech(clean)));
+    for (const paceTier of paceTiers) {
+      keysToRemove.add(buildNormalizedTtsCacheKey(m, clean, paceTier));
+      keysToRemove.add(buildNormalizedTtsCacheKey(m, stripTashkeel(clean), paceTier));
+      if (m === 'word') {
+        const irabStripped = stripFinalIrabForSpeech(clean);
+        const standalone = normalizeStandaloneVocabWord(clean);
+        keysToRemove.add(buildNormalizedTtsCacheKey('word', irabStripped, paceTier));
+        keysToRemove.add(buildNormalizedTtsCacheKey('word', standalone, paceTier));
+        keysToRemove.add(buildNormalizedTtsCacheKey('word', stripTashkeel(irabStripped), paceTier));
+      } else {
+        keysToRemove.add(buildNormalizedTtsCacheKey(m, sanitizeArabicForSpeech(clean), paceTier));
+      }
     }
   }
 
@@ -2210,22 +2245,37 @@ export function speakArabic(
     return false;
   }
 
-  const normalizedCacheKey = buildNormalizedTtsCacheKey(
-    mode,
-    ttsText.slice(0, 900)
-  );
-
-  // Always synthesize enhanced AI audio with deliberate, crystal-clear pacing & accurate harakat;
-  // apply user playback speed cleanly via Web Audio playbackRate without artificial double-slowdown.
-  const naturalStyleHint =
-    mode === 'word'
-      ? 'Deliberate, unhurried, crystal-clear Modern Standard Arabic textbook pronunciation. Articulate every letter cleanly from start to finish with zero clipping, honoring every Fatha, Kasra, Damma, Shaddah, and Sukun, and ending cleanly on the final consonant without adding trailing case vowels.'
-      : 'Clear, warm, unhurried Modern Standard Arabic reading at a steady natural learner pace. Articulate every letter and visible diacritic accurately without rushing or dropping word endings.';
-
   const effectiveRate = Math.max(
     0.7,
-    Math.min(1.25, Number(baseRate.toFixed(2)))
+    Math.min(1.3, Number(baseRate.toFixed(2)))
   );
+
+  const ttsPaceTier = resolveTtsPaceTier(
+    options.level,
+    options.naturalPace,
+    effectiveRate
+  );
+
+  const normalizedCacheKey = buildNormalizedTtsCacheKey(
+    mode,
+    ttsText.slice(0, 900),
+    ttsPaceTier
+  );
+
+  // Calibrate baseline neural cadence per learner level so Advanced sounds naturally fluent
+  // while user playback speed scales genuine tempo cleanly via pitch-preserving HTMLAudioElement.
+  const naturalStyleHint =
+    ttsPaceTier === 'natural'
+      ? mode === 'word'
+        ? 'Natural, effortless, fluent Modern Standard Arabic pronunciation of an eloquent native speaker at normal everyday tempo. Articulate every letter and harakah crisply with zero artificial slowdown, ending cleanly in pausal form.'
+        : 'Fluent, expressive Modern Standard Arabic reading at the natural everyday speaking cadence of an eloquent native speaker—smooth, connected phrasing with accurate diacritics and zero artificial slowdown.'
+      : ttsPaceTier === 'slow'
+        ? mode === 'word'
+          ? 'Calm, deliberate, unhurried Modern Standard Arabic learner pronunciation. Articulate every letter cleanly from start to finish with zero clipping, honoring every Fatha, Kasra, Damma, Shaddah, and Sukun, and ending cleanly on the final consonant without adding trailing case vowels.'
+          : 'Calm, warm, unhurried Modern Standard Arabic reading for beginners, articulating every word and visible diacritic clearly without rushing.'
+        : mode === 'word'
+          ? 'Balanced, clear, fluid Modern Standard Arabic pronunciation at a comfortable everyday pace. Articulate every letter and visible diacritic cleanly, ending in pausal form with zero clipping.'
+          : 'Smooth, warm, articulate Modern Standard Arabic reading at a balanced intermediate pace with natural phrasing and clear diacritics.';
 
   // Claim unified app audio channel first so any active English TTS, user recording,
   // or previous Arabic playback stops cleanly before starting this session.
@@ -2421,147 +2471,186 @@ export function speakArabic(
   ): Promise<void> => {
     if (currentSpeechSession !== sessionId) return;
 
-    const ctx = getOrCreateAudioContext();
-    if (ctx) {
-      try {
-        if (ctx.state === 'suspended') {
-          await ctx.resume();
+    const playbackSpeed = Math.max(0.7, Math.min(1.35, effectiveRate));
+
+    // PRIMARY: Pitch-preserving HTMLAudioElement so speed changes scale real speaking tempo
+    // without shifting voice pitch or altering formant timbre.
+    try {
+      const objectUrl =
+        cachedBlobUrl ||
+        URL.createObjectURL(new Blob([audioBuffer], { type: contentType || 'audio/wav' }));
+      activeObjectUrl = objectUrl;
+      activeObjectUrlIsCached = Boolean(cachedBlobUrl);
+
+      const audio = new Audio(objectUrl);
+      const applyPitchPreservingTempo = () => {
+        audio.defaultPlaybackRate = playbackSpeed;
+        audio.playbackRate = playbackSpeed;
+        audio.preservesPitch = true;
+        (audio as unknown as { mozPreservesPitch?: boolean }).mozPreservesPitch = true;
+        (audio as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+      };
+      applyPitchPreservingTempo();
+      activeAudioElement = audio;
+
+      const scheduleSafetyTimer = (durationSec?: number) => {
+        if (safetyEndTimer !== null) {
+          window.clearTimeout(safetyEndTimer);
+          safetyEndTimer = null;
         }
+        const computedMs =
+          typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 0
+            ? Math.max(1200, (durationSec * 1000) / Math.max(0.5, playbackSpeed) + 2200)
+            : Math.max(
+                4200,
+                Math.min(120000, (ttsText.length * 220) / Math.max(0.5, playbackSpeed) + 2500)
+              );
+        safetyEndTimer = window.setTimeout(finalize, computedMs);
+      };
 
-        let decoded: AudioBuffer;
-        try {
-          decoded = await ctx.decodeAudioData(audioBuffer.slice(0));
-        } catch (decodeErr) {
-          // Manual RIFF/PCM fallback if browser decodeAudioData rejects raw 16-bit PCM WAV
-          const view = new DataView(audioBuffer);
-          const isRiff =
-            audioBuffer.byteLength > 44 &&
-            view.getUint8(0) === 0x52 &&
-            view.getUint8(1) === 0x49 &&
-            view.getUint8(2) === 0x46 &&
-            view.getUint8(3) === 0x46;
-          if (!isRiff) {
-            throw decodeErr;
-          }
-          const sampleRate = view.getUint32(24, true) || 24000;
-          const pcmBytes = new Int16Array(audioBuffer, 44);
-          decoded = ctx.createBuffer(1, pcmBytes.length, sampleRate);
-          const channel = decoded.getChannelData(0);
-          for (let i = 0; i < pcmBytes.length; i++) {
-            channel[i] = pcmBytes[i] / 32768;
-          }
+      audio.onloadedmetadata = () => {
+        if (currentSpeechSession !== sessionId || activeAudioElement !== audio) return;
+        applyPitchPreservingTempo();
+        scheduleSafetyTimer(audio.duration);
+      };
+
+      audio.ontimeupdate = () => {
+        if (currentSpeechSession !== sessionId || activeAudioElement !== audio) return;
+        if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
+          const progress = Math.max(0, Math.min(1, audio.currentTime / audio.duration));
+          options.onBoundary?.(Math.floor(progress * karaokeText.length));
         }
+      };
 
-        if (currentSpeechSession !== sessionId) return;
+      audio.onended = () => finalize();
 
-        // Add subtle lead-in & tail silence padding so audio hardware/Bluetooth wake-up
-        // never clips the opening Arabic letter or truncates final consonant release.
-        const leadSamples = Math.round(decoded.sampleRate * 0.055);
-        const tailSamples = Math.round(decoded.sampleRate * 0.14);
-        const paddedBuffer = ctx.createBuffer(
-          decoded.numberOfChannels,
-          leadSamples + decoded.length + tailSamples,
-          decoded.sampleRate
-        );
-        for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
-          paddedBuffer.getChannelData(ch).set(decoded.getChannelData(ch), leadSamples);
-        }
-
-        const source = ctx.createBufferSource();
-        source.buffer = paddedBuffer;
-        source.playbackRate.value = Math.max(0.62, Math.min(1.4, effectiveRate));
-        source.connect(ctx.destination);
-        activeBufferSource = source;
-
-        const expectedDurationMs = Math.max(
-          500,
-          (paddedBuffer.duration * 1000) / Math.max(0.5, source.playbackRate.value)
-        );
-        const startedAt = performance.now();
-
-        options.onStart?.();
-
-        if (options.onBoundary && karaokeText.length > 0) {
-          const tickBoundary = () => {
-            if (currentSpeechSession !== sessionId || activeBufferSource !== source) return;
-            const elapsed = performance.now() - startedAt;
-            const progress = Math.max(0, Math.min(1, elapsed / expectedDurationMs));
-            options.onBoundary?.(Math.floor(progress * karaokeText.length));
-            if (progress < 1) {
-              activeBoundaryRaf = window.requestAnimationFrame(tickBoundary);
-            }
-          };
-          activeBoundaryRaf = window.requestAnimationFrame(tickBoundary);
-        }
-
-        source.onended = () => {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        audio.onplay = () => {
           if (currentSpeechSession !== sessionId) return;
-          finalize();
-        };
-
-        source.start(0);
-        safetyEndTimer = window.setTimeout(finalize, expectedDurationMs + 1500);
-        return;
-      } catch (ctxErr) {
-        console.warn(
-          '[Qalam Audio] Web Audio decode/playback fallback to HTMLAudioElement:',
-          ctxErr instanceof Error ? ctxErr.message : ctxErr
-        );
-      }
-    }
-
-    // Fallback to cached or ephemeral Blob URL HTMLAudioElement if AudioContext decoding fails
-    const objectUrl =
-      cachedBlobUrl ||
-      URL.createObjectURL(new Blob([audioBuffer], { type: contentType || 'audio/wav' }));
-    activeObjectUrl = objectUrl;
-    activeObjectUrlIsCached = Boolean(cachedBlobUrl);
-
-    const audio = new Audio(objectUrl);
-    audio.playbackRate = Math.max(0.62, Math.min(1.4, effectiveRate));
-    activeAudioElement = audio;
-
-    audio.ontimeupdate = () => {
-      if (currentSpeechSession !== sessionId) return;
-      if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
-        const progress = Math.max(0, Math.min(1, audio.currentTime / audio.duration));
-        options.onBoundary?.(Math.floor(progress * karaokeText.length));
-      }
-    };
-
-    audio.onended = () => finalize();
-
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      audio.onplay = () => {
-        if (!settled) {
-          settled = true;
-          options.onStart?.();
-          resolve();
-        }
-      };
-      audio.onerror = () => {
-        if (!settled) {
-          settled = true;
-          reject(new Error('HTMLAudioElement failed to play blob audio.'));
-        }
-      };
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch((err) => {
+          applyPitchPreservingTempo();
+          if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            scheduleSafetyTimer(audio.duration);
+          }
           if (!settled) {
             settled = true;
-            reject(err);
+            options.onStart?.();
+            resolve();
           }
-        });
-      }
-    });
+        };
+        audio.onerror = () => {
+          if (!settled) {
+            settled = true;
+            reject(new Error('HTMLAudioElement failed to play audio.'));
+          }
+        };
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch((err) => {
+            if (!settled) {
+              settled = true;
+              reject(err);
+            }
+          });
+        }
+      });
 
-    const estimatedMs = Math.max(
-      2600,
-      Math.min(22000, (ttsText.length * 175) / Math.max(0.5, effectiveRate))
-    );
-    safetyEndTimer = window.setTimeout(finalize, estimatedMs);
+      if (currentSpeechSession !== sessionId) return;
+      if (safetyEndTimer === null) {
+        scheduleSafetyTimer(audio.duration);
+      }
+      return;
+    } catch (htmlAudioErr) {
+      if (currentSpeechSession !== sessionId) return;
+      releaseActiveAudio();
+      console.warn(
+        '[Qalam Audio] HTMLAudioElement tempo playback fell back to AudioContext:',
+        htmlAudioErr instanceof Error ? htmlAudioErr.message : htmlAudioErr
+      );
+    }
+
+    // FALLBACK: Web Audio AudioBufferSourceNode if HTMLAudioElement playback is blocked or unsupported
+    const ctx = getOrCreateAudioContext();
+    if (ctx) {
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+
+      let decoded: AudioBuffer;
+      try {
+        decoded = await ctx.decodeAudioData(audioBuffer.slice(0));
+      } catch (decodeErr) {
+        // Manual RIFF/PCM fallback if browser decodeAudioData rejects raw 16-bit PCM WAV
+        const view = new DataView(audioBuffer);
+        const isRiff =
+          audioBuffer.byteLength > 44 &&
+          view.getUint8(0) === 0x52 &&
+          view.getUint8(1) === 0x49 &&
+          view.getUint8(2) === 0x46 &&
+          view.getUint8(3) === 0x46;
+        if (!isRiff) {
+          throw decodeErr;
+        }
+        const sampleRate = view.getUint32(24, true) || 24000;
+        const pcmBytes = new Int16Array(audioBuffer, 44);
+        decoded = ctx.createBuffer(1, pcmBytes.length, sampleRate);
+        const channel = decoded.getChannelData(0);
+        for (let i = 0; i < pcmBytes.length; i++) {
+          channel[i] = pcmBytes[i] / 32768;
+        }
+      }
+
+      if (currentSpeechSession !== sessionId) return;
+
+      const leadSamples = Math.round(decoded.sampleRate * 0.055);
+      const tailSamples = Math.round(decoded.sampleRate * 0.14);
+      const paddedBuffer = ctx.createBuffer(
+        decoded.numberOfChannels,
+        leadSamples + decoded.length + tailSamples,
+        decoded.sampleRate
+      );
+      for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+        paddedBuffer.getChannelData(ch).set(decoded.getChannelData(ch), leadSamples);
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = paddedBuffer;
+      source.playbackRate.value = playbackSpeed;
+      source.connect(ctx.destination);
+      activeBufferSource = source;
+
+      const expectedDurationMs = Math.max(
+        500,
+        (paddedBuffer.duration * 1000) / Math.max(0.5, source.playbackRate.value)
+      );
+      const startedAt = performance.now();
+
+      options.onStart?.();
+
+      if (options.onBoundary && karaokeText.length > 0) {
+        const tickBoundary = () => {
+          if (currentSpeechSession !== sessionId || activeBufferSource !== source) return;
+          const elapsed = performance.now() - startedAt;
+          const progress = Math.max(0, Math.min(1, elapsed / expectedDurationMs));
+          options.onBoundary?.(Math.floor(progress * karaokeText.length));
+          if (progress < 1) {
+            activeBoundaryRaf = window.requestAnimationFrame(tickBoundary);
+          }
+        };
+        activeBoundaryRaf = window.requestAnimationFrame(tickBoundary);
+      }
+
+      source.onended = () => {
+        if (currentSpeechSession !== sessionId) return;
+        finalize();
+      };
+
+      source.start(0);
+      safetyEndTimer = window.setTimeout(finalize, expectedDurationMs + 1500);
+      return;
+    }
+
+    throw new Error('Unable to play decoded audio buffer in browser.');
   };
 
   const splitArabicForPublicTts = (raw: string, maxLen = 165): string[] => {
@@ -2601,9 +2690,14 @@ export function speakArabic(
         const directUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(chunkText)}&tl=ar&client=tw-ob`;
         try {
           const audio = new Audio(directUrl);
+          const publicRate = Math.max(0.7, Math.min(1.35, effectiveRate));
           audio.setAttribute('referrerpolicy', 'no-referrer');
           audio.preload = 'auto';
-          audio.playbackRate = Math.max(0.62, Math.min(1.4, effectiveRate));
+          audio.defaultPlaybackRate = publicRate;
+          audio.playbackRate = publicRate;
+          audio.preservesPitch = true;
+          (audio as unknown as { mozPreservesPitch?: boolean }).mozPreservesPitch = true;
+          (audio as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
           activeAudioElement = audio;
 
           let settled = false;
@@ -2645,6 +2739,12 @@ export function speakArabic(
               failChunk('session cancelled');
               return;
             }
+            const publicRate = Math.max(0.7, Math.min(1.35, effectiveRate));
+            audio.defaultPlaybackRate = publicRate;
+            audio.playbackRate = publicRate;
+            audio.preservesPitch = true;
+            (audio as unknown as { mozPreservesPitch?: boolean }).mozPreservesPitch = true;
+            (audio as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
             started = true;
             clearTimer();
             if (isFirstChunk) {
@@ -2719,6 +2819,7 @@ export function speakArabic(
               q: cleanForUrl,
               mode,
               style: naturalStyleHint,
+              pace: ttsPaceTier,
             });
             const res = await fetch(`/api/tts?${params.toString()}`, {
               signal: genController.signal,

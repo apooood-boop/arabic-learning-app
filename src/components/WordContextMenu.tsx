@@ -261,6 +261,8 @@ export function WordContextMenu({
           );
       speakArabic(text, {
         rate: speechRate,
+        level: selection.lessonLevel,
+        naturalPace: selection.lessonLevel === 'advanced',
         mode: isPhraseSelection ? 'example' : 'word',
         vocalizedText,
         meaningHint: analysis?.englishMeaning,
@@ -292,6 +294,8 @@ export function WordContextMenu({
     } else {
       speakArabic(text, {
         rate: speechRate,
+        level: selection.lessonLevel,
+        naturalPace: selection.lessonLevel === 'advanced',
         mode: 'example',
         onLoading: () => {
           setSpeakingTarget(target);

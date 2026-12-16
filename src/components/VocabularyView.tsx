@@ -23,7 +23,6 @@ import {
   Loader2,
   Lock,
   Mic,
-  NotebookPen,
   Pencil,
   PlayCircle,
   Plus,
@@ -1019,8 +1018,11 @@ export function VocabularyView({
             card.partOfSpeech
           );
 
+    const cardLevel = card.level ?? selectedLevel;
     speakArabic(card.wordWithTashkeel, {
       rate: speechRate,
+      level: cardLevel,
+      naturalPace: cardLevel === 'advanced',
       mode: phraseMeta.isPhrase ? 'example' : 'word',
       vocalizedText,
       meaningHint: card.englishMeaning,
@@ -1047,8 +1049,11 @@ export function VocabularyView({
       setGridAudioState(null);
       return;
     }
+    const cardLevel = card.level ?? selectedLevel;
     speakArabic(arabicSentence, {
       rate: speechRate,
+      level: cardLevel,
+      naturalPace: cardLevel === 'advanced',
       mode: 'example',
       vocalizedText: arabicSentence,
       onLoading: () => setGridAudioState({ cardId: audioKey, phase: 'loading' }),
@@ -1111,27 +1116,6 @@ export function VocabularyView({
               >
                 <Plus className="h-4 w-4 text-[#1F2718]" aria-hidden="true" />
                 <span className="font-arabic-cairo">إضافة كلمة · New Card</span>
-              </button>
-            )}
-
-            {onOpenNotes && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenNotes({
-                    type: 'vocab',
-                    label: 'مفرداتي · My Vocabulary',
-                  })
-                }
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer touch-manipulation"
-              >
-                <NotebookPen className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
-                <span className="font-arabic-cairo">ملاحظاتي · Notes</span>
-                {notesCount > 0 && (
-                  <span className="font-mono text-[11px] font-bold text-[#FACC15] tabular-nums">
-                    ({notesCount})
-                  </span>
-                )}
               </button>
             )}
 
@@ -3427,6 +3411,7 @@ export function VocabularyView({
                     >
                       <Flashcard3D
                         card={activeFocusCard}
+                        selectedLevel={selectedLevel}
                         speechRate={speechRate}
                         onChangeSpeechRate={onChangeSpeechRate}
                         large
@@ -3514,6 +3499,7 @@ export function VocabularyView({
           {studyMode === 'srs' && (
             <PracticeMode
               cards={cards}
+              selectedLevel={selectedLevel}
               speechRate={speechRate}
               onChangeSpeechRate={onChangeSpeechRate}
               initialScope={srsScope}
@@ -3535,6 +3521,7 @@ export function VocabularyView({
           {studyMode === 'quiz' && (
             <QuizMode
               cards={cards}
+              selectedLevel={selectedLevel}
               speechRate={speechRate}
               onChangeSpeechRate={onChangeSpeechRate}
               initialTagFilter={selectedTagFilter}
@@ -3547,6 +3534,7 @@ export function VocabularyView({
           {studyMode === 'match' && (
             <SpeedMatchGame
               cards={cards}
+              selectedLevel={selectedLevel}
               speechRate={speechRate}
               onChangeSpeechRate={onChangeSpeechRate}
               onRecordMatchComplete={onRecordReview}
