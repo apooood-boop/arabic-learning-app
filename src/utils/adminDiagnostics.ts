@@ -140,8 +140,9 @@ function runGeminiAndKeyCheck(): {
   }
 }
 
-async function probeGeminiEndpointMetadata(): Promise<{
+async function probeGeminiEndpointMetadata(skipLivePing = false): Promise<{
   configured: boolean;
+  reachable: boolean;
   source: string;
   runtime?: string;
   summary: string;
@@ -154,15 +155,35 @@ async function probeGeminiEndpointMetadata(): Promise<{
   try {
     const serverStatus = await fetchServerGeminiStatus(controller.signal);
     if (!serverStatus.configured) {
-      const summary =
-        serverStatus.runtime === 'cloudflare-worker'
-          ? 'Missing GEMINI_API_KEY on Cloudflare Worker — add GEMINI_API_KEY under Workers & Pages > Settings > Variables & Secrets'
-          : `Server key missing (${serverStatus.source}) — set GEMINI_API_KEY in Settings > Secrets`;
+      if (serverStatus.reachable) {
+        const summary =
+          serverStatus.runtime === 'cloudflare-worker'
+            ? 'Missing GEMINI_API_KEY on Cloudflare Worker — add GEMINI_API_KEY under Workers & Pages > Settings > Variables & Secrets'
+            : `Server key missing (${serverStatus.source}) — set GEMINI_API_KEY in Settings > Secrets`;
+        return {
+          configured: false,
+          reachable: true,
+          source: serverStatus.source,
+          runtime: serverStatus.runtime,
+          summary,
+        };
+      }
       return {
         configured: false,
+        reachable: false,
+        source: serverStatus.source || 'Status check unreachable',
+        runtime: serverStatus.runtime,
+        summary: 'Unable to verify server Gemini key status (/api/gemini/status unavailable)',
+      };
+    }
+
+    if (skipLivePing) {
+      return {
+        configured: true,
+        reachable: true,
         source: serverStatus.source,
         runtime: serverStatus.runtime,
-        summary,
+        summary: `Server key active (${serverStatus.source}) — local cooldown active`,
       };
     }
 
@@ -170,6 +191,7 @@ async function probeGeminiEndpointMetadata(): Promise<{
     if (ping.ok) {
       return {
         configured: true,
+        reachable: true,
         source: ping.source || serverStatus.source,
         runtime: ping.runtime || serverStatus.runtime,
         summary: `Server AI reachable (HTTP ${ping.status} · ${ping.modelUsed || 'gemini-4-hydrogen'})`,
@@ -178,6 +200,7 @@ async function probeGeminiEndpointMetadata(): Promise<{
     if (ping.status === 429) {
       return {
         configured: true,
+        reachable: true,
         source: ping.source || serverStatus.source,
         runtime: ping.runtime || serverStatus.runtime,
         summary: 'Server AI rate-limited (HTTP 429)',
@@ -186,6 +209,7 @@ async function probeGeminiEndpointMetadata(): Promise<{
     if (ping.status === 401 || ping.status === 403) {
       return {
         configured: true,
+        reachable: true,
         source: ping.source || serverStatus.source,
         runtime: ping.runtime || serverStatus.runtime,
         summary: `Server AI auth rejected (HTTP ${ping.status})`,
@@ -193,6 +217,7 @@ async function probeGeminiEndpointMetadata(): Promise<{
     }
     return {
       configured: true,
+      reachable: true,
       source: ping.source || serverStatus.source,
       runtime: ping.runtime || serverStatus.runtime,
       summary: ping.message || `Server AI responded HTTP ${ping.status}`,
@@ -201,12 +226,14 @@ async function probeGeminiEndpointMetadata(): Promise<{
     if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
       return {
         configured: true,
+        reachable: false,
         source: 'Timeout',
         summary: 'Server AI connectivity probe timed out',
       };
     }
     return {
       configured: true,
+      reachable: false,
       source: 'Unavailable',
       summary: err instanceof Error ? `Network check: ${err.message}` : 'Network check failed',
     };
@@ -517,14 +544,18 @@ export async function runFullAdminReScan(
   const [geminiSettled, voicesSettled, cardsSettled, supabaseSettled] = await Promise.allSettled([
     (async () => {
       const base = runGeminiAndKeyCheck();
-      if (!base.error && !base.geminiText.cooldownActive && typeof window !== 'undefined') {
+      if (!base.error && typeof window !== 'undefined') {
         try {
-          const probe = await probeGeminiEndpointMetadata();
+          const probe = await probeGeminiEndpointMetadata(base.geminiText.cooldownActive);
           return {
             ...base,
             apiKeyConfigured: probe.configured,
             apiKeyFormat: (probe.configured ? 'Server-Side (GEMINI_API_KEY)' : 'Missing') as AdminHealthSnapshot['apiKeyFormat'],
-            apiKeyMasked: probe.configured ? probe.source : 'Missing GEMINI_API_KEY on server',
+            apiKeyMasked: probe.configured
+              ? probe.source
+              : probe.reachable
+                ? 'Missing GEMINI_API_KEY on server'
+                : probe.source,
             geminiKeySource: probe.source,
             serverRuntime: probe.runtime,
             geminiStatusSummary: probe.summary,
@@ -847,13 +878,16 @@ export async function pingGeminiApiStatus(
 
   try {
     const serverStatus = await fetchServerGeminiStatus(controller.signal);
-    if (!serverStatus.configured) {
+    if (serverStatus.reachable && !serverStatus.configured) {
       return {
         tool: 'gemini_ping',
         ok: false,
         durationMs: Math.round(performance.now() - started),
         summary: 'Server GEMINI_API_KEY is not configured',
-        details: 'Set GEMINI_API_KEY in Settings > Secrets so server-side AI features can respond.',
+        details:
+          serverStatus.runtime === 'cloudflare-worker'
+            ? 'Add GEMINI_API_KEY under Cloudflare Workers > Settings > Variables & Secrets.'
+            : 'Set GEMINI_API_KEY in Settings > Secrets so server-side AI features can respond.',
       };
     }
 
