@@ -87,23 +87,154 @@ const serverWordCache = new Map<string, WordAnalysis>();
 const serverLessonPhrasesCache = new Map<string, DetectedArabicPhrase[]>();
 const MAX_CACHE_ENTRIES = 500;
 
-function getConfiguredApiKeyWithSource(): { apiKey: string | null; source: string } {
-  const candidates: Array<{ raw: string | undefined; source: string }> = [
-    { raw: process.env.GEMINI_API_KEY, source: 'Server Environment (GEMINI_API_KEY)' },
-    {
-      raw: process.env.GOOGLE_GEMINI_API_KEY,
-      source: 'Server Environment (GOOGLE_GEMINI_API_KEY)',
-    },
-    { raw: process.env.GOOGLE_API_KEY, source: 'Server Environment (GOOGLE_API_KEY)' },
-    { raw: process.env.API_KEY, source: 'Server Environment (API_KEY)' },
-  ];
-  for (const candidate of candidates) {
-    const key = (candidate.raw || '').trim();
-    if (key && key !== 'MY_GEMINI_API_KEY') {
-      return { apiKey: key, source: candidate.source };
+const SERVER_PLACEHOLDER_KEYS = new Set([
+  'my_gemini_api_key',
+  'your_gemini_api_key',
+  'your_api_key',
+  'gemini_api_key',
+  'replace_me',
+  'undefined',
+  'null',
+]);
+
+function getTrimmedServerKey(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  if (!trimmed || SERVER_PLACEHOLDER_KEYS.has(trimmed.toLowerCase())) {
+    return '';
+  }
+  return trimmed;
+}
+
+const SERVER_KEY_CANDIDATE_NAMES = [
+  'GEMINI_API_KEY',
+  'GOOGLE_GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GENAI_API_KEY',
+  'GOOGLE_GENAI_API_KEY',
+  'GEMINI_KEY',
+  'API_KEY',
+  'VITE_GEMINI_API_KEY',
+] as const;
+
+const SERVER_FLEXIBLE_KEY_PATTERN =
+  /^(?:VITE_)?(?:GOOGLE_)?(?:GENAI|GEMINI)_?API_?KEY$|^GEMINI_?KEY$/i;
+
+function resolveServerKeyFromContainer(
+  container: Record<string, unknown> | undefined | null,
+  labelPrefix: string
+): { apiKey: string; source: string } | null {
+  if (!container || typeof container !== 'object') return null;
+
+  for (const name of SERVER_KEY_CANDIDATE_NAMES) {
+    try {
+      const key = getTrimmedServerKey(container[name]);
+      if (key) {
+        return { apiKey: key, source: `${labelPrefix} (${name})` };
+      }
+    } catch {
+      // Ignore inaccessible properties
     }
   }
-  return { apiKey: null, source: 'None' };
+
+  const discoveredKeys = new Set<string>();
+  try {
+    for (const k of Object.keys(container)) discoveredKeys.add(k);
+  } catch {
+    // Ignore
+  }
+  try {
+    for (const k of Object.getOwnPropertyNames(container)) discoveredKeys.add(k);
+  } catch {
+    // Ignore
+  }
+
+  for (const rawName of discoveredKeys) {
+    const cleanName = rawName.trim();
+    if (SERVER_FLEXIBLE_KEY_PATTERN.test(cleanName)) {
+      try {
+        const key = getTrimmedServerKey(container[rawName]);
+        if (key) {
+          return { apiKey: key, source: `${labelPrefix} (${cleanName})` };
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  return null;
+}
+
+function getConfiguredApiKeyWithSource(): {
+  apiKey: string | null;
+  source: string;
+  checkedSources: string[];
+} {
+  const checkedSources = [
+    'process.env.GEMINI_API_KEY',
+    'process.env.GOOGLE_GEMINI_API_KEY',
+    'process.env.GOOGLE_API_KEY',
+    'process.env.GENAI_API_KEY',
+    'process.env.GOOGLE_GENAI_API_KEY',
+    'process.env.GEMINI_KEY',
+    'process.env.API_KEY',
+    'process.env.VITE_GEMINI_API_KEY',
+    'globalThis.__env__',
+  ];
+
+  const fromProcEnv = resolveServerKeyFromContainer(
+    process.env as Record<string, unknown>,
+    'Server Environment'
+  );
+  if (fromProcEnv) {
+    return { ...fromProcEnv, checkedSources };
+  }
+
+  const g = globalThis as {
+    __env__?: Record<string, unknown>;
+    env?: Record<string, unknown>;
+    GEMINI_API_KEY?: unknown;
+    GOOGLE_GEMINI_API_KEY?: unknown;
+    GOOGLE_API_KEY?: unknown;
+  };
+
+  const fromGlobalDunderEnv = resolveServerKeyFromContainer(
+    g?.__env__,
+    'Global Runtime (__env__)'
+  );
+  if (fromGlobalDunderEnv) {
+    return { ...fromGlobalDunderEnv, checkedSources };
+  }
+
+  const fromGlobalEnv = resolveServerKeyFromContainer(g?.env, 'Global Runtime (env)');
+  if (fromGlobalEnv) {
+    return { ...fromGlobalEnv, checkedSources };
+  }
+
+  for (const [name, rawVal] of [
+    ['GEMINI_API_KEY', g?.GEMINI_API_KEY],
+    ['GOOGLE_GEMINI_API_KEY', g?.GOOGLE_GEMINI_API_KEY],
+    ['GOOGLE_API_KEY', g?.GOOGLE_API_KEY],
+  ] as const) {
+    const key = getTrimmedServerKey(rawVal);
+    if (key) {
+      return {
+        apiKey: key,
+        source: `Global Runtime (${name})`,
+        checkedSources,
+      };
+    }
+  }
+
+  return { apiKey: null, source: 'None', checkedSources };
 }
 
 function getConfiguredApiKey(): string | null {
@@ -2921,12 +3052,20 @@ function getTodayUtcOrLocalDateKey(): string {
 }
 
 const handleGeminiStatusRequest = (_req: express.Request, res: express.Response) => {
-  const { apiKey, source } = getConfiguredApiKeyWithSource();
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  const { apiKey, source, checkedSources } = getConfiguredApiKeyWithSource();
+  const configured = Boolean(apiKey);
   return res.json({
     ok: true,
-    configured: Boolean(apiKey),
-    source: apiKey ? source : 'None',
+    configured,
+    status: configured ? 'configured' : 'missing',
+    source: configured ? source : 'None',
     runtime: 'node-express',
+    checkedSources,
+    message: configured
+      ? `Gemini API key resolved via ${source}.`
+      : 'Gemini API key is not configured in server environment.',
   });
 };
 
@@ -4369,14 +4508,18 @@ Requirements:
 });
 
 const handleGeminiPingRequest = async (_req: express.Request, res: express.Response) => {
-  const { apiKey, source: keySource } = getConfiguredApiKeyWithSource();
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  const { apiKey, source: keySource, checkedSources } = getConfiguredApiKeyWithSource();
   if (!apiKey) {
     return res.json({
       ok: false,
       configured: false,
+      keyStatus: 'missing',
       status: 500,
       source: 'None',
       runtime: 'node-express',
+      checkedSources,
       message: 'Server GEMINI_API_KEY is not configured.',
     });
   }

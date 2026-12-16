@@ -56,12 +56,19 @@ interface WorkerAssetsBinding {
 
 interface WorkerSecretBinding {
   get?(): Promise<string>;
+  value?: string;
+  secret?: string;
+  apiKey?: string;
+  key?: string;
 }
 
 interface WorkerEnv {
   GEMINI_API_KEY?: string | WorkerSecretBinding;
   GOOGLE_GEMINI_API_KEY?: string | WorkerSecretBinding;
   GOOGLE_API_KEY?: string | WorkerSecretBinding;
+  GENAI_API_KEY?: string | WorkerSecretBinding;
+  GOOGLE_GENAI_API_KEY?: string | WorkerSecretBinding;
+  GEMINI_KEY?: string | WorkerSecretBinding;
   API_KEY?: string | WorkerSecretBinding;
   VITE_GEMINI_API_KEY?: string | WorkerSecretBinding;
   SUPABASE_URL?: string;
@@ -69,6 +76,7 @@ interface WorkerEnv {
   SUPABASE_SERVICE_ROLE_KEY?: string;
   VITE_SUPABASE_ANON_KEY?: string;
   ASSETS?: WorkerAssetsBinding;
+  [key: string]: unknown;
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -107,62 +115,205 @@ function methodNotAllowedResponse(method: string, allowed: string[]): Response {
   );
 }
 
+const PLACEHOLDER_API_KEYS = new Set([
+  'my_gemini_api_key',
+  'your_gemini_api_key',
+  'your_api_key',
+  'gemini_api_key',
+  'replace_me',
+  'undefined',
+  'null',
+]);
+
 function getTrimmedKey(raw?: unknown): string {
   if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  return trimmed && trimmed !== 'MY_GEMINI_API_KEY' ? trimmed : '';
+  let trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  if (!trimmed || PLACEHOLDER_API_KEYS.has(trimmed.toLowerCase())) {
+    return '';
+  }
+  return trimmed;
 }
 
 async function readBindingOrStringKey(raw?: unknown): Promise<string> {
   const direct = getTrimmedKey(raw);
   if (direct) return direct;
-  if (raw && typeof raw === 'object' && typeof (raw as WorkerSecretBinding).get === 'function') {
-    try {
-      const val = await (raw as WorkerSecretBinding).get!();
-      return getTrimmedKey(val);
-    } catch {
-      return '';
+  if (raw && typeof raw === 'object') {
+    const maybePromise = raw as PromiseLike<unknown>;
+    if (typeof maybePromise.then === 'function') {
+      try {
+        const awaited = await maybePromise;
+        const awaitedKey = getTrimmedKey(awaited);
+        if (awaitedKey) return awaitedKey;
+      } catch {
+        // Ignore rejected binding promise
+      }
+    }
+    const obj = raw as WorkerSecretBinding;
+    for (const prop of [obj.value, obj.secret, obj.apiKey, obj.key]) {
+      const candidate = getTrimmedKey(prop);
+      if (candidate) return candidate;
+    }
+    if (typeof obj.get === 'function') {
+      try {
+        const val = await obj.get();
+        return getTrimmedKey(val);
+      } catch {
+        return '';
+      }
     }
   }
   return '';
 }
 
-async function resolveWorkerGeminiKey(
-  env: WorkerEnv
-): Promise<{ apiKey: string; source: string }> {
-  const envCandidates: Array<{ val: unknown; source: string }> = [
-    { val: env?.GEMINI_API_KEY, source: 'Worker Env (GEMINI_API_KEY)' },
-    { val: env?.GOOGLE_GEMINI_API_KEY, source: 'Worker Env (GOOGLE_GEMINI_API_KEY)' },
-    { val: env?.GOOGLE_API_KEY, source: 'Worker Env (GOOGLE_API_KEY)' },
-    { val: env?.API_KEY, source: 'Worker Env (API_KEY)' },
-    { val: env?.VITE_GEMINI_API_KEY, source: 'Worker Env (VITE_GEMINI_API_KEY)' },
-  ];
+const WORKER_KEY_CANDIDATE_NAMES = [
+  'GEMINI_API_KEY',
+  'GOOGLE_GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GENAI_API_KEY',
+  'GOOGLE_GENAI_API_KEY',
+  'GEMINI_KEY',
+  'API_KEY',
+  'VITE_GEMINI_API_KEY',
+] as const;
 
-  for (const candidate of envCandidates) {
-    const resolved = await readBindingOrStringKey(candidate.val);
-    if (resolved) {
-      return { apiKey: resolved, source: candidate.source };
+const FLEXIBLE_GEMINI_KEY_PATTERN =
+  /^(?:VITE_)?(?:GOOGLE_)?(?:GENAI|GEMINI)_?API_?KEY$|^GEMINI_?KEY$/i;
+
+async function resolveFromObjectContainer(
+  container: Record<string, unknown> | undefined | null,
+  labelPrefix: string
+): Promise<{ apiKey: string; source: string } | null> {
+  if (!container || typeof container !== 'object') return null;
+
+  for (const name of WORKER_KEY_CANDIDATE_NAMES) {
+    try {
+      const resolved = await readBindingOrStringKey(container[name]);
+      if (resolved) {
+        return { apiKey: resolved, source: `${labelPrefix} (${name})` };
+      }
+    } catch {
+      // Ignore inaccessible host binding properties
     }
   }
 
-  const procEnv = (
-    globalThis as { process?: { env?: Record<string, string | undefined> } }
-  )?.process?.env;
-  if (procEnv) {
-    const procCandidates: Array<{ val: string | undefined; source: string }> = [
-      { val: procEnv.GEMINI_API_KEY, source: 'Runtime process.env (GEMINI_API_KEY)' },
-      { val: procEnv.GOOGLE_GEMINI_API_KEY, source: 'Runtime process.env (GOOGLE_GEMINI_API_KEY)' },
-      { val: procEnv.GOOGLE_API_KEY, source: 'Runtime process.env (GOOGLE_API_KEY)' },
-    ];
-    for (const candidate of procCandidates) {
-      const resolved = getTrimmedKey(candidate.val);
-      if (resolved) {
-        return { apiKey: resolved, source: candidate.source };
+  const discoveredKeys = new Set<string>();
+  try {
+    for (const k of Object.keys(container)) discoveredKeys.add(k);
+  } catch {
+    // Ignore
+  }
+  try {
+    for (const k of Object.getOwnPropertyNames(container)) discoveredKeys.add(k);
+  } catch {
+    // Ignore
+  }
+  try {
+    for (const k in container) discoveredKeys.add(k);
+  } catch {
+    // Ignore
+  }
+
+  for (const rawKeyName of discoveredKeys) {
+    const cleanKeyName = rawKeyName.trim();
+    if (FLEXIBLE_GEMINI_KEY_PATTERN.test(cleanKeyName)) {
+      try {
+        const resolved = await readBindingOrStringKey(container[rawKeyName]);
+        if (resolved) {
+          return { apiKey: resolved, source: `${labelPrefix} (${cleanKeyName})` };
+        }
+      } catch {
+        // Ignore
       }
     }
   }
 
-  return { apiKey: '', source: 'None' };
+  return null;
+}
+
+async function resolveWorkerGeminiKey(
+  env?: WorkerEnv | null
+): Promise<{ apiKey: string; source: string; checkedSources: string[] }> {
+  const checkedSources = [
+    'env.GEMINI_API_KEY',
+    'env.GOOGLE_GEMINI_API_KEY',
+    'env.GOOGLE_API_KEY',
+    'env.GENAI_API_KEY',
+    'env.GOOGLE_GENAI_API_KEY',
+    'env.GEMINI_KEY',
+    'env.API_KEY',
+    'env.VITE_GEMINI_API_KEY',
+    'process.env.GEMINI_API_KEY',
+    'globalThis.__env__',
+  ];
+
+  // Direct fast-path on Cloudflare Worker env bindings/secrets
+  const directEnvKey = await readBindingOrStringKey(env?.GEMINI_API_KEY);
+  if (directEnvKey) {
+    return {
+      apiKey: directEnvKey,
+      source: 'Worker Env (GEMINI_API_KEY)',
+      checkedSources,
+    };
+  }
+
+  const fromEnv = await resolveFromObjectContainer(
+    env as Record<string, unknown> | undefined | null,
+    'Worker Env'
+  );
+  if (fromEnv) {
+    return { ...fromEnv, checkedSources };
+  }
+
+  const g = globalThis as {
+    process?: { env?: Record<string, unknown> };
+    __env__?: Record<string, unknown>;
+    env?: Record<string, unknown>;
+    GEMINI_API_KEY?: unknown;
+    GOOGLE_GEMINI_API_KEY?: unknown;
+    GOOGLE_API_KEY?: unknown;
+  };
+
+  const fromProcEnv = await resolveFromObjectContainer(g?.process?.env, 'Runtime process.env');
+  if (fromProcEnv) {
+    return { ...fromProcEnv, checkedSources };
+  }
+
+  const fromGlobalDunderEnv = await resolveFromObjectContainer(
+    g?.__env__,
+    'Global Runtime (__env__)'
+  );
+  if (fromGlobalDunderEnv) {
+    return { ...fromGlobalDunderEnv, checkedSources };
+  }
+
+  const fromGlobalEnv = await resolveFromObjectContainer(g?.env, 'Global Runtime (env)');
+  if (fromGlobalEnv) {
+    return { ...fromGlobalEnv, checkedSources };
+  }
+
+  for (const [keyName, rawVal] of [
+    ['GEMINI_API_KEY', g?.GEMINI_API_KEY],
+    ['GOOGLE_GEMINI_API_KEY', g?.GOOGLE_GEMINI_API_KEY],
+    ['GOOGLE_API_KEY', g?.GOOGLE_API_KEY],
+  ] as const) {
+    const resolved = await readBindingOrStringKey(rawVal);
+    if (resolved) {
+      return {
+        apiKey: resolved,
+        source: `Global Runtime (${keyName})`,
+        checkedSources,
+      };
+    }
+  }
+
+  return { apiKey: '', source: 'None', checkedSources };
 }
 
 function waitMs(ms: number): Promise<void> {
@@ -1118,17 +1269,27 @@ Return strict JSON with keys:
 }
 
 async function handleWorkerGeminiPing(env: WorkerEnv): Promise<Response> {
-  const { apiKey, source: keySource } = await resolveWorkerGeminiKey(env);
+  const noCacheHeaders = {
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    Pragma: 'no-cache',
+  };
+  const { apiKey, source: keySource, checkedSources } = await resolveWorkerGeminiKey(env);
   if (!apiKey) {
-    return jsonResponse({
-      ok: false,
-      configured: false,
-      status: 500,
-      source: 'None',
-      runtime: 'cloudflare-worker',
-      message:
-        'Worker GEMINI_API_KEY is not configured. Add it in Cloudflare Workers > Settings > Variables and Secrets.',
-    });
+    return jsonResponse(
+      {
+        ok: false,
+        configured: false,
+        keyStatus: 'missing',
+        status: 500,
+        source: 'None',
+        runtime: 'cloudflare-worker',
+        checkedSources,
+        message:
+          'Worker GEMINI_API_KEY is not configured. Add it in Cloudflare Workers > Settings > Variables and Secrets.',
+      },
+      200,
+      noCacheHeaders
+    );
   }
 
   const headers = buildGeminiAuthHeaders(apiKey);
@@ -1160,30 +1321,38 @@ async function handleWorkerGeminiPing(env: WorkerEnv): Promise<Response> {
       );
       const rawText = await upstream.text().catch(() => '');
       if (upstream.ok) {
-        return jsonResponse({
-          ok: true,
-          configured: true,
-          status: 200,
-          modelUsed: modelName,
-          source: keySource,
-          runtime: 'cloudflare-worker',
-          message: 'Server AI connectivity verified.',
-        });
+        return jsonResponse(
+          {
+            ok: true,
+            configured: true,
+            status: 200,
+            modelUsed: modelName,
+            source: keySource,
+            runtime: 'cloudflare-worker',
+            message: 'Server AI connectivity verified.',
+          },
+          200,
+          noCacheHeaders
+        );
       }
       lastStatus = upstream.status;
       lastMessage = rawText || `HTTP ${upstream.status}`;
       if (upstream.status === 404 || upstream.status === 503) {
         continue;
       }
-      return jsonResponse({
-        ok: false,
-        configured: true,
-        status: upstream.status,
-        modelUsed: modelName,
-        source: keySource,
-        runtime: 'cloudflare-worker',
-        message: lastMessage.slice(0, 300),
-      });
+      return jsonResponse(
+        {
+          ok: false,
+          configured: true,
+          status: upstream.status,
+          modelUsed: modelName,
+          source: keySource,
+          runtime: 'cloudflare-worker',
+          message: lastMessage.slice(0, 300),
+        },
+        200,
+        noCacheHeaders
+      );
     } catch (err) {
       lastMessage = err instanceof Error ? err.message : String(err);
     } finally {
@@ -1191,14 +1360,18 @@ async function handleWorkerGeminiPing(env: WorkerEnv): Promise<Response> {
     }
   }
 
-  return jsonResponse({
-    ok: false,
-    configured: true,
-    status: lastStatus,
-    source: keySource,
-    runtime: 'cloudflare-worker',
-    message: lastMessage.slice(0, 300),
-  });
+  return jsonResponse(
+    {
+      ok: false,
+      configured: true,
+      status: lastStatus,
+      source: keySource,
+      runtime: 'cloudflare-worker',
+      message: lastMessage.slice(0, 300),
+    },
+    200,
+    noCacheHeaders
+  );
 }
 
 async function generateDailyCurriculumDraftsOnWorker(params: {
@@ -1437,13 +1610,26 @@ export default {
       if (request.method !== 'GET' && request.method !== 'POST') {
         return methodNotAllowedResponse(request.method, ['GET', 'POST']);
       }
-      const { apiKey, source } = await resolveWorkerGeminiKey(env);
-      return jsonResponse({
-        ok: true,
-        configured: Boolean(apiKey),
-        source: apiKey ? source : 'None',
-        runtime: 'cloudflare-worker',
-      });
+      const { apiKey, source, checkedSources } = await resolveWorkerGeminiKey(env);
+      const configured = Boolean(apiKey);
+      return jsonResponse(
+        {
+          ok: true,
+          configured,
+          status: configured ? 'configured' : 'missing',
+          source: configured ? source : 'None',
+          runtime: 'cloudflare-worker',
+          checkedSources,
+          message: configured
+            ? `Gemini API key resolved via ${source}.`
+            : 'Gemini API key is not configured in Worker env or runtime environment.',
+        },
+        200,
+        {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          Pragma: 'no-cache',
+        }
+      );
     }
 
     if (pathname === '/api/gemini/ping') {
