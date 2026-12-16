@@ -70,6 +70,7 @@ import {
   TextToken,
   tokenizeArabicParagraph,
   unlockArabicAudioContext,
+  updateActiveArabicPlaybackRate,
 } from '../utils/arabic';
 import { extractLessonPhrasesClient, generateLessonQuizClient } from '../utils/geminiClient';
 import { ActiveWordSelection } from './WordContextMenu';
@@ -1602,6 +1603,7 @@ export function LessonReader({
   };
 
   const handleChangeSpeed = (nextRate: SpeechSpeedValue) => {
+    updateActiveArabicPlaybackRate(nextRate);
     try {
       window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(nextRate));
       window.localStorage.setItem(SPEECH_RATE_MANUAL_STORAGE_KEY, 'true');

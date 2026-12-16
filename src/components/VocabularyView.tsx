@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bell,
@@ -2171,16 +2172,36 @@ export function VocabularyView({
                     )}
 
                     {repairSummary && !repairingTranslations && (
-                      <div className="rounded-xl border border-[#CDE0C4] bg-[#EEF2E9]/70 px-3 py-2.5 text-xs text-[#1F2718] space-y-1.5">
+                      <div
+                        className={`rounded-xl border px-3 py-2.5 text-xs space-y-1.5 ${
+                          repairSummary.retryItems.length > 0 && repairSummary.fixedCount === 0
+                            ? 'border-rose-300 bg-rose-50/90 text-rose-950'
+                            : repairSummary.retryItems.length > 0
+                              ? 'border-amber-300 bg-amber-50/90 text-[#4A3405]'
+                              : 'border-[#CDE0C4] bg-[#EEF2E9]/70 text-[#1F2718]'
+                        }`}
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-[#2D3B22] flex items-center gap-1.5">
-                            <CheckCircle2 className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
+                          <span
+                            className={`font-bold flex items-center gap-1.5 ${
+                              repairSummary.retryItems.length > 0 && repairSummary.fixedCount === 0
+                                ? 'text-rose-800'
+                                : repairSummary.retryItems.length > 0
+                                  ? 'text-[#7A560B]'
+                                  : 'text-[#2D3B22]'
+                            }`}
+                          >
+                            {repairSummary.retryItems.length > 0 ? (
+                              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <CheckCircle2 className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
+                            )}
                             <span>
                               {repairSummary.affectedCount === 0
                                 ? `تم فحص ${repairSummary.scannedCount} كرت — جميع الترجمات والأمثلة والجذور وأنواع الكلمات مكتملة!`
                                 : `تم إصلاح ${repairSummary.fixedCount} كرت${
                                     repairSummary.retryCount > 0
-                                      ? ` · ${repairSummary.retryCount} بانتظار إعادة المحاولة`
+                                      ? ` · تعذّر إكمال ${repairSummary.retryCount} كرت (بانتظار إعادة المحاولة)`
                                       : ''
                                   }`}
                             </span>
@@ -2207,19 +2228,29 @@ export function VocabularyView({
                         )}
 
                         {repairSummary.retryItems.length > 0 && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#CDE0C4] pt-1.5 text-[11px] text-[#7A560B]">
-                            <span>
-                              تحتاج إعادة محاولة:{' '}
-                              {repairSummary.retryItems.map((item) => item.word).join('، ')}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={handleRepairMissingTranslations}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#2D3B22] px-2.5 py-1 font-bold text-white hover:bg-[#3B4D2B] cursor-pointer"
-                            >
-                              <RefreshCw className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
-                              <span>إعادة المحاولة · Retry</span>
-                            </button>
+                          <div className="space-y-1.5 border-t border-amber-200/80 pt-1.5 text-[11px]">
+                            {(repairSummary.geminiFailureReason ||
+                              repairSummary.retryItems[0]?.reason) && (
+                              <p className="font-medium text-rose-800">
+                                سبب التعذّر · Reason:{' '}
+                                {repairSummary.geminiFailureReason ||
+                                  repairSummary.retryItems[0]?.reason}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[#7A560B]">
+                              <span>
+                                تحتاج إعادة محاولة:{' '}
+                                {repairSummary.retryItems.map((item) => item.word).join('، ')}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleRepairMissingTranslations}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#2D3B22] px-2.5 py-1 font-bold text-white hover:bg-[#3B4D2B] cursor-pointer"
+                              >
+                                <RefreshCw className="h-3 w-3 text-[#FACC15]" aria-hidden="true" />
+                                <span>إعادة المحاولة · Retry</span>
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
