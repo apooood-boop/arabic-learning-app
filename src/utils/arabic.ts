@@ -1451,8 +1451,8 @@ const inFlightTtsRequests = new Map<
   Promise<{ buffer: ArrayBuffer; contentType: string } | null>
 >();
 const MAX_CLIENT_TTS_CACHE = 200;
-const PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v3';
-const LEGACY_PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v2';
+const PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v4';
+const LEGACY_PERSISTENT_TTS_CACHE_KEY = 'qalam_tts_audio_cache_v3';
 const MAX_PERSISTENT_TTS_ENTRIES = 40;
 const MAX_PERSISTENT_CLIP_B64_CHARS = 420_000;
 const CLIENT_GEMINI_COOLDOWN_KEY = 'qalam_gemini_tts_cooldown_until';
@@ -2189,7 +2189,10 @@ export function speakArabic(
   let ttsText = '';
   let karaokeText = '';
   if (mode === 'word') {
-    ttsText = stripFinalIrabForSpeech(sourceText, {
+    const vocalizedOrSmart = hasAnyTashkeel(sourceText)
+      ? sourceText
+      : applySmartPartialTashkeel(sourceText);
+    ttsText = stripFinalIrabForSpeech(vocalizedOrSmart, {
       wordType: options.wordType,
       partOfSpeech: options.partOfSpeech,
     });
@@ -2212,12 +2215,12 @@ export function speakArabic(
     ttsText.slice(0, 900)
   );
 
-  // Always synthesize enhanced AI audio with natural human pacing & accurate harakat;
+  // Always synthesize enhanced AI audio with deliberate, crystal-clear pacing & accurate harakat;
   // apply user playback speed cleanly via Web Audio playbackRate without artificial double-slowdown.
   const naturalStyleHint =
     mode === 'word'
-      ? 'Natural, warm, crystal-clear native Modern Standard Arabic pronunciation at normal tempo, articulating every harakah accurately in pausal form without trailing case-ending vowels'
-      : 'Natural, fluent, warm native Modern Standard Arabic reading at normal conversational tempo, articulating harakat accurately without artificial pauses';
+      ? 'Deliberate, unhurried, crystal-clear Modern Standard Arabic textbook pronunciation. Articulate every letter cleanly from start to finish with zero clipping, honoring every Fatha, Kasra, Damma, Shaddah, and Sukun, and ending cleanly on the final consonant without adding trailing case vowels.'
+      : 'Clear, warm, unhurried Modern Standard Arabic reading at a steady natural learner pace. Articulate every letter and visible diacritic accurately without rushing or dropping word endings.';
 
   const effectiveRate = Math.max(
     0.7,
@@ -2451,15 +2454,28 @@ export function speakArabic(
 
         if (currentSpeechSession !== sessionId) return;
 
+        // Add subtle lead-in & tail silence padding so audio hardware/Bluetooth wake-up
+        // never clips the opening Arabic letter or truncates final consonant release.
+        const leadSamples = Math.round(decoded.sampleRate * 0.055);
+        const tailSamples = Math.round(decoded.sampleRate * 0.14);
+        const paddedBuffer = ctx.createBuffer(
+          decoded.numberOfChannels,
+          leadSamples + decoded.length + tailSamples,
+          decoded.sampleRate
+        );
+        for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+          paddedBuffer.getChannelData(ch).set(decoded.getChannelData(ch), leadSamples);
+        }
+
         const source = ctx.createBufferSource();
-        source.buffer = decoded;
+        source.buffer = paddedBuffer;
         source.playbackRate.value = Math.max(0.62, Math.min(1.4, effectiveRate));
         source.connect(ctx.destination);
         activeBufferSource = source;
 
         const expectedDurationMs = Math.max(
-          450,
-          (decoded.duration * 1000) / Math.max(0.5, source.playbackRate.value)
+          500,
+          (paddedBuffer.duration * 1000) / Math.max(0.5, source.playbackRate.value)
         );
         const startedAt = performance.now();
 

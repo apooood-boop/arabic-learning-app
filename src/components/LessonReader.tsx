@@ -77,6 +77,7 @@ import {
 } from './SpeechSpeedControl';
 import { YouTubePlayer, VideoTimeSyncInfo } from './YouTubePlayer';
 import { normalizeReadingTheme } from '../utils/readerTheme';
+import { playCorrectSfx, playWrongSfx } from '../utils/uiSounds';
 
 interface LessonReaderProps {
   lesson: Lesson;
@@ -1714,6 +1715,16 @@ export function LessonReader({
   };
 
   const handleSelectQuizAnswer = (questionId: string, optionIdx: number) => {
+    const alreadyAnswered = selectedAnswers[questionId] !== undefined;
+    const targetQ = quizQuestions?.find((q) => q.id === questionId);
+    if (!alreadyAnswered && targetQ) {
+      if (optionIdx === targetQ.correctIndex) {
+        playCorrectSfx();
+      } else {
+        playWrongSfx();
+      }
+    }
+
     const updatedAnswers = { ...selectedAnswers, [questionId]: optionIdx };
     setSelectedAnswers(updatedAnswers);
 

@@ -6,6 +6,7 @@ import {
   ClipboardCopy,
   Database,
   FileCode,
+  KeyRound,
   Languages,
   Loader2,
   RefreshCw,
@@ -312,6 +313,12 @@ export function AdminDiagnosticsTab({
     showHealthGrid &&
     (externalSectionFilter !== 'alerts' || hasCardsIssue) &&
     matchesDiagQuery('cards cache scan placeholders vocab الكروت البطاقات الكاش');
+  const showApiKeyCheckBanner =
+    (externalSectionFilter === 'all' ||
+      externalSectionFilter === 'health' ||
+      externalSectionFilter === 'testers' ||
+      (externalSectionFilter === 'alerts' && hasGeminiIssue)) &&
+    matchesDiagQuery('api key gemini status check worker secret صوت مفتاح الذكاء الاصطناعي');
   const showRepairSection =
     (externalSectionFilter === 'all' ||
       externalSectionFilter === 'repair' ||
@@ -322,6 +329,7 @@ export function AdminDiagnosticsTab({
     matchesDiagQuery('live tool testers ping db ai dict audio cache sql اختبار الأدوات الصوت الترجمة سوبابيز');
 
   const noDiagMatches =
+    !showApiKeyCheckBanner &&
     !showGeminiCard &&
     !showSupabaseCard &&
     !showAudioCard &&
@@ -406,6 +414,126 @@ export function AdminDiagnosticsTab({
         {noDiagMatches && (
           <div className="rounded-2xl border border-dashed border-[#DCE5D3] bg-white p-8 text-center text-xs text-[#4A5543]">
             لا توجد بطاقات فحص أو أدوات مطابقة لعوامل البحث الحالية · No matching diagnostic checks found.
+          </div>
+        )}
+
+        {/* Dedicated Read-Only API Key & Neural Voice Check Item */}
+        {showApiKeyCheckBanner && (
+          <div className="rounded-2xl border border-[#3B4D2B]/35 bg-white p-4 space-y-3 shadow-2xs">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0 flex-1">
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                    health.apiKeyConfigured
+                      ? 'border-[#3B4D2B]/30 bg-[#EEF2E9] text-[#2D3B22]'
+                      : 'border-rose-200 bg-rose-50 text-rose-700'
+                  }`}
+                >
+                  <KeyRound className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-xs sm:text-sm font-bold text-[#1F2718]">
+                      فحص مفتاح Gemini API وحالة النطق · API Key &amp; Voice Check
+                    </h4>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        isScanning
+                          ? 'bg-[#EEF2E9] text-[#4A5543]'
+                          : !health.apiKeyConfigured
+                            ? 'bg-rose-100 text-rose-800'
+                            : health.geminiText.cooldownActive
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-[#EEF2E9] text-[#2D3B22]'
+                      }`}
+                    >
+                      {isScanning
+                        ? 'جاري الفحص... · Checking'
+                        : !health.apiKeyConfigured
+                          ? 'غير مضبوط · Missing Key'
+                          : health.geminiText.cooldownActive
+                            ? `تهدئة مؤقتة (${health.geminiText.cooldownRemainingSec}s)`
+                            : 'مفتاح API متصل · Active'}
+                    </span>
+                    {health.serverRuntime && (
+                      <span className="rounded-md border border-[#DCE5D3] bg-[#FAFBF8] px-2 py-0.5 font-mono text-[10px] text-[#4A5543]">
+                        {health.serverRuntime === 'cloudflare-worker'
+                          ? 'Cloudflare Worker'
+                          : 'Node Express'}
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="font-mono text-[11px] text-[#1F2718] break-all">
+                    {health.apiKeyMasked}
+                  </p>
+                  <p className="text-[11px] text-[#4A5543] leading-relaxed">
+                    {health.geminiStatusSummary}
+                  </p>
+                  <p className="text-[11px] text-[#4A5543]">
+                    <span className="font-semibold text-[#2D3B22]">محرك الصوت · TTS Engine:</span>{' '}
+                    {health.audio.lastTtsPlaybackSource === 'gemini-wav' ||
+                    health.audio.lastTtsPlaybackSource === 'cache-wav'
+                      ? `Gemini Neural WAV (${health.audio.lastTtsModel || 'gemini-3.8-flash-lite-tts'})`
+                      : health.audio.lastTtsPlaybackSource
+                        ? `Fallback (${health.audio.lastTtsPlaybackSource}${
+                            health.audio.lastTtsFallbackReason
+                              ? ` · ${health.audio.lastTtsFallbackReason}`
+                              : ''
+                          })`
+                        : health.apiKeyConfigured
+                          ? 'Gemini 3.8 Neural TTS Ready (v1beta interactions)'
+                          : 'Fallback Robotic Voice (بانتظار ضبط GEMINI_API_KEY على الخادم)'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isScanning || runningTest !== null}
+                  onClick={async () => {
+                    await onFullReScan();
+                    await handleRunGeminiPing();
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[#2D3B22] px-3 py-1.5 text-[11px] font-bold text-[#FEF08A] hover:bg-[#3B4D2B] disabled:opacity-60 cursor-pointer whitespace-nowrap touch-manipulation"
+                >
+                  {isScanning || runningTest === 'gemini_ping' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FACC15]" aria-hidden="true" />
+                  ) : (
+                    <KeyRound className="h-3.5 w-3.5 text-[#FACC15]" aria-hidden="true" />
+                  )}
+                  <span>فحص مفتاح API · Check Key</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={runningTest !== null}
+                  onClick={handleRunAudioTest}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-3 py-1.5 text-[11px] font-semibold text-[#2D3B22] hover:bg-[#EEF2E9] disabled:opacity-60 cursor-pointer whitespace-nowrap touch-manipulation"
+                >
+                  {runningTest === 'audio' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                  )}
+                  <span>اختبار الصوت · Test Voice</span>
+                </button>
+              </div>
+            </div>
+
+            {!health.apiKeyConfigured && (
+              <div className="rounded-xl border border-amber-300 bg-[#FEF7E6] px-3 py-2 text-[11px] text-[#7C4A03] space-y-1">
+                <p className="font-bold">
+                  لماذا يظهر الصوت البديل أو رسالة Missing GEMINI_API_KEY؟
+                </p>
+                <p>
+                  {health.serverRuntime === 'cloudflare-worker'
+                    ? 'على Cloudflare Workers لا تُقرأ الأسرار من GitHub تلقائياً؛ يجب إضافة المتغير GEMINI_API_KEY في لوحة Cloudflare: Workers & Pages → Settings → Variables & Secrets (أو عبر الأمر wrangler secret put GEMINI_API_KEY).'
+                    : 'تأكد من ضبط المتغير السري GEMINI_API_KEY في إعدادات الأسرار على الخادم (Settings > Secrets) ثم أعد فحص المفتاح.'}
+                </p>
+              </div>
+            )}
           </div>
         )}
 

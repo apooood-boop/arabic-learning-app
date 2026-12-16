@@ -26,6 +26,13 @@ export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
     tier: 'crest',
   },
   {
+    target: 21,
+    rewardEn: '21-Day Mastery',
+    rewardAr: 'درع الواحد والعشرين',
+    descriptionEn: 'Cemented a 21-day consecutive Arabic learning rhythm.',
+    tier: 'crest',
+  },
+  {
     target: 30,
     rewardEn: 'Bronze Badge',
     rewardAr: 'الوسام البرونزي',
@@ -37,6 +44,13 @@ export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
     rewardEn: 'Silver Badge',
     rewardAr: 'الوسام الفضي',
     descriptionEn: 'Sustained 60 straight days of reading, listening, and review.',
+    tier: 'silver',
+  },
+  {
+    target: 90,
+    rewardEn: '90-Day Luminary',
+    rewardAr: 'وسام التسعين يوماً',
+    descriptionEn: 'Completed 90 consecutive days of dedicated Arabic mastery.',
     tier: 'silver',
   },
   {
@@ -62,9 +76,26 @@ export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
   },
 ];
 
+export function isDailyStreakMilestoneDay(days: number): boolean {
+  if (!Number.isFinite(days) || days < 3) return false;
+  if (days === 3 || days === 7 || days === 14 || days === 21 || days === 30) {
+    return true;
+  }
+  return days > 30 && days % 30 === 0;
+}
+
 export function getMilestoneForTarget(target: number): StreakMilestoneDefinition {
   const baseMatch = STREAK_MILESTONES.find((m) => m.target === target);
   if (baseMatch) return baseMatch;
+  if (target > 30 && target % 30 === 0) {
+    return {
+      target,
+      rewardEn: `${target}-Day Milestone`,
+      rewardAr: `إنجاز ${target} يوماً`,
+      descriptionEn: `Sustained ${target} consecutive days of consistent Arabic study.`,
+      tier: 'diamond',
+    };
+  }
   return {
     target,
     rewardEn: 'Diamond Legend',

@@ -81,6 +81,7 @@ import {
   stripTashkeel,
 } from '../utils/arabic';
 import { beginAudioSession, endAudioSession } from '../utils/audioManager';
+import { playCorrectSfx, playWrongSfx } from '../utils/uiSounds';
 import {
   DictationEvalResult,
   evaluateDictationInput,
@@ -1562,6 +1563,9 @@ export function ListeningPronunciationView({
     setTestAnsweredCount((c) => c + 1);
     if (slot === currentTestItem.targetSlot) {
       setTestCorrectCount((c) => c + 1);
+      playCorrectSfx();
+    } else {
+      playWrongSfx();
     }
   };
 
@@ -2663,26 +2667,34 @@ export function ListeningPronunciationView({
           </div>
 
           {/* Active Level Evaluation Axis Banner */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border border-[#E5CE8F]/90 bg-[#FAFBF8] px-4 py-3.5 text-[#1F2718] shadow-md">
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#2D3B22] px-2.5 py-1 font-arabic-cairo text-xs font-bold text-[#FACC15]">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-4 items-stretch rounded-2xl border border-[#E5CE8F]/90 bg-[#FAFBF8] p-4 sm:p-5 text-[#1F2718] shadow-md">
+            <div className="lg:col-span-7 min-w-0 flex flex-col justify-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#2D3B22] px-2.5 py-1 font-arabic-cairo text-xs font-bold text-[#FACC15] whitespace-nowrap">
                   <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].badgeAr}</span>
                 </span>
-                <span className="text-[11px] font-semibold text-[#5A6552]">
+                <span className="text-xs font-semibold text-[#4A5543] break-words">
                   {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].badgeEn}
                 </span>
               </div>
-              <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs sm:text-[13px] font-medium text-[#2D3B22] leading-relaxed">
+              <p
+                dir="rtl"
+                lang="ar"
+                className="font-arabic-cairo text-[13px] sm:text-sm font-medium text-[#2D3B22] leading-[1.75] break-words"
+              >
                 {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].focusSummaryAr}
               </p>
             </div>
-            <div className="shrink-0 rounded-xl border border-[#E5CE8F] bg-[#FBF3DC] px-3.5 py-2 text-[#1F2718]">
-              <p dir="rtl" lang="ar" className="font-arabic-cairo text-xs font-bold text-[#7A560B]">
+            <div className="lg:col-span-5 min-w-0 flex flex-col justify-center rounded-xl border border-[#E5CE8F] bg-[#FBF3DC] px-4 py-3 text-[#1F2718] space-y-1">
+              <p
+                dir="rtl"
+                lang="ar"
+                className="font-arabic-cairo text-xs sm:text-[13px] font-bold text-[#7A560B] leading-relaxed break-words"
+              >
                 {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].irabRuleAr}
               </p>
-              <p className="text-[11px] font-medium text-[#5A6552] mt-0.5">
+              <p className="text-[11px] sm:text-xs font-medium text-[#5A6552] leading-relaxed break-words">
                 {LISTENING_LEVEL_EVAL_RUBRIC[practiceLevel].irabRuleEn}
               </p>
             </div>
@@ -5035,6 +5047,11 @@ export function ListeningPronunciationView({
                         onClick={() => {
                           setLcSelectedOpt(idx);
                           const isCorrect = idx === activeLcItem.correctIndex;
+                          if (isCorrect) {
+                            playCorrectSfx();
+                          } else {
+                            playWrongSfx();
+                          }
                           recordLcOutcome(
                             activeLcItem.id,
                             activeLcItem.audioTextAr,

@@ -56,8 +56,10 @@ import {
 } from './components/SpeechSpeedControl';
 import { SplashOverlay } from './components/SplashOverlay';
 import { StreakConfettiCanvas } from './components/StreakConfettiCanvas';
+import { StreakSparkBurst } from './components/StreakSparkBurst';
 import { UserManagementModal } from './components/UserManagementModal';
 import { VocabularyView } from './components/VocabularyView';
+import { type VocabPronounceAwardResult } from './components/VocabPronounceChallenge';
 import { DailyStudyLog, WeeklyVocabChart } from './components/WeeklyVocabChart';
 import {
   ActiveWordSelection,
@@ -99,11 +101,14 @@ import {
   REWARD_EXTRA_QUIZ_CREDITS_ID,
   REWARD_VOCAB_MORE_EXAMPLES_ID,
   REWARDS_SHOP_CATALOG,
+  VOCAB_PRONOUNCE_CHALLENGE_POINTS,
+  VOCAB_PRONOUNCE_DAILY_MAX_COUNT,
   WELCOME_GIFT_POINTS,
 } from './data/rewardsCatalog';
 import { getQalamRankInfo, type QalamRankDefinition } from './data/qalamRanks';
 import {
   getMilestoneForTarget,
+  isDailyStreakMilestoneDay,
   parseLocalDateKeyToTs,
   shiftLocalDateKey,
   STREAK_MILESTONES,
@@ -194,6 +199,7 @@ import {
   stripFinalIrabForSpeech,
   stripTashkeel,
 } from './utils/arabic';
+import { playMilestoneOrSuccessSfx, playWordSavedSfx } from './utils/uiSounds';
 import {
   analyzeArabicWordClient,
   fetchMoreWordExamplesClient,
@@ -637,6 +643,12 @@ export default function App() {
   } | null>(`qalam_streak_confetti_played_v1::${sessionScope}`, null);
   const [streakConfettiKey, setStreakConfettiKey] = useState(0);
   const streakConfettiCounterRef = useRef(0);
+  const [streakSparkKey, setStreakSparkKey] = useState(0);
+  const streakSparkCounterRef = useRef(0);
+  const triggerStreakSpark = useCallback(() => {
+    streakSparkCounterRef.current += 1;
+    setStreakSparkKey(streakSparkCounterRef.current);
+  }, []);
   const [streakUnlockToast, setStreakUnlockToast] = useState<{
     target: number;
     rewardEn: string;
@@ -1339,6 +1351,12 @@ export default function App() {
                   ...(Array.isArray(cw.rewardedMissionKeys) ? cw.rewardedMissionKeys : []),
                 ])
               );
+              const mergedRewardedPronounce = Array.from(
+                new Set([
+                  ...(localWallet.rewardedPronounceKeys ?? []),
+                  ...(Array.isArray(cw.rewardedPronounceKeys) ? cw.rewardedPronounceKeys : []),
+                ])
+              ).slice(-60);
               const mergedRewardedGoalDates = Array.from(
                 new Set([
                   ...(localWallet.rewardedGoalDates ?? []),
@@ -1444,6 +1462,7 @@ export default function App() {
                 rewardedExamKeys: mergedRewardedExams,
                 rewardedAudioKeys: mergedRewardedAudio,
                 rewardedMissionKeys: mergedRewardedMissions,
+                rewardedPronounceKeys: mergedRewardedPronounce,
                 recentEarnings: mergedEarnings,
               };
             });
@@ -2282,7 +2301,8 @@ export default function App() {
     const exactBase = STREAK_MILESTONES.find((m) => m.target === effectiveStreakCount);
     const exactUnlocked = exactBase
       ? exactBase
-      : effectiveStreakCount >= 400 && effectiveStreakCount % 100 === 0
+      : isDailyStreakMilestoneDay(effectiveStreakCount) ||
+          (effectiveStreakCount >= 400 && effectiveStreakCount % 100 === 0)
       ? getMilestoneForTarget(effectiveStreakCount)
       : null;
 
@@ -2320,17 +2340,24 @@ export default function App() {
   useEffect(() => {
     if (effectiveStreakCount <= 0) return;
 
-    const reachedTargets = STREAK_MILESTONES.filter(
-      (m) => m.target <= effectiveStreakCount
-    ).map((m) => m.target);
+    const reachedTargetSet = new Set(
+      STREAK_MILESTONES.filter((m) => m.target <= effectiveStreakCount).map((m) => m.target)
+    );
+
+    if (effectiveStreakCount > 30) {
+      for (let t = 60; t <= effectiveStreakCount; t += 30) {
+        reachedTargetSet.add(t);
+      }
+    }
 
     if (effectiveStreakCount >= 400) {
       const maxCentury = Math.floor(effectiveStreakCount / 100) * 100;
       for (let t = 400; t <= maxCentury; t += 100) {
-        reachedTargets.push(t);
+        reachedTargetSet.add(t);
       }
     }
 
+    const reachedTargets = Array.from(reachedTargetSet).sort((a, b) => a - b);
     if (reachedTargets.length === 0) return;
 
     const anchorDate = studyStreak.lastActivityDate || todayKey;
@@ -2412,12 +2439,15 @@ export default function App() {
       celebratedMilestone?.target !== streakMilestoneInfo.exactUnlocked.target
     ) {
       setStreakUnlockToast(streakMilestoneInfo.exactUnlocked);
+      triggerStreakSpark();
+      playMilestoneOrSuccessSfx();
     }
   }, [
     effectiveStreakCount,
     studiedToday,
     streakMilestoneInfo.exactUnlocked,
     celebratedMilestone,
+    triggerStreakSpark,
   ]);
 
   useEffect(() => {
@@ -2809,7 +2839,13 @@ export default function App() {
       };
     });
 
-    if (currentUser && !currentUser.isGuest) {
+    const hitMilestoneOnClaim = isDailyStreakMilestoneDay(newStreak);
+    if (hitMilestoneOnClaim) {
+      triggerStreakSpark();
+      playMilestoneOrSuccessSfx();
+    }
+
+    if (currentUser && !currentUser.isGuest && isSupabaseConfigured()) {
       void upsertUserProgressToCloud(currentUser.id, {
         selectedLevel,
         readingHistory,
@@ -2820,7 +2856,13 @@ export default function App() {
         rewardsWallet: nextWallet,
         lastDailyClaimDate: todayDate,
         dailyStreak: newStreak,
+      }).then((syncedToSupabase) => {
+        if (syncedToSupabase && !hitMilestoneOnClaim) {
+          triggerStreakSpark();
+        }
       });
+    } else if (!hitMilestoneOnClaim) {
+      triggerStreakSpark();
     }
 
     showPointsEarnedToast(
@@ -2832,6 +2874,7 @@ export default function App() {
     rewardsWallet,
     setRewardsWallet,
     showPointsEarnedToast,
+    triggerStreakSpark,
     currentUser,
     selectedLevel,
     readingHistory,
@@ -3407,6 +3450,7 @@ export default function App() {
           ...prev,
           charges: Math.min(MAX_STREAK_FREEZE_CHARGES, prev.charges + 1),
         }));
+        playMilestoneOrSuccessSfx();
         return {
           ok: true,
           message: 'تمت إضافة شحنة تجميد السلسلة بنجاح! · Streak Freeze added.',
@@ -3435,6 +3479,7 @@ export default function App() {
             doublePointsExpiresAt: expiresAt,
           };
         });
+        playMilestoneOrSuccessSfx();
         return {
           ok: true,
           message: 'تم تفعيل تذكرة مضاعفة النقاط (2x) لمدة 24 ساعة! · 2x Points Pass activated!',
@@ -3460,6 +3505,7 @@ export default function App() {
             customReadingCredits: (prev.customReadingCredits ?? 0) + grant,
           };
         });
+        playMilestoneOrSuccessSfx();
         return {
           ok: true,
           message: `تمت إضافة +${grant} محاولات لتوليد نصوص قراءة مخصصة! · +${grant} Custom Reading credits added.`,
@@ -3485,6 +3531,7 @@ export default function App() {
             extraQuizCredits: (prev.extraQuizCredits ?? 0) + grant,
           };
         });
+        playMilestoneOrSuccessSfx();
         return {
           ok: true,
           message: `تمت إضافة +${grant} محاولات لاختبارات الفهم الذكية! · +${grant} Extra Quiz credits added.`,
@@ -3521,6 +3568,7 @@ export default function App() {
       if (item.category === 'reader_font' || item.category === 'reader_theme') {
         handleApplyRewardItem(item);
       }
+      playMilestoneOrSuccessSfx();
 
       return {
         ok: true,
@@ -3602,6 +3650,7 @@ export default function App() {
       if (item.category === 'reader_font' || item.category === 'reader_theme') {
         handleApplyRewardItem(item);
       }
+      playMilestoneOrSuccessSfx();
 
       return {
         ok: true,
@@ -3616,6 +3665,84 @@ export default function App() {
       handleApplyRewardItem,
       handlePurchaseRewardItem,
     ]
+  );
+
+  const pronounceKeysToday = useMemo(
+    () =>
+      (rewardsWallet.rewardedPronounceKeys ?? []).filter((k) =>
+        k.startsWith(`${todayKey}::`)
+      ),
+    [rewardsWallet.rewardedPronounceKeys, todayKey]
+  );
+
+  const pronounceDailyCount = Math.min(
+    VOCAB_PRONOUNCE_DAILY_MAX_COUNT,
+    pronounceKeysToday.length
+  );
+
+  const pronounceRewardedCardIdsToday = useMemo(
+    () =>
+      pronounceKeysToday
+        .map((k) => k.split('::').slice(2).join('::'))
+        .filter(Boolean),
+    [pronounceKeysToday]
+  );
+
+  const handleAwardPronouncePoints = useCallback(
+    (card: VocabCard): VocabPronounceAwardResult => {
+      const today = getLocalDateKey();
+      const existingToday = (rewardsWallet.rewardedPronounceKeys ?? []).filter((k) =>
+        k.startsWith(`${today}::`)
+      );
+      if (existingToday.length >= VOCAB_PRONOUNCE_DAILY_MAX_COUNT) {
+        return {
+          awardedPoints: 0,
+          dailyCount: VOCAB_PRONOUNCE_DAILY_MAX_COUNT,
+          capped: true,
+        };
+      }
+
+      const nextCount = existingToday.length + 1;
+      const attemptKey = `${today}::${nextCount}::${card.id}`;
+      const pts = VOCAB_PRONOUNCE_CHALLENGE_POINTS;
+
+      setRewardsWallet((prev) => {
+        const prevToday = (prev.rewardedPronounceKeys ?? []).filter((k) =>
+          k.startsWith(`${today}::`)
+        );
+        if (prevToday.length >= VOCAB_PRONOUNCE_DAILY_MAX_COUNT) return prev;
+        const seqKey = `${today}::${prevToday.length + 1}::${card.id}`;
+        return {
+          ...prev,
+          balance: prev.balance + pts,
+          totalEarned: prev.totalEarned + pts,
+          rewardedPronounceKeys: [...(prev.rewardedPronounceKeys ?? []), seqKey].slice(-60),
+          recentEarnings: appendPointEarningEntries(prev.recentEarnings, [
+            {
+              id: `pronounce_${attemptKey}_${Date.now()}`,
+              type: 'pronunciation_challenge',
+              points: pts,
+              labelAr: `تحدّي النطق (${card.wordWithTashkeel})`,
+              labelEn: `Pronunciation Challenge · ${stripTashkeel(card.wordWithTashkeel)}`,
+              timestamp: Date.now(),
+            },
+          ]),
+        };
+      });
+
+      showPointsEarnedToast(
+        pts,
+        `تحدّي النطق الناجح (${nextCount}/${VOCAB_PRONOUNCE_DAILY_MAX_COUNT})`,
+        `Pronunciation Challenge (${nextCount}/${VOCAB_PRONOUNCE_DAILY_MAX_COUNT})`
+      );
+
+      return {
+        awardedPoints: pts,
+        dailyCount: nextCount,
+        capped: false,
+      };
+    },
+    [rewardsWallet.rewardedPronounceKeys, setRewardsWallet, showPointsEarnedToast]
   );
 
   const rewardedAudioKeysRef = useRef<Set<string>>(new Set());
@@ -5107,6 +5234,7 @@ export default function App() {
     setJustSaved(false);
     setCompareState(INITIAL_COMPARE_STATE);
     setExtraExamplesNotice(null);
+    playWordSavedSfx();
     showVocabToast({
       wordAr: newCard.wordWithTashkeel,
       meaning:
@@ -5313,6 +5441,7 @@ export default function App() {
         }));
       }
 
+      playWordSavedSfx();
       showVocabToast({
         wordAr: cardToSave.wordWithTashkeel,
         meaning: cardToSave.englishMeaning || 'Added to Flashcards',
@@ -6937,6 +7066,9 @@ export default function App() {
               rewardBalance={rewardsWallet.balance}
               onUnlockFeatureInPlace={handleUnlockRewardInPlace}
               onOpenDailyMissions={() => setIsDailyMissionsOpen(true)}
+              pronounceDailyCount={pronounceDailyCount}
+              pronounceRewardedCardIdsToday={pronounceRewardedCardIdsToday}
+              onAwardPronouncePoints={handleAwardPronouncePoints}
             />
           </div>
         )}
@@ -7316,6 +7448,8 @@ export default function App() {
               </button>
             </div>
           )}
+
+          {streakSparkKey > 0 && <StreakSparkBurst triggerKey={streakSparkKey} />}
 
           {streakUnlockToast && (
             <div

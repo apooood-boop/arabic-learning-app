@@ -22,6 +22,7 @@ import {
   List,
   Loader2,
   Lock,
+  Mic,
   NotebookPen,
   Pencil,
   PlayCircle,
@@ -93,6 +94,7 @@ import {
   VocabularySubState,
   VocabSortMode,
   VocabSrsScope,
+  type VocabStudyMode,
 } from '../utils/navigationState';
 import { AddVocabCardModal } from './AddVocabCardModal';
 import { EditVocabCardModal } from './EditVocabCardModal';
@@ -101,10 +103,10 @@ import { PracticeMode, PracticeScope } from './PracticeMode';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 import { computeSrsMastery, SrsMasteryRing, VocabStatusBadge } from './SrsMasteryRing';
 import { QuizMode, SpeedMatchGame } from './VocabGames';
+import { VocabPronounceChallenge, type VocabPronounceAwardResult } from './VocabPronounceChallenge';
 import { VocabQuickPracticeModal } from './VocabQuickPracticeModal';
 import { VocabSortDropdown } from './VocabSortDropdown';
 
-type VocabStudyMode = 'cards' | 'srs' | 'quiz' | 'match';
 type CardsViewMode = VocabCardsViewMode;
 
 function isSameVocabSubState(a: VocabularySubState, b: VocabularySubState): boolean {
@@ -154,6 +156,9 @@ interface VocabularyViewProps {
     message?: string;
   };
   onOpenDailyMissions?: () => void;
+  pronounceDailyCount?: number;
+  pronounceRewardedCardIdsToday?: string[];
+  onAwardPronouncePoints?: (card: VocabCard) => VocabPronounceAwardResult;
 }
 
 export function VocabularyView({
@@ -186,6 +191,9 @@ export function VocabularyView({
   rewardBalance,
   onUnlockFeatureInPlace,
   onOpenDailyMissions,
+  pronounceDailyCount = 0,
+  pronounceRewardedCardIdsToday = [],
+  onAwardPronouncePoints,
 }: VocabularyViewProps) {
   const initialResolvedRef = useRef<VocabularySubState | null>(null);
   if (initialResolvedRef.current === null) {
@@ -1365,6 +1373,21 @@ export function VocabularyView({
               >
                 <Zap className="h-3.5 w-3.5 text-[#D4A338]" aria-hidden="true" />
                 <span className="font-arabic-cairo">مطابقة · Match</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studyMode === 'pronounce'}
+                onClick={() => setStudyMode('pronounce')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  studyMode === 'pronounce'
+                    ? 'bg-white text-[#2D3B22] shadow-xs'
+                    : 'text-[#5A6552] hover:text-[#1F2718]'
+                }`}
+              >
+                <Mic className="h-3.5 w-3.5 text-[#2D3B22]" aria-hidden="true" />
+                <span className="font-arabic-cairo">تحدّي النطق · Speak</span>
               </button>
             </div>
           </div>
@@ -3527,6 +3550,20 @@ export function VocabularyView({
               speechRate={speechRate}
               onChangeSpeechRate={onChangeSpeechRate}
               onRecordMatchComplete={onRecordReview}
+            />
+          )}
+
+          {studyMode === 'pronounce' && (
+            <VocabPronounceChallenge
+              cards={cards}
+              speechRate={speechRate}
+              onChangeSpeechRate={onChangeSpeechRate}
+              selectedLevel={selectedLevel}
+              dailyCompletedCount={pronounceDailyCount}
+              rewardedTodayCardIds={pronounceRewardedCardIdsToday}
+              onAwardPronouncePoints={onAwardPronouncePoints}
+              onRecordReview={onRecordReview}
+              onRateSrs={onRateSrs}
             />
           )}
         </>

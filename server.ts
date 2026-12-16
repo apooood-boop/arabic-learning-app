@@ -2206,23 +2206,30 @@ const handleTtsRequest = async (req: any, res: any) => {
     sourceObj.mode === 'word' || sourceObj.mode === 'example'
       ? sourceObj.mode
       : 'sentence';
-  const styleHint =
-    typeof sourceObj.style === 'string' && sourceObj.style.trim()
-      ? sourceObj.style.trim().slice(0, 220)
-      : mode === 'word'
-        ? 'Natural, warm, crystal-clear native Modern Standard Arabic pronunciation at normal tempo, articulating every harakah accurately in pausal form without trailing case-ending vowels'
-        : 'Natural, fluent, warm native Modern Standard Arabic reading at normal conversational tempo, articulating harakat accurately without artificial pauses';
+  const rawStyle = typeof sourceObj.style === 'string' ? sourceObj.style.trim() : '';
+  const hasExplicitCustomStyle =
+    Boolean(rawStyle) && !/at normal tempo/i.test(rawStyle);
+  const styleHint = hasExplicitCustomStyle
+    ? rawStyle.slice(0, 260)
+    : mode === 'word'
+      ? 'Deliberate, unhurried, crystal-clear Modern Standard Arabic textbook pronunciation. Articulate every letter cleanly from start to finish with zero clipping, honoring every Fatha, Kasra, Damma, Shaddah, and Sukun, and ending cleanly on the final consonant without adding trailing case vowels.'
+      : 'Clear, warm, unhurried Modern Standard Arabic reading at a steady natural learner pace. Articulate every letter and visible diacritic accurately without rushing or dropping word endings.';
+
+  const preparedQuery =
+    mode === 'word' && !/[\u064B-\u065F\u0670]/.test(rawQuery)
+      ? applySmartPartialTashkeel(rawQuery)
+      : rawQuery;
 
   const cleanText =
     mode === 'word'
-      ? stripFinalIrabForSpeech(rawQuery).slice(0, 220)
+      ? stripFinalIrabForSpeech(preparedQuery).slice(0, 220)
       : sanitizeArabicForSpeech(rawQuery).slice(0, 900);
 
   if (!cleanText) {
     return res.status(400).json({ error: 'Arabic text is required for TTS.' });
   }
 
-  const cacheKey = `gemini::v2::${mode}::${cleanText}`;
+  const cacheKey = `gemini::v3::${mode}::${cleanText}`;
   const cachedAudio = serverTtsCache.get(cacheKey);
   if (cachedAudio) {
     res.setHeader('Content-Type', cachedAudio.contentType);
@@ -2270,8 +2277,8 @@ const handleTtsRequest = async (req: any, res: any) => {
               },
             ]
           : mode === 'word'
-            ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form: ${cleanText}`
-            : `Read this Arabic text naturally and fluently at normal native pace, respecting every diacritic: ${cleanText}`;
+            ? `Pronounce ONLY this Arabic word or short phrase clearly at an unhurried, deliberate learner pace. Enunciate the opening letter, every internal harakah (Fatha, Kasra, Damma, Shaddah, Sukun), and the final consonant cleanly in pausal form with zero clipping: ${cleanText}`
+            : `Read this Arabic text clearly at a steady, unhurried native learner pace, respecting every visible diacritic and natural pause: ${cleanText}`;
 
         const ttsTimeout = new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('TTS_TIMEOUT')), geminiTimeoutMs)
@@ -2333,8 +2340,8 @@ const handleTtsRequest = async (req: any, res: any) => {
       try {
         const promptText =
           mode === 'word'
-            ? `Pronounce ONLY this Arabic word cleanly at natural native speed with exact diacritics in pausal form: ${cleanText}`
-            : `Read this Arabic text naturally and fluently at normal conversational native Arabic pace, respecting every diacritic: ${cleanText}`;
+            ? `Pronounce ONLY this Arabic word or short phrase clearly at an unhurried, deliberate learner pace. Enunciate the opening letter, every internal harakah (Fatha, Kasra, Damma, Shaddah, Sukun), and the final consonant cleanly in pausal form with zero clipping: ${cleanText}`
+            : `Read this Arabic text clearly at a steady, unhurried native learner pace, respecting every visible diacritic and natural pause: ${cleanText}`;
 
         const ttsTimeout = new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('TTS_TIMEOUT')), geminiTimeoutMs)

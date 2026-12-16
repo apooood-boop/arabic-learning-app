@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Eraser,
@@ -85,6 +86,11 @@ export function EditVocabCardModal({
   const exampleRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
 
   useEffect(() => {
+    const prevOverflow =
+      typeof document !== 'undefined' ? document.body.style.overflow : '';
+    if (typeof document !== 'undefined') {
+      document.body.style.overflow = 'hidden';
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         stopAllAppAudio();
@@ -93,6 +99,9 @@ export function EditVocabCardModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      if (typeof document !== 'undefined') {
+        document.body.style.overflow = prevOverflow;
+      }
       window.removeEventListener('keydown', onKeyDown);
       stopAllAppAudio();
     };
@@ -306,9 +315,9 @@ export function EditVocabCardModal({
     onSave(updatedCard, card);
   };
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#16200F]/60 backdrop-blur-xs p-4 overflow-y-auto"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#16200F]/60 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-card-modal-title"
@@ -318,11 +327,11 @@ export function EditVocabCardModal({
       }}
     >
       <div
-        className="w-full max-w-2xl rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] shadow-2xl overflow-hidden my-auto animate-fade-slide-up"
+        className="w-full max-w-2xl rounded-2xl border border-[#DCE5D3] bg-[#FAFBF8] shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] animate-fade-slide-up"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-5 py-4 text-white flex items-center justify-between gap-3">
+        <div className="shrink-0 bg-gradient-to-r from-[#2D3B22] to-[#3B4D2B] px-4 sm:px-5 py-3.5 sm:py-4 text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#16200F]/70 border border-[#FACC15]/30 text-[#FACC15]">
               <Sparkles className="h-4 w-4" aria-hidden="true" />
@@ -355,7 +364,7 @@ export function EditVocabCardModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5 max-h-[80dvh] overflow-y-auto overscroll-contain">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 p-4 sm:p-5 space-y-5 overflow-y-auto overscroll-contain">
           {errorMsg && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
               {errorMsg}
@@ -780,4 +789,8 @@ export function EditVocabCardModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(modalContent, document.body)
+    : modalContent;
 }

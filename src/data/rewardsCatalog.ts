@@ -15,6 +15,10 @@ export const QUICK_STUDY_SESSION_POINTS = 5;
 export const LESSON_COMPLETED_POINTS = 10;
 export const AUDIO_PRACTICE_POINTS = 5;
 export const AUDIO_MASTERY_BONUS_POINTS = 3;
+export const VOCAB_PRONOUNCE_CHALLENGE_POINTS = 5;
+export const VOCAB_PRONOUNCE_DAILY_MAX_COUNT = 5;
+export const VOCAB_PRONOUNCE_DAILY_MAX_POINTS =
+  VOCAB_PRONOUNCE_CHALLENGE_POINTS * VOCAB_PRONOUNCE_DAILY_MAX_COUNT;
 export const EXAM_COMPLETED_POINTS = 15;
 export const EXAM_HIGH_SCORE_BONUS_POINTS = 10;
 export const EXAM_CHALLENGE_BONUS_POINTS = 10;
@@ -581,6 +585,7 @@ export const DEFAULT_REWARDS_WALLET: RewardsWalletState = {
   rewardedMilestones: [],
   rewardedMissionKeys: [],
   rewardedAudioKeys: [],
+  rewardedPronounceKeys: [],
   rewardedExamKeys: [],
   claimedAdminGrantIds: [],
   recentEarnings: [],

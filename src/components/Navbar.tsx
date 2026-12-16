@@ -23,9 +23,12 @@ import {
   ShoppingBag,
   Sparkles,
   Target,
+  Volume2,
+  VolumeX,
   WifiOff,
   Zap,
 } from 'lucide-react';
+import { useUiSoundEnabled } from '../utils/uiSounds';
 import {
   ActiveTab,
   AuthUser,
@@ -154,6 +157,7 @@ export function Navbar({
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [statusNoteOpen, setStatusNoteOpen] = useState(false);
+  const [uiSoundEnabled, toggleUiSound] = useUiSoundEnabled();
 
   const menuRef = useRef<HTMLDivElement>(null);
   const goalRef = useRef<HTMLDivElement>(null);
@@ -1204,8 +1208,43 @@ export function Navbar({
             </div>
           </div>
 
-          {/* Right Zone: Standalone Pinned Notes Icon + Hairline Divider + Brand Wordmark */}
+          {/* Right Zone: SFX Toggle + Standalone Pinned Notes Icon + Hairline Divider + Brand Wordmark */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 ml-auto">
+            <div className="relative group/sfx flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => toggleUiSound()}
+                aria-pressed={uiSoundEnabled}
+                aria-label={
+                  uiSoundEnabled
+                    ? 'كتم المؤثرات الصوتية · Mute sound effects'
+                    : 'تشغيل المؤثرات الصوتية · Unmute sound effects'
+                }
+                title={
+                  uiSoundEnabled
+                    ? 'المؤثرات الصوتية: مفعّلة · Sound Effects On'
+                    : 'المؤثرات الصوتية: مكتومة · Sound Effects Muted'
+                }
+                className={`relative inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors shrink-0 cursor-pointer touch-manipulation active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15] ${
+                  uiSoundEnabled
+                    ? 'border-white/20 bg-white/10 text-[#FEF08A] hover:border-[#FACC15]/60 hover:bg-[#233018]'
+                    : 'border-white/15 bg-[#16200F]/75 text-[#DCE5D3]/65 hover:border-white/30 hover:text-white'
+                }`}
+              >
+                {uiSoundEnabled ? (
+                  <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+              </button>
+              <span
+                role="tooltip"
+                className="pointer-events-none hidden md:block absolute right-0 top-full mt-2 z-50 whitespace-nowrap rounded-lg border border-[#3E522D] bg-[#16200F] px-2.5 py-1 text-[11px] font-bold text-[#FEF08A] shadow-lg opacity-0 translate-y-0.5 transition-all duration-150 group-hover/sfx:opacity-100 group-hover/sfx:translate-y-0 group-focus-within/sfx:opacity-100 group-focus-within/sfx:translate-y-0"
+              >
+                {uiSoundEnabled ? 'صوت التنبيهات: تشغيل · SFX On' : 'صوت التنبيهات: صامت · SFX Off'}
+              </span>
+            </div>
+
             <div className="relative group/notes flex items-center shrink-0">
               <button
                 type="button"

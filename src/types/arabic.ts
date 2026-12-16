@@ -372,6 +372,7 @@ export type PointEarningActionType =
   | 'streak_milestone'
   | 'quick_study'
   | 'audio_practice'
+  | 'pronunciation_challenge'
   | 'exam_completed'
   | 'welcome_gift'
   | 'daily_login_bonus'
@@ -428,6 +429,7 @@ export interface RewardsWalletState {
   rewardedMilestones: number[];
   rewardedMissionKeys?: string[];
   rewardedAudioKeys?: string[];
+  rewardedPronounceKeys?: string[];
   rewardedExamKeys?: string[];
   recentEarnings?: PointEarningEntry[];
 }

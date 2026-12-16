@@ -801,7 +801,83 @@ input,
     display: none !important;
   }
 
-  .quiz-confetti-piece {
+  .quiz-confetti-piece,
+  .streak-spark-burst-layer {
     display: none !important;
   }
 }
+
+/* Lightweight Daily Streak Milestone Particle Sparks (~1s) */
+@keyframes streakSparkBurst {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.25) rotate(0deg);
+  }
+  16% {
+    opacity: 1;
+    transform: translate3d(
+        calc(-50% + var(--spark-dx, 0px) * 0.35),
+        calc(-50% + var(--spark-dy, 0px) * 0.35),
+        0
+      )
+      scale(1.15)
+      rotate(90deg);
+  }
+  72% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(
+        calc(-50% + var(--spark-dx, 0px)),
+        calc(-50% + var(--spark-dy, 0px) + 14px),
+        0
+      )
+      scale(0.15)
+      rotate(220deg);
+  }
+}
+
+@keyframes streakSparkCorePulse {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.3);
+  }
+  22% {
+    opacity: 0.72;
+    transform: translate3d(-50%, -50%, 0) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(1.75);
+  }
+}
+
+.streak-spark-core-glow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 68px;
+  height: 68px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(250, 204, 21, 0.55) 0%, rgba(212, 163, 56, 0.16) 55%, transparent 75%);
+  will-change: transform, opacity;
+  animation: streakSparkCorePulse 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.streak-spark-particle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--spark-size, 6px);
+  height: var(--spark-size, 6px);
+  border-radius: 9999px;
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.75);
+  will-change: transform, opacity;
+  animation: streakSparkBurst 0.92s cubic-bezier(0.16, 1, 0.3, 1) var(--spark-delay, 0ms) both;
+}
+
+.streak-spark-particle--star {
+  border-radius: 2px;
+}
+

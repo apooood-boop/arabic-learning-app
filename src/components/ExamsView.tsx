@@ -47,6 +47,7 @@ import {
 } from '../utils/arabic';
 import { generateExamClient } from '../utils/geminiClient';
 import { ExamsSubState, sanitizeExamsSubState } from '../utils/navigationState';
+import { playCorrectSfx, playWrongSfx } from '../utils/uiSounds';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
 export interface ExamAwardResult {
@@ -475,6 +476,11 @@ export function ExamsView({
     if (!currentQuestion || selectedAnswers[currentQuestion.id] !== undefined) return;
     setSelectedAnswers((prev) => ({ ...prev, [currentQuestion.id]: optionIdx }));
     const isCorrect = optionIdx === currentQuestion.correctIndex;
+    if (isCorrect) {
+      playCorrectSfx();
+    } else {
+      playWrongSfx();
+    }
     if (currentQuestion.targetCardId) {
       onRateSrs(currentQuestion.targetCardId, isCorrect ? 'good' : 'hard');
     } else {

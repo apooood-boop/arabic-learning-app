@@ -8,7 +8,7 @@ export type NavSection =
   | 'exams'
   | 'listening';
 
-export type VocabStudyMode = 'cards' | 'srs' | 'quiz' | 'match';
+export type VocabStudyMode = 'cards' | 'srs' | 'quiz' | 'match' | 'pronounce';
 export type VocabCardsViewMode = 'grid' | 'list' | 'focus';
 export type VocabFilterMode =
   | 'all'
@@ -136,7 +136,13 @@ const VALID_TABS = new Set<ActiveTab>([
 ]);
 
 const VALID_LEVELS = new Set<ProficiencyLevel>(['beginner', 'intermediate', 'advanced']);
-const VALID_VOCAB_STUDY_MODES = new Set<VocabStudyMode>(['cards', 'srs', 'quiz', 'match']);
+const VALID_VOCAB_STUDY_MODES = new Set<VocabStudyMode>([
+  'cards',
+  'srs',
+  'quiz',
+  'match',
+  'pronounce',
+]);
 const VALID_VOCAB_VIEW_MODES = new Set<VocabCardsViewMode>(['grid', 'list', 'focus']);
 const VALID_VOCAB_FILTERS = new Set<VocabFilterMode>([
   'all',

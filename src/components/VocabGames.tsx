@@ -26,12 +26,17 @@ import {
   cleanWordEdgePunctuation,
   normalizeArabicWord,
   normalizeStandaloneArabicKey,
-  playQuizFeedbackSound,
   speakArabic,
   stripTashkeel,
   unlockArabicAudioContext,
 } from '../utils/arabic';
 import { stopAllAppAudio } from '../utils/audioManager';
+import {
+  playCorrectSfx,
+  playMilestoneOrSuccessSfx,
+  playWrongSfx,
+  useUiSoundEnabled,
+} from '../utils/uiSounds';
 import {
   hasActiveModalDialog,
   hasSystemModifierKey,
@@ -403,26 +408,12 @@ export function QuizMode({
   const [exerciseFormat, setExerciseFormat] = useState<QuizExerciseFormat>('mixed');
   const [roundSize, setRoundSize] = useState<QuizRoundSize>('all');
   const [quizTagFilter, setQuizTagFilter] = useState<string>(initialTagFilter);
-  const [soundEffectsEnabled, setSoundEffectsEnabled] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('qalam_quiz_sound_enabled') !== 'false';
-    } catch {
-      return true;
-    }
-  });
+  const [soundEffectsEnabled, setSoundEffectsEnabled] = useUiSoundEnabled();
 
   const handleToggleSoundEffects = useCallback(() => {
     unlockArabicAudioContext();
-    setSoundEffectsEnabled((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('qalam_quiz_sound_enabled', String(next));
-      } catch {
-        // Ignore storage quota errors
-      }
-      return next;
-    });
-  }, []);
+    setSoundEffectsEnabled(!soundEffectsEnabled);
+  }, [setSoundEffectsEnabled, soundEffectsEnabled]);
 
   const deckTags = useMemo(() => collectDeckTags(cards), [cards]);
 
@@ -655,15 +646,15 @@ export function QuizMode({
       stopAllAppAudio();
       setWordAudioState('idle');
       setSelectedOptionId(option.id);
-      if (soundEffectsEnabled) {
-        playQuizFeedbackSound(option.isCorrect ? 'success' : 'error');
-      }
       if (option.isCorrect) {
+        playCorrectSfx();
         triggerConfetti('answer');
+      } else {
+        playWrongSfx();
       }
       recordOutcome(currentQuestion.card, option.isCorrect);
     },
-    [currentQuestion, recordOutcome, selectedOptionId, soundEffectsEnabled, triggerConfetti]
+    [currentQuestion, recordOutcome, selectedOptionId, triggerConfetti]
   );
 
   const handleSubmitFillBlank = useCallback(
@@ -684,15 +675,15 @@ export function QuizMode({
       }
       const isCorrect = isFillBlankAnswerCorrect(valueToCheck, currentQuestion.fillBlank);
       setFillResult(isCorrect ? 'correct' : 'wrong');
-      if (soundEffectsEnabled) {
-        playQuizFeedbackSound(isCorrect ? 'success' : 'error');
-      }
       if (isCorrect) {
+        playCorrectSfx();
         triggerConfetti('answer');
+      } else {
+        playWrongSfx();
       }
       recordOutcome(currentQuestion.card, isCorrect);
     },
-    [currentQuestion, fillAnswerInput, fillResult, recordOutcome, soundEffectsEnabled, triggerConfetti]
+    [currentQuestion, fillAnswerInput, fillResult, recordOutcome, triggerConfetti]
   );
 
   const handleRevealFillAnswer = useCallback(() => {
@@ -706,6 +697,7 @@ export function QuizMode({
     stopAllAppAudio();
     setWordAudioState('idle');
     setFillResult('wrong');
+    playWrongSfx();
     recordOutcome(currentQuestion.card, false);
   }, [currentQuestion, fillResult, recordOutcome]);
 
@@ -1755,13 +1747,17 @@ export function SpeedMatchGame({
 
       if (nextMatched.length >= pairs.length) {
         stopAllAppAudio();
+        playMilestoneOrSuccessSfx();
         const finalMs = startedAt ? Date.now() - startedAt : elapsedMs;
         setElapsedMs(finalMs);
         setIsFinished(true);
         setBestTimeMs((prev) => (prev === null ? finalMs : Math.min(prev, finalMs)));
         onRecordMatchComplete?.();
+      } else {
+        playCorrectSfx();
       }
     } else {
+      playWrongSfx();
       setMistakes((m) => m + 1);
       setMismatchPair({ arId, enId });
       if (mismatchTimerRef.current !== null) {
