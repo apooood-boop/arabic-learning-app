@@ -167,7 +167,19 @@ export function UserManagementModal({
     if (!currentUser || !isAdminUser(currentUser)) return;
     try {
       const snap = runAdminHealthCheck(currentUser, vocabCards, analysisCache);
-      setHealth(snap);
+      setHealth((prev) =>
+        prev && (prev.serverRuntime || prev.geminiKeySource)
+          ? {
+              ...snap,
+              apiKeyConfigured: prev.apiKeyConfigured,
+              apiKeyMasked: prev.apiKeyMasked,
+              apiKeyFormat: prev.apiKeyFormat,
+              geminiKeySource: prev.geminiKeySource,
+              serverRuntime: prev.serverRuntime,
+              geminiStatusSummary: prev.geminiStatusSummary,
+            }
+          : snap
+      );
       setLastScannedAt(snap.checkedAt);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to inspect system health.');
