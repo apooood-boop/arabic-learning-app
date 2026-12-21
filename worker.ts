@@ -724,7 +724,13 @@ function encodeStoragePath(objectPath: string): string {
     .join('/');
 }
 
-async function buildTtsStorageObjectPath(params: {
+interface CanonicalTtsCacheDescriptor {
+  l1Key: string;
+  storagePath: string;
+  hashHex: string;
+}
+
+async function buildCanonicalTtsCacheDescriptor(params: {
   text: string;
   level: 'beginner' | 'intermediate' | 'advanced';
   mode: 'word' | 'example' | 'sentence';
@@ -734,10 +740,20 @@ async function buildTtsStorageObjectPath(params: {
   voice: string;
   style?: string;
   format: string;
-}): Promise<string> {
-  const normalizedText = params.text.normalize('NFC').replace(/\s+/g, ' ').trim();
-  const normalizedStyle = (params.style || 'default').replace(/\s+/g, ' ').trim().toLowerCase();
+}): Promise<CanonicalTtsCacheDescriptor> {
+  const normalizedText = params.text
+    .normalize('NFC')
+    .replace(/\u0640/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const normalizedStyle = (params.style || 'default')
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
   const normalizedSpeed = (params.speed || params.pace).trim().toLowerCase();
+  const normalizedModel = params.model.trim().toLowerCase();
+  const normalizedVoice = params.voice.trim().toLowerCase();
   const normalizedFormat = params.format.trim().toLowerCase().replace(/[^a-z0-9]/g, '') || 'wav';
 
   const canonical = JSON.stringify({
@@ -747,8 +763,8 @@ async function buildTtsStorageObjectPath(params: {
     mode: params.mode,
     pace: params.pace,
     speed: normalizedSpeed,
-    model: params.model,
-    voice: params.voice,
+    model: normalizedModel,
+    voice: normalizedVoice,
     style: normalizedStyle,
     format: normalizedFormat,
   });
@@ -758,7 +774,11 @@ async function buildTtsStorageObjectPath(params: {
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
 
-  return `tts/${params.level}/${hashHex}.${normalizedFormat}`;
+  return {
+    l1Key: `tts::v4::${params.level}::${hashHex}.${normalizedFormat}`,
+    storagePath: `tts/${params.level}/${hashHex}.${normalizedFormat}`,
+    hashHex,
+  };
 }
 
 async function readTtsAudioFromSupabaseStorage(
@@ -1201,7 +1221,19 @@ async function handleWorkerTtsRequest(
     return jsonResponse({ error: 'Arabic text is required for TTS.' }, 400);
   }
 
-  const cacheKey = `gemini::v4::${level}::${mode}::${pace}::${rawRate}::${ttsPrimaryModel}::${audioFormat}::${hasExplicitCustomStyle ? styleHint : 'default'}::${cleanText}`;
+  const cacheDescriptor = await buildCanonicalTtsCacheDescriptor({
+    text: cleanText,
+    level,
+    mode,
+    pace,
+    speed: rawRate,
+    model: ttsPrimaryModel,
+    voice: ttsVoice,
+    style: hasExplicitCustomStyle ? styleHint : 'default',
+    format: audioFormat,
+  });
+  const cacheKey = cacheDescriptor.l1Key;
+  const storageObjectPath = cacheDescriptor.storagePath;
   const cachedAudio = workerTtsCache.get(cacheKey);
   if (cachedAudio) {
     return audioBytesResponse(
@@ -1215,20 +1247,8 @@ async function handleWorkerTtsRequest(
 
   const { cfg: supabaseStorageCfg, debugReason: storageConfigMissingReason } =
     await getWorkerSupabaseStorageConfig(env);
-  let storageObjectPath = '';
   if (supabaseStorageCfg) {
     try {
-      storageObjectPath = await buildTtsStorageObjectPath({
-        text: cleanText,
-        level,
-        mode,
-        pace,
-        speed: rawRate,
-        model: ttsPrimaryModel,
-        voice: ttsVoice,
-        style: hasExplicitCustomStyle ? styleHint : 'default',
-        format: audioFormat,
-      });
       const storedAudio = await readTtsAudioFromSupabaseStorage(
         supabaseStorageCfg,
         storageObjectPath
