@@ -64,6 +64,10 @@ interface WorkerSecretBinding {
   key?: string;
 }
 
+interface WorkerExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
 interface WorkerEnv {
   GEMINI_API_KEY?: string | WorkerSecretBinding;
   GOOGLE_GEMINI_API_KEY?: string | WorkerSecretBinding;
@@ -77,6 +81,7 @@ interface WorkerEnv {
   VITE_SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   VITE_SUPABASE_ANON_KEY?: string;
+  SUPABASE_ANON_KEY?: string;
   ASSETS?: WorkerAssetsBinding;
   [key: string]: unknown;
 }
@@ -86,7 +91,7 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-goog-api-key',
   'Access-Control-Expose-Headers':
-    'Content-Type, X-Qalam-Tts-Source, X-Qalam-Tts-Fallback-Reason, X-Qalam-Tts-Model',
+    'Content-Type, X-Qalam-Tts-Source, X-Qalam-Tts-Fallback-Reason, X-Qalam-Tts-Model, X-TTS-Cache',
 };
 
 function jsonResponse(
@@ -619,7 +624,7 @@ function audioBytesResponse(
   contentType: string,
   ttsSource: 'gemini' | 'fallback',
   cacheControl: string,
-  extraMeta?: { model?: string; fallbackReason?: string }
+  extraMeta?: { model?: string; fallbackReason?: string; cacheStatus?: 'HIT' | 'MISS' }
 ): Response {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
@@ -635,10 +640,160 @@ function audioBytesResponse(
   if (extraMeta?.fallbackReason) {
     headers['X-Qalam-Tts-Fallback-Reason'] = extraMeta.fallbackReason;
   }
+  if (extraMeta?.cacheStatus) {
+    headers['X-TTS-Cache'] = extraMeta.cacheStatus;
+  }
   return new Response(copy.buffer, {
     status: 200,
     headers,
   });
+}
+
+const SUPABASE_TTS_CACHE_BUCKET = 'qalam-tts-cache';
+
+interface WorkerSupabaseStorageConfig {
+  supabaseUrl: string;
+  apiKey: string;
+}
+
+function getWorkerSupabaseStorageConfig(env: WorkerEnv): WorkerSupabaseStorageConfig | null {
+  const supabaseUrl = (
+    typeof env?.SUPABASE_URL === 'string' && env.SUPABASE_URL.trim()
+      ? env.SUPABASE_URL
+      : typeof env?.VITE_SUPABASE_URL === 'string'
+        ? env.VITE_SUPABASE_URL
+        : ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const serviceKey =
+    typeof env?.SUPABASE_SERVICE_ROLE_KEY === 'string'
+      ? env.SUPABASE_SERVICE_ROLE_KEY.trim()
+      : '';
+  const anonKey =
+    typeof env?.VITE_SUPABASE_ANON_KEY === 'string' && env.VITE_SUPABASE_ANON_KEY.trim()
+      ? env.VITE_SUPABASE_ANON_KEY.trim()
+      : typeof env?.SUPABASE_ANON_KEY === 'string'
+        ? env.SUPABASE_ANON_KEY.trim()
+        : '';
+  const apiKey = serviceKey || anonKey;
+  if (!supabaseUrl || !apiKey) return null;
+  return { supabaseUrl, apiKey };
+}
+
+function encodeStoragePath(objectPath: string): string {
+  return objectPath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
+async function buildTtsStorageObjectPath(params: {
+  text: string;
+  level: 'beginner' | 'intermediate' | 'advanced';
+  mode: 'word' | 'example' | 'sentence';
+  pace: 'slow' | 'medium' | 'natural';
+  speed?: string;
+  model: string;
+  voice: string;
+  style?: string;
+  format: string;
+}): Promise<string> {
+  const normalizedText = params.text.normalize('NFC').replace(/\s+/g, ' ').trim();
+  const normalizedStyle = (params.style || 'default').replace(/\s+/g, ' ').trim().toLowerCase();
+  const normalizedSpeed = (params.speed || params.pace).trim().toLowerCase();
+  const normalizedFormat = params.format.trim().toLowerCase().replace(/[^a-z0-9]/g, '') || 'wav';
+
+  const canonical = JSON.stringify({
+    v: 'v4',
+    text: normalizedText,
+    level: params.level,
+    mode: params.mode,
+    pace: params.pace,
+    speed: normalizedSpeed,
+    model: params.model,
+    voice: params.voice,
+    style: normalizedStyle,
+    format: normalizedFormat,
+  });
+
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  const hashHex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+
+  return `tts/${params.level}/${hashHex}.${normalizedFormat}`;
+}
+
+async function readTtsAudioFromSupabaseStorage(
+  cfg: WorkerSupabaseStorageConfig | null,
+  objectPath: string
+): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+  if (!cfg || !objectPath) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const encodedPath = encodeStoragePath(objectPath);
+    const resp = await fetch(
+      `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`,
+      {
+        method: 'GET',
+        headers: {
+          apikey: cfg.apiKey,
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        signal: controller.signal,
+      }
+    );
+    if (!resp.ok) return null;
+    const buffer = await resp.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (bytes.byteLength <= 44) return null;
+    const rawContentType = resp.headers.get('content-type') || '';
+    const contentType = /^audio\//i.test(rawContentType) ? rawContentType : 'audio/wav';
+    return { bytes, contentType };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function uploadTtsAudioToSupabaseStorage(
+  cfg: WorkerSupabaseStorageConfig | null,
+  objectPath: string,
+  bytes: Uint8Array,
+  contentType: string,
+  ctx?: WorkerExecutionContext
+): void {
+  if (!cfg || !objectPath || bytes.byteLength <= 44) return;
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const encodedPath = encodeStoragePath(objectPath);
+  const uploadTask = fetch(
+    `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`,
+    {
+      method: 'POST',
+      headers: {
+        apikey: cfg.apiKey,
+        Authorization: `Bearer ${cfg.apiKey}`,
+        'Content-Type': contentType,
+        'x-upsert': 'true',
+        'cache-control': '31536000',
+      },
+      body: copy.buffer,
+    }
+  )
+    .then(() => undefined)
+    .catch(() => undefined);
+
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    try {
+      ctx.waitUntil(uploadTask);
+    } catch {
+      // Silently ignore waitUntil errors so audio playback is unaffected
+    }
+  }
 }
 
 function extractInteractionsAudio(outer: unknown): { data: string; mimeType?: string } | null {
@@ -921,7 +1076,8 @@ async function runWorkerGeminiTextJson<T>(params: {
 async function handleWorkerTtsRequest(
   request: Request,
   url: URL,
-  env: WorkerEnv
+  env: WorkerEnv,
+  ctx?: WorkerExecutionContext
 ): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'POST') {
     return methodNotAllowedResponse(request.method, ['GET', 'POST']);
@@ -942,6 +1098,30 @@ async function handleWorkerTtsRequest(
     sourceObj.pace === 'natural' || sourceObj.pace === 'slow'
       ? sourceObj.pace
       : 'medium';
+  const level: 'beginner' | 'intermediate' | 'advanced' =
+    sourceObj.level === 'beginner' ||
+    sourceObj.level === 'intermediate' ||
+    sourceObj.level === 'advanced'
+      ? sourceObj.level
+      : pace === 'slow'
+        ? 'beginner'
+        : pace === 'natural'
+          ? 'advanced'
+          : 'intermediate';
+  const rawRate =
+    typeof sourceObj.rate === 'number' && Number.isFinite(sourceObj.rate)
+      ? String(Number(sourceObj.rate.toFixed(2)))
+      : typeof sourceObj.rate === 'string' && sourceObj.rate.trim()
+        ? sourceObj.rate.trim().slice(0, 12)
+        : pace;
+  const rawFormat =
+    typeof sourceObj.format === 'string' && sourceObj.format.trim()
+      ? sourceObj.format.trim().toLowerCase()
+      : 'wav';
+  const audioFormat = rawFormat === 'mp3' || rawFormat === 'ogg' ? rawFormat : 'wav';
+  const ttsPrimaryModel = 'gemini-3.8-flash-lite-tts';
+  const ttsVoice = 'Kore';
+
   const rawStyle = typeof sourceObj.style === 'string' ? sourceObj.style.trim() : '';
   const hasExplicitCustomStyle =
     Boolean(rawStyle) && !/at normal tempo/i.test(rawStyle);
@@ -973,15 +1153,50 @@ async function handleWorkerTtsRequest(
     return jsonResponse({ error: 'Arabic text is required for TTS.' }, 400);
   }
 
-  const cacheKey = `gemini::v4::${mode}::${pace}::${cleanText}`;
+  const cacheKey = `gemini::v4::${level}::${mode}::${pace}::${rawRate}::${ttsPrimaryModel}::${audioFormat}::${hasExplicitCustomStyle ? styleHint : 'default'}::${cleanText}`;
   const cachedAudio = workerTtsCache.get(cacheKey);
   if (cachedAudio) {
     return audioBytesResponse(
       cachedAudio.bytes,
       cachedAudio.contentType,
       'gemini',
-      'public, max-age=86400'
+      'public, max-age=86400',
+      { cacheStatus: 'HIT' }
     );
+  }
+
+  const supabaseStorageCfg = getWorkerSupabaseStorageConfig(env);
+  let storageObjectPath = '';
+  if (supabaseStorageCfg) {
+    try {
+      storageObjectPath = await buildTtsStorageObjectPath({
+        text: cleanText,
+        level,
+        mode,
+        pace,
+        speed: rawRate,
+        model: ttsPrimaryModel,
+        voice: ttsVoice,
+        style: hasExplicitCustomStyle ? styleHint : 'default',
+        format: audioFormat,
+      });
+      const storedAudio = await readTtsAudioFromSupabaseStorage(
+        supabaseStorageCfg,
+        storageObjectPath
+      );
+      if (storedAudio) {
+        setWorkerTtsCache(cacheKey, storedAudio);
+        return audioBytesResponse(
+          storedAudio.bytes,
+          storedAudio.contentType,
+          'gemini',
+          'public, max-age=86400',
+          { cacheStatus: 'HIT' }
+        );
+      }
+    } catch {
+      // Safe fallback: proceed to Gemini TTS generation if Storage lookup fails
+    }
   }
 
   const { apiKey } = await resolveWorkerGeminiKey(env);
@@ -1090,12 +1305,19 @@ async function handleWorkerTtsRequest(
           const wavBytes = ensureWavBytes(rawBytes, inlineAudio.mimeType);
           if (wavBytes.byteLength > 44) {
             setWorkerTtsCache(cacheKey, { bytes: wavBytes, contentType: 'audio/wav' });
+            uploadTtsAudioToSupabaseStorage(
+              supabaseStorageCfg,
+              storageObjectPath,
+              wavBytes,
+              'audio/wav',
+              ctx
+            );
             return audioBytesResponse(
               wavBytes,
               'audio/wav',
               'gemini',
               'public, max-age=86400',
-              { model: attempt.model }
+              { model: attempt.model, cacheStatus: 'MISS' }
             );
           }
         }
@@ -1166,12 +1388,19 @@ async function handleWorkerTtsRequest(
             const wavBytes = ensureWavBytes(rawBytes, inlineAudio.mimeType);
             if (wavBytes.byteLength > 44) {
               setWorkerTtsCache(cacheKey, { bytes: wavBytes, contentType: 'audio/wav' });
+              uploadTtsAudioToSupabaseStorage(
+                supabaseStorageCfg,
+                storageObjectPath,
+                wavBytes,
+                'audio/wav',
+                ctx
+              );
               return audioBytesResponse(
                 wavBytes,
                 'audio/wav',
                 'gemini',
                 'public, max-age=86400',
-                { model: 'gemini-2.5-flash-preview-tts' }
+                { model: 'gemini-2.5-flash-preview-tts', cacheStatus: 'MISS' }
               );
             }
           }
@@ -2133,7 +2362,11 @@ export default {
     ctx.waitUntil(task);
   },
 
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: WorkerEnv,
+    ctx?: WorkerExecutionContext
+  ): Promise<Response> {
     const url = new URL(request.url);
     const pathname =
       url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
@@ -2146,7 +2379,7 @@ export default {
     }
 
     if (pathname === '/api/tts') {
-      return handleWorkerTtsRequest(request, url, env);
+      return handleWorkerTtsRequest(request, url, env, ctx);
     }
 
     if (pathname === '/api/word/analyze-batch') {
