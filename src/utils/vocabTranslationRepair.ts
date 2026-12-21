@@ -59,6 +59,7 @@ export interface TranslationRepairBreakdown {
   examples: number;
   roots: number;
   partsOfSpeech: number;
+  wordTypes?: number;
 }
 
 export interface TranslationRepairSummary {
@@ -82,14 +83,37 @@ const GENERIC_POS_REGEX = /^(word|vocabulary|translation|meaning|unknown|n\/a|no
 const PLACEHOLDER_EXAMPLE_REGEX =
   /temporarily busy|مشغولة مؤقتًا|translation pending|pending translation|original sentence from your|from your beginner reading passage/i;
 
+function extractMeaningText(
+  value: { englishMeaning?: string; translation?: string } | null | undefined
+): string {
+  if (!value) return '';
+  return value.englishMeaning?.trim() || value.translation?.trim() || '';
+}
+
+function isPhraseOrIdiomCard(
+  card: Pick<
+    VocabCard,
+    'word' | 'wordWithTashkeel' | 'wordType' | 'partOfSpeech' | 'isPhrase' | 'phraseCategory'
+  >
+): boolean {
+  if (card.isPhrase === true) return true;
+  if (card.phraseCategory) return true;
+  const pos = (card.partOfSpeech || '').trim().toLowerCase();
+  if (/\b(phrase|idiom|collocation|expression|connector)\b/.test(pos)) return true;
+  const arType = stripTashkeel((card.wordType || '').trim());
+  if (/عبارة|تركيب|اصطلاح|ربط/.test(arType)) return true;
+  return getCardPhraseMeta(card).isPhrase;
+}
+
 export function isCardMissingOrPlaceholderTranslation(
   card:
-    | (Pick<VocabCard, 'englishMeaning'> & Partial<Pick<VocabCard, 'word' | 'wordWithTashkeel'>>)
+    | (Pick<VocabCard, 'englishMeaning'> &
+        Partial<Pick<VocabCard, 'word' | 'wordWithTashkeel'> & { translation?: string }>)
     | null
     | undefined
 ): boolean {
   if (!card) return false;
-  const meaning = card.englishMeaning?.trim() || '';
+  const meaning = extractMeaningText(card);
   if (!meaning) return true;
   if (isFakePlaceholderTranslation({ englishMeaning: meaning })) return true;
 
@@ -149,20 +173,28 @@ export function getVocabCardRepairIssues(card: VocabCard | null | undefined): Vo
     issues.push('examples');
   }
 
+  const isPhrase = isPhraseOrIdiomCard(card);
   const effectiveWordType = inferArabicWordType(card.wordType || card.partOfSpeech);
   const wordCount = countArabicWords(card.wordWithTashkeel || card.word || '');
   const expectsRoot =
-    effectiveWordType !== 'حرف' && effectiveWordType !== 'ضمير' && wordCount <= 1;
+    !isPhrase && effectiveWordType !== 'حرف' && effectiveWordType !== 'ضمير' && wordCount <= 1;
   if (expectsRoot && !formatMinimalArabicRoot(card.root)) {
     issues.push('root');
   }
 
   const rawWordType = stripTashkeel((card.wordType || '').trim());
-  const hasValidWordType = Boolean(rawWordType && VALID_ARABIC_WORD_TYPES.has(rawWordType));
   const rawPos = (card.partOfSpeech || '').trim();
+  const hasValidWordType = Boolean(
+    rawWordType &&
+      (VALID_ARABIC_WORD_TYPES.has(rawWordType) ||
+        (isPhrase && /عبارة|تركيب|اصطلاح|ربط/.test(rawWordType)))
+  );
   const hasValidPos = Boolean(rawPos && !GENERIC_POS_REGEX.test(rawPos));
   if (!hasValidWordType || !hasValidPos) {
-    issues.push('partOfSpeech');
+    // For phrases/idioms with a valid English category label (e.g. Phrase/Idiom), only flag if both are missing/invalid
+    if (!(isPhrase && hasValidPos && !rawWordType)) {
+      issues.push('partOfSpeech');
+    }
   }
 
   return issues;
@@ -286,7 +318,7 @@ export async function repairMissingCardTranslations(params: {
         affectedCount: 0,
         fixedCount: 0,
         retryCount: 0,
-        fixedBreakdown: { translations: 0, examples: 0, roots: 0, partsOfSpeech: 0 },
+        fixedBreakdown: { translations: 0, examples: 0, roots: 0, partsOfSpeech: 0, wordTypes: 0 },
         fixedWords: [],
         retryItems: [],
         supabaseAttempted: false,
@@ -313,7 +345,7 @@ export async function repairMissingCardTranslations(params: {
       affectedCount: 0,
       fixedCount: 0,
       retryCount: 0,
-      fixedBreakdown: { translations: 0, examples: 0, roots: 0, partsOfSpeech: 0 },
+      fixedBreakdown: { translations: 0, examples: 0, roots: 0, partsOfSpeech: 0, wordTypes: 0 },
       fixedWords: [],
       retryItems: [],
       supabaseAttempted: false,
@@ -331,6 +363,7 @@ export async function repairMissingCardTranslations(params: {
     examples: 0,
     roots: 0,
     partsOfSpeech: 0,
+    wordTypes: 0,
   };
 
   const nextAnalysisCache: Record<string, WordAnalysis> = {};
@@ -573,7 +606,16 @@ export async function repairMissingCardTranslations(params: {
           throw lastAttemptError ?? new Error(batchErrorMessage || 'Failed to analyze card.');
         }
 
-        const resolvedAnalysis: WordAnalysis = analysis ?? {
+        const normalizedAnalysis: WordAnalysis | null = analysis
+          ? {
+              ...analysis,
+              englishMeaning: extractMeaningText(
+                analysis as WordAnalysis & { translation?: string }
+              ),
+            }
+          : null;
+
+        const resolvedAnalysis: WordAnalysis = normalizedAnalysis ?? {
           word: displayWord,
           wordWithTashkeel: lexiconMatch?.wordWithTashkeel || displayWord,
           vocalizedWord: lexiconMatch?.vocalizedWord || displayWord,
@@ -589,19 +631,23 @@ export async function repairMissingCardTranslations(params: {
             'Gemini API free quota temporarily exceeded — please retry shortly.',
         };
 
-        const isGeminiValid = Boolean(analysis) && !isFakePlaceholderTranslation(analysis);
+        const isGeminiValid =
+          Boolean(normalizedAnalysis) && !isFakePlaceholderTranslation(normalizedAnalysis);
 
-        // 1. Translation
+        // 1. Translation (always prefer englishMeaning, falling back to translation)
         const needsTranslation = issues.includes('translation');
         let nextMeaning = card.englishMeaning;
         let fixedTranslation = false;
 
         if (needsTranslation) {
-          const candidateMeaning = isGeminiValid
-            ? resolvedAnalysis.englishMeaning.trim()
-            : lexiconMatch && !isFakePlaceholderTranslation(lexiconMatch)
-              ? lexiconMatch.englishMeaning.trim()
+          const geminiMeaning = isGeminiValid
+            ? extractMeaningText(resolvedAnalysis as WordAnalysis & { translation?: string })
+            : '';
+          const lexiconMeaning =
+            lexiconMatch && !isFakePlaceholderTranslation(lexiconMatch)
+              ? extractMeaningText(lexiconMatch as WordAnalysis & { translation?: string })
               : '';
+          const candidateMeaning = geminiMeaning || lexiconMeaning;
 
           if (
             candidateMeaning &&
@@ -616,11 +662,16 @@ export async function repairMissingCardTranslations(params: {
           }
         }
 
-        // 2. Part of Speech & Arabic Word Type (نوع الكلمة)
+        // 2. Word Type (نوع الكلمة) with fallback to Part of Speech
         const needsPos = issues.includes('partOfSpeech');
         const candidatePos =
           (isGeminiValid ? resolvedAnalysis.partOfSpeech?.trim() : '') ||
           lexiconMatch?.partOfSpeech?.trim() ||
+          '';
+        const candidateWordTypeRaw =
+          (isGeminiValid ? resolvedAnalysis.wordType?.trim() : '') ||
+          lexiconMatch?.wordType?.trim() ||
+          candidatePos ||
           '';
         const currentPosValid =
           Boolean(card.partOfSpeech?.trim()) && !GENERIC_POS_REGEX.test(card.partOfSpeech.trim());
@@ -632,30 +683,48 @@ export async function repairMissingCardTranslations(params: {
               : card.partOfSpeech || 'Noun';
 
         const currentWordTypeClean = stripTashkeel((card.wordType || '').trim());
+        const phraseMetaForRepair = getCardPhraseMeta({
+          word: displayWord,
+          wordWithTashkeel: displayWord,
+          wordType: resolvedAnalysis.wordType || card.wordType || candidateWordTypeRaw,
+          partOfSpeech: nextPartOfSpeech,
+          isPhrase: card.isPhrase || resolvedAnalysis.isPhrase,
+          phraseCategory: card.phraseCategory || resolvedAnalysis.phraseCategory,
+        });
         const currentWordTypeValid = Boolean(
-          currentWordTypeClean && VALID_ARABIC_WORD_TYPES.has(currentWordTypeClean)
+          currentWordTypeClean &&
+            (VALID_ARABIC_WORD_TYPES.has(currentWordTypeClean) ||
+              (phraseMetaForRepair.isPhrase && /عبارة|تركيب|اصطلاح|ربط/.test(currentWordTypeClean)))
         );
         const enrichedMeta = enrichWordMeta(
           displayWord,
           nextPartOfSpeech,
-          currentWordTypeValid ? card.wordType : resolvedAnalysis.wordType || lexiconMatch?.wordType,
+          currentWordTypeValid
+            ? card.wordType
+            : resolvedAnalysis.wordType || lexiconMatch?.wordType || candidateWordTypeRaw,
           card.root || resolvedAnalysis.root || lexiconMatch?.root
         );
-        const nextWordType = currentWordTypeValid
-          ? currentWordTypeClean
-          : inferArabicWordType(
-              resolvedAnalysis.wordType ||
-                lexiconMatch?.wordType ||
-                enrichedMeta.wordType ||
-                nextPartOfSpeech
-            );
-        const fixedPos =
-          needsPos &&
-          VALID_ARABIC_WORD_TYPES.has(stripTashkeel(nextWordType)) &&
-          !GENERIC_POS_REGEX.test(nextPartOfSpeech);
+        const nextWordType = phraseMetaForRepair.isPhrase
+          ? phraseMetaForRepair.labelAr
+          : currentWordTypeValid
+            ? currentWordTypeClean
+            : inferArabicWordType(
+                resolvedAnalysis.wordType ||
+                  lexiconMatch?.wordType ||
+                  enrichedMeta.wordType ||
+                  nextPartOfSpeech
+              );
+        const cleanNextWordType = stripTashkeel((nextWordType || '').trim());
+        const hasValidNextWordType = Boolean(
+          cleanNextWordType &&
+            (VALID_ARABIC_WORD_TYPES.has(cleanNextWordType) ||
+              (phraseMetaForRepair.isPhrase && /عبارة|تركيب|اصطلاح|ربط/.test(cleanNextWordType)))
+        );
+        const hasValidNextPos = Boolean(nextPartOfSpeech && !GENERIC_POS_REGEX.test(nextPartOfSpeech));
+        const fixedWordType = needsPos && (hasValidNextWordType || hasValidNextPos);
 
-        // 3. Arabic Root (الجذر)
-        const needsRoot = issues.includes('root');
+        // 3. Arabic Root (الجذر) — skip phrases & idioms
+        const needsRoot = issues.includes('root') && !phraseMetaForRepair.isPhrase;
         const existingRoot = formatMinimalArabicRoot(card.root);
         const candidateRoot =
           formatMinimalArabicRoot(resolvedAnalysis.root) ||
@@ -694,9 +763,10 @@ export async function repairMissingCardTranslations(params: {
           repairedFields.push('root');
           breakdown.roots += 1;
         }
-        if (fixedPos) {
+        if (fixedWordType) {
           repairedFields.push('partOfSpeech');
           breakdown.partsOfSpeech += 1;
+          breakdown.wordTypes = (breakdown.wordTypes ?? 0) + 1;
         }
 
         if (repairedFields.length === 0) {
@@ -807,10 +877,10 @@ export async function repairMissingCardTranslations(params: {
         // Immediately persist each repaired card so progress is never lost if the batch stops early
         params.onCardsRepaired(safeCards.map((existing) => repairedById.get(existing.id) ?? existing));
 
-        if (isGeminiValid && analysis) {
+        if (isGeminiValid && normalizedAnalysis) {
           const cacheWordKey = normalizeArabicWord(nextWordWithTashkeel);
           if (cacheWordKey) {
-            nextAnalysisCache[cacheWordKey] = analysis;
+            nextAnalysisCache[cacheWordKey] = normalizedAnalysis;
             cacheTouched = true;
             params.onAnalysisCacheRepaired?.({ ...nextAnalysisCache });
           }
