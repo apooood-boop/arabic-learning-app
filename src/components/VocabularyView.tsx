@@ -2245,7 +2245,7 @@ export function VocabularyView({
 
                         {repairSummary.fixedBreakdown && repairSummary.fixedCount > 0 && (
                           <p dir="rtl" lang="ar" className="font-arabic-cairo text-[11px] text-[#3B4D2B]">
-                            التفاصيل: ترجمة ({repairSummary.fixedBreakdown.translations}) · أمثلة ({repairSummary.fixedBreakdown.examples}) · الجذر ({repairSummary.fixedBreakdown.roots}) · نوع الكلمة ({repairSummary.fixedBreakdown.partsOfSpeech})
+                            التفاصيل: ترجمة ({repairSummary.fixedBreakdown.translations}) · أمثلة ({repairSummary.fixedBreakdown.examples}) · الجذر ({repairSummary.fixedBreakdown.roots}) · نوع الكلمة ({repairSummary.fixedBreakdown.wordTypes ?? repairSummary.fixedBreakdown.partsOfSpeech})
                           </p>
                         )}
 
