@@ -781,11 +781,17 @@ async function buildCanonicalTtsCacheDescriptor(params: {
   };
 }
 
+interface SupabaseTtsReadResult {
+  audio: { bytes: Uint8Array; contentType: string } | null;
+  debugReason: string;
+}
+
 async function readTtsAudioFromSupabaseStorage(
   cfg: WorkerSupabaseStorageConfig | null,
   objectPath: string
-): Promise<{ bytes: Uint8Array; contentType: string } | null> {
-  if (!cfg || !objectPath) return null;
+): Promise<SupabaseTtsReadResult> {
+  if (!cfg) return { audio: null, debugReason: 'missing-url' };
+  if (!objectPath) return { audio: null, debugReason: 'missing-object-path' };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2500);
   try {
@@ -801,15 +807,25 @@ async function readTtsAudioFromSupabaseStorage(
         signal: controller.signal,
       }
     );
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      if ((resp.status === 401 || resp.status === 403) && !cfg.hasServiceKey) {
+        return { audio: null, debugReason: `read-${resp.status}-no-service-key` };
+      }
+      return { audio: null, debugReason: `read-${resp.status}` };
+    }
     const buffer = await resp.arrayBuffer();
     const bytes = new Uint8Array(buffer);
-    if (bytes.byteLength <= 44) return null;
+    if (bytes.byteLength <= 44) {
+      return { audio: null, debugReason: 'read-too-short' };
+    }
     const rawContentType = resp.headers.get('content-type') || '';
     const contentType = /^audio\//i.test(rawContentType) ? rawContentType : 'audio/wav';
-    return { bytes, contentType };
-  } catch {
-    return null;
+    return { audio: { bytes, contentType }, debugReason: 'storage-hit' };
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return { audio: null, debugReason: 'read-timeout' };
+    }
+    return { audio: null, debugReason: 'read-error' };
   } finally {
     clearTimeout(timer);
   }
@@ -1234,6 +1250,35 @@ async function handleWorkerTtsRequest(
   });
   const cacheKey = cacheDescriptor.l1Key;
   const storageObjectPath = cacheDescriptor.storagePath;
+
+  // 1. Always read from Supabase Storage (`qalam-tts-cache`) FIRST before cooldown or Gemini
+  const { cfg: supabaseStorageCfg, debugReason: storageConfigMissingReason } =
+    await getWorkerSupabaseStorageConfig(env);
+  let storageReadDebug: string = storageConfigMissingReason || 'missing-url';
+  if (supabaseStorageCfg) {
+    try {
+      const storageLookup = await readTtsAudioFromSupabaseStorage(
+        supabaseStorageCfg,
+        storageObjectPath
+      );
+      storageReadDebug = storageLookup.debugReason;
+      if (storageLookup.audio) {
+        setWorkerTtsCache(cacheKey, storageLookup.audio);
+        return audioBytesResponse(
+          storageLookup.audio.bytes,
+          storageLookup.audio.contentType,
+          'gemini',
+          'public, max-age=86400',
+          { cacheStatus: 'HIT', cacheDebug: 'storage-hit' }
+        );
+      }
+    } catch {
+      storageReadDebug = 'read-error';
+      // Safe fallback: proceed to in-memory cache / Gemini TTS if Storage lookup fails
+    }
+  }
+
+  // 2. Check L1 worker memory cache before cooldown or Gemini
   const cachedAudio = workerTtsCache.get(cacheKey);
   if (cachedAudio) {
     return audioBytesResponse(
@@ -1243,29 +1288,6 @@ async function handleWorkerTtsRequest(
       'public, max-age=86400',
       { cacheStatus: 'HIT', cacheDebug: 'memory-hit' }
     );
-  }
-
-  const { cfg: supabaseStorageCfg, debugReason: storageConfigMissingReason } =
-    await getWorkerSupabaseStorageConfig(env);
-  if (supabaseStorageCfg) {
-    try {
-      const storedAudio = await readTtsAudioFromSupabaseStorage(
-        supabaseStorageCfg,
-        storageObjectPath
-      );
-      if (storedAudio) {
-        setWorkerTtsCache(cacheKey, storedAudio);
-        return audioBytesResponse(
-          storedAudio.bytes,
-          storedAudio.contentType,
-          'gemini',
-          'public, max-age=86400',
-          { cacheStatus: 'HIT', cacheDebug: 'storage-hit' }
-        );
-      }
-    } catch {
-      // Safe fallback: proceed to Gemini TTS generation if Storage lookup fails
-    }
   }
 
   const { apiKey } = await resolveWorkerGeminiKey(env);
@@ -1487,6 +1509,13 @@ async function handleWorkerTtsRequest(
     }
   }
 
+  const fallbackCacheDebug =
+    fallbackReason === 'quota_429'
+      ? `${storageReadDebug};quota_429`
+      : fallbackReason === 'cooldown'
+        ? `${storageReadDebug};cooldown`
+        : `${storageReadDebug};skipped-fallback`;
+
   const cachedFallback = workerTtsFallbackCache.get(cacheKey);
   if (cachedFallback && cachedFallback.expiresAt > Date.now()) {
     return audioBytesResponse(
@@ -1494,7 +1523,7 @@ async function handleWorkerTtsRequest(
       cachedFallback.contentType,
       'fallback',
       'no-store',
-      { fallbackReason, cacheDebug: storageConfigMissingReason || 'skipped-fallback' }
+      { fallbackReason, cacheDebug: fallbackCacheDebug }
     );
   }
 
@@ -1531,7 +1560,7 @@ async function handleWorkerTtsRequest(
     setWorkerTtsFallbackCache(cacheKey, { bytes: merged, contentType: 'audio/mpeg' });
     return audioBytesResponse(merged, 'audio/mpeg', 'fallback', 'no-store', {
       fallbackReason,
-      cacheDebug: storageConfigMissingReason || 'skipped-fallback',
+      cacheDebug: fallbackCacheDebug,
     });
   } catch {
     return jsonResponse(
