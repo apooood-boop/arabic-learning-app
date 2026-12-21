@@ -32,6 +32,17 @@ export const ROLE_LABELS: Record<UserRole, { ar: string; en: string }> = {
   admin: { ar: 'أدمن', en: 'Admin' },
 };
 
+function formatRegistrationDate(raw: number | string | undefined): string {
+  if (!raw) return '—';
+  const ms = typeof raw === 'number' ? raw : Date.parse(String(raw));
+  if (!Number.isFinite(ms) || ms <= 0) return '—';
+  const d = new Date(ms);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}/${mm}/${dd}`;
+}
+
 interface AdminUsersTabProps {
   currentUser: AuthUser;
   accounts: AdminManagedAccount[];
@@ -332,8 +343,8 @@ export function AdminUsersTab({
                     : 'border-[#DCE5D3]'
                 }`}
               >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-3">
+                  <div className="flex items-center gap-3 min-w-0 w-full sm:flex-1">
                     <span
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${
                         acc.isPrimaryOwner
@@ -347,52 +358,58 @@ export function AdminUsersTab({
                     >
                       {getUserInitials(acc.name)}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-sm font-bold text-[#1F2718] break-words">
+                    <div className="min-w-0 flex-1 overflow-hidden">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <p className="text-sm font-bold text-[#1F2718] break-words min-w-0">
                           {acc.name}
                         </p>
                         {isSelf && (
-                          <span className="rounded-md bg-[#EEF2E9] px-1.5 py-0.5 text-[10px] font-semibold text-[#2D3B22]">
+                          <span className="shrink-0 rounded-md bg-[#EEF2E9] px-1.5 py-0.5 text-[10px] font-semibold text-[#2D3B22]">
                             You · أنت
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-[#4A5543] break-words">{acc.email}</p>
+                      <p
+                        dir="ltr"
+                        title={acc.email}
+                        className="mt-0.5 block w-full min-w-0 truncate text-right text-xs text-[#4A5543]"
+                      >
+                        {acc.email}
+                      </p>
                     </div>
                   </div>
 
                   {/* Spendable Balance & Role Badges */}
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 sm:shrink-0">
                     <span
                       title="الرصيد الحالي القابل للإنفاق · Current spendable points balance"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E8B948]/70 bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-bold text-[#7A560B] tabular-nums"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E8B948]/70 bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-bold text-[#7A560B] tabular-nums whitespace-nowrap"
                     >
-                      <Coins className="h-3.5 w-3.5 text-[#9A6F14]" aria-hidden="true" />
+                      <Coins className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
                       <span dir="rtl" lang="ar" className="font-arabic-cairo">
                         رصيد الإنفاق:
                       </span>
-                      <span className="font-mono">{spendableBalance} pts</span>
+                      <span dir="ltr" className="font-mono">{spendableBalance} pts</span>
                     </span>
 
                     {acc.isPrimaryOwner ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FACC15]/65 bg-[#16200F] px-3 py-1 text-[11px] font-bold text-[#FACC15]">
-                        <Crown className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>المالك الرئيسي / Primary Admin</span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FACC15]/65 bg-[#16200F] px-2.5 py-1 text-[11px] font-bold text-[#FACC15] whitespace-nowrap">
+                        <Crown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>المالك الرئيسي · Admin</span>
                       </span>
                     ) : acc.role === 'admin' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#3B4D2B]/35 bg-[#EEF2E9] px-2.5 py-1 text-[11px] font-semibold text-[#2D3B22]">
-                        <Shield className="h-3 w-3 text-[#3B4D2B]" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#3B4D2B]/35 bg-[#EEF2E9] px-2.5 py-1 text-[11px] font-semibold text-[#2D3B22] whitespace-nowrap">
+                        <Shield className="h-3 w-3 shrink-0 text-[#3B4D2B]" aria-hidden="true" />
                         <span>أدمن / Admin</span>
                       </span>
                     ) : acc.role === 'moderator' ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#E8D7A7] bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-semibold text-[#9A6F14]">
-                        <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#E8D7A7] bg-[#FBF3DC] px-2.5 py-1 text-[11px] font-semibold text-[#9A6F14] whitespace-nowrap">
+                        <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
                         <span>مشرف / Moderator</span>
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1 text-[11px] font-medium text-[#4A5543]">
-                        <UserIcon className="h-3 w-3" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1 text-[11px] font-medium text-[#4A5543] whitespace-nowrap">
+                        <UserIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
                         <span>طالب / Student</span>
                       </span>
                     )}
@@ -400,21 +417,25 @@ export function AdminUsersTab({
                 </div>
 
                 {/* Role Selector & Actions */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF2E9] pt-3">
-                  <span className="text-[11px] text-[#5A6552]">
-                    Registered {new Date(acc.createdAt).toLocaleDateString()}
+                <div className="mt-3 flex flex-col gap-2.5 border-t border-[#EEF2E9] pt-3 lg:flex-row lg:items-center lg:justify-between">
+                  <span
+                    dir="ltr"
+                    className="inline-flex items-center gap-1 self-start text-[11px] text-[#5A6552] tabular-nums whitespace-nowrap"
+                  >
+                    <span>Registered ·</span>
+                    <span>{formatRegistrationDate(acc.createdAt)}</span>
                   </span>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center lg:w-auto lg:justify-end">
                     {acc.isPrimaryOwner ? (
-                      <span className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[#3B4D2B]/25 bg-[#FAFBF8] px-2.5 py-1 text-[11px] font-semibold text-[#2D3B22]">
-                        <Lock className="h-3 w-3 text-[#D4A338]" aria-hidden="true" />
-                        <span>Immutable Primary Admin · محمي دائمًا</span>
+                      <span className="col-span-2 inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-[#3B4D2B]/25 bg-[#FAFBF8] px-2.5 py-1 text-[11px] font-semibold text-[#2D3B22] sm:col-span-1 sm:w-auto">
+                        <Lock className="h-3 w-3 shrink-0 text-[#D4A338]" aria-hidden="true" />
+                        <span className="truncate">محمي دائمًا · Primary Admin</span>
                       </span>
                     ) : (
                       <>
-                        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#4A5543]">
-                          <span>Role:</span>
+                        <label className="col-span-2 flex min-w-0 items-center gap-2 text-[11px] font-semibold text-[#4A5543] sm:col-span-1 sm:inline-flex sm:w-auto">
+                          <span className="shrink-0">Role:</span>
                           <select
                             aria-label={`Change role for ${acc.email}`}
                             value={acc.role}
@@ -422,7 +443,7 @@ export function AdminUsersTab({
                             onChange={(e) => {
                               void handleRoleChange(acc, e.target.value as UserRole);
                             }}
-                            className="min-h-[36px] rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1 text-xs font-semibold text-[#2D3B22] focus:border-[#3B4D2B] focus:outline-none focus:ring-2 focus:ring-[#FACC15]/40 disabled:opacity-60 cursor-pointer"
+                            className="min-h-[36px] min-w-0 flex-1 rounded-xl border border-[#DCE5D3] bg-[#FAFBF8] px-2.5 py-1 text-xs font-semibold text-[#2D3B22] focus:border-[#3B4D2B] focus:outline-none focus:ring-2 focus:ring-[#FACC15]/40 disabled:opacity-60 cursor-pointer sm:flex-none"
                           >
                             <option value="student">طالب · Student</option>
                             <option value="moderator">مشرف · Moderator</option>
@@ -430,7 +451,7 @@ export function AdminUsersTab({
                           </select>
                           {updatingRoleUserId === acc.id && (
                             <Loader2
-                              className="h-3.5 w-3.5 animate-spin text-[#3B4D2B]"
+                              className="h-3.5 w-3.5 shrink-0 animate-spin text-[#3B4D2B]"
                               aria-label="Updating role"
                             />
                           )}
@@ -448,9 +469,9 @@ export function AdminUsersTab({
                             }}
                             aria-expanded={isDeleteConfirm}
                             aria-label={`Delete user ${acc.email}`}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors whitespace-nowrap cursor-pointer touch-manipulation"
+                            className="inline-flex min-h-[36px] w-full min-w-0 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 transition-colors whitespace-nowrap cursor-pointer touch-manipulation sm:w-auto sm:text-xs"
                           >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>حذف · Delete</span>
                           </button>
                         )}
@@ -462,14 +483,14 @@ export function AdminUsersTab({
                         type="button"
                         aria-expanded={isGrantOpen}
                         onClick={() => openInlineGrant(acc.id)}
-                        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
+                        className={`inline-flex min-h-[36px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation sm:w-auto sm:text-xs ${
                           isGrantOpen
                             ? 'bg-[#2D3B22] text-[#FACC15]'
                             : 'border border-[#E8B948]/80 bg-[#FBF3DC] text-[#7A560B] hover:bg-[#F5E6BE]'
                         }`}
                       >
-                        <Gift className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>منح نقاط · Grant Points</span>
+                        <Gift className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>منح نقاط · Grant</span>
                       </button>
                     )}
 
@@ -477,13 +498,15 @@ export function AdminUsersTab({
                       type="button"
                       aria-expanded={isResetOpen}
                       onClick={() => openInlineReset(acc.id)}
-                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation ${
+                      className={`${
+                        !acc.isPrimaryOwner && !isSelf ? 'col-span-2 sm:col-span-1' : ''
+                      } inline-flex min-h-[36px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer touch-manipulation sm:w-auto sm:text-xs ${
                         isResetOpen
                           ? 'bg-[#2D3B22] text-[#FACC15]'
                           : 'border border-[#3B4D2B]/30 bg-[#EEF2E9] text-[#2D3B22] hover:bg-[#DCE5D3]/70'
                       }`}
                     >
-                      <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                      <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>كلمة المرور · Reset Password</span>
                     </button>
                   </div>
@@ -608,7 +631,7 @@ export function AdminUsersTab({
                 {isDeleteConfirm && !acc.isPrimaryOwner && !isSelf && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs">
                     <span className="font-semibold text-rose-900 min-w-0 flex-1">
-                      Confirm removing <strong className="break-all">{acc.email}</strong>?
+                      Confirm removing <strong dir="ltr" className="inline-block break-all">{acc.email}</strong>?
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       <button
@@ -636,8 +659,8 @@ export function AdminUsersTab({
                     className="mt-3 rounded-xl border border-[#3B4D2B]/30 bg-[#FAFBF8] p-3.5 space-y-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-[#2D3B22] min-w-0 flex-1 break-words">
-                        Reset password for <span className="underline">{acc.email}</span>
+                      <p className="text-xs font-bold text-[#2D3B22] min-w-0 flex-1">
+                        Reset password for <span dir="ltr" className="inline-block underline break-all">{acc.email}</span>
                       </p>
                       <button
                         type="button"

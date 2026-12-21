@@ -791,7 +791,8 @@ input,
   .qalam-splash-halo,
   .qalam-splash-mask-path,
   .qalam-splash-quill,
-  .qalam-splash-sheen {
+  .qalam-splash-sheen,
+  .qalam-wave-bar {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-delay: 0ms !important;
@@ -881,3 +882,36 @@ input,
   border-radius: 2px;
 }
 
+/* Gemini TTS Audio Waveform Indicator */
+@keyframes qalamWaveBar {
+  0%, 100% {
+    transform: scaleY(0.28);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes qalamWaveBarLoading {
+  0%, 100% {
+    transform: scaleY(0.22);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scaleY(0.55);
+    opacity: 0.78;
+  }
+}
+
+.qalam-wave-bar {
+  will-change: transform, opacity;
+  animation-name: qalamWaveBar;
+  animation-timing-function: cubic-bezier(0.42, 0, 0.58, 1);
+  animation-iteration-count: infinite;
+}
+
+.qalam-wave-bar--loading {
+  animation-name: qalamWaveBarLoading;
+}

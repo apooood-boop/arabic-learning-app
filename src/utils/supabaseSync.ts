@@ -66,6 +66,45 @@ function isSupabaseNetworkError(err: unknown): boolean {
   );
 }
 
+function toSafeIsoTimestamp(value?: unknown, fallbackMs = Date.now()): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed && !/^\d+$/.test(trimmed)) {
+      const parsed = Date.parse(trimmed);
+      if (Number.isFinite(parsed)) {
+        return new Date(parsed).toISOString();
+      }
+    }
+    const numeric = Number(trimmed);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      return new Date(numeric).toISOString();
+    }
+  } else if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return new Date(value).toISOString();
+  } else if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return value.toISOString();
+  }
+  return new Date(fallbackMs).toISOString();
+}
+
+function parseCloudTimestampMs(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (/^\d+$/.test(trimmed)) {
+      const num = Number(trimmed);
+      return Number.isFinite(num) && num > 0 ? Math.trunc(num) : null;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
+  }
+  return null;
+}
+
 type CloudUserRef = Pick<AuthUser, 'id' | 'name' | 'email' | 'role' | 'isGuest'> | string | null;
 
 async function resolveCloudProfileUserId(
@@ -2412,7 +2451,10 @@ export async function grantAdminSpendablePointsInCloudWithResult(params: {
           spendableBalance: json.spendableBalance,
         };
       }
-      if (resp.status === 401 || resp.status === 403 || resp.status === 400 || resp.status === 404) {
+      if (
+        !json?.notConfigured &&
+        (resp.status === 401 || resp.status === 403 || resp.status === 400 || resp.status === 404)
+      ) {
         return { ok: false, error: json?.error || `Request rejected (${resp.status}).` };
       }
       if (json?.error && !json.notConfigured && resp.status !== 501) {
@@ -2422,43 +2464,84 @@ export async function grantAdminSpendablePointsInCloudWithResult(params: {
 
     // Fallback via authenticated RLS-protected Supabase insert (only succeeds if is_admin_user() is true)
     const now = Date.now();
-    const grantId = `grant_${now}_${Math.random().toString(36).slice(2, 8)}`;
-    const { error } = await client.from(TABLE_ADMIN_POINT_GRANTS).insert({
-      id: grantId,
+    const nowIso = toSafeIsoTimestamp(now);
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const rawActorId = (params.actorUserId || session?.user?.id || '').trim();
+    const sessionUserId = (session?.user?.id || '').trim();
+    const grantedById = uuidRegex.test(rawActorId)
+      ? rawActorId
+      : uuidRegex.test(sessionUserId)
+        ? sessionUserId
+        : rawActorId || null;
+
+    // Never pass non-UUID strings like "grant_..." to id; let Postgres default (gen_random_uuid()) generate it.
+    const basePayload = {
       target_user_id: cleanTargetId,
       target_email: cleanTargetEmail,
-      granted_by_id: params.actorUserId || session?.user?.id || null,
+      granted_by_id: grantedById,
       granted_by_email: (session?.user?.email || params.actorEmail || '').trim().toLowerCase(),
       points: parsedPoints,
       reason: cleanReason ?? null,
       balance_type: 'spendable',
       claimed_at: null,
-      created_at: now,
-    });
+      created_at: nowIso,
+    };
 
-    if (error) {
+    let insertRes = await client
+      .from(TABLE_ADMIN_POINT_GRANTS)
+      .insert(basePayload)
+      .select('id, created_at')
+      .single();
+
+    // Only supply an explicit UUID if the table column is NOT NULL without a default (code 23502)
+    if (insertRes.error?.code === '23502' && /"id"|\bid\b/i.test(insertRes.error.message || '')) {
+      const explicitUuid =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : undefined;
+      if (explicitUuid) {
+        insertRes = await client
+          .from(TABLE_ADMIN_POINT_GRANTS)
+          .insert({
+            id: explicitUuid,
+            ...basePayload,
+          })
+          .select('id, created_at')
+          .single();
+      }
+    }
+
+    if (insertRes.error) {
       return {
         ok: false,
         error:
-          error.code === '42P01'
+          insertRes.error.code === '42P01'
             ? 'جدول منح النقاط (admin_point_grants) غير مضاف بعد في قاعدة البيانات. نفّذ ملف Supabase SQL Schema المحدّث.'
-            : error.message || 'Failed to grant spendable points.',
+            : insertRes.error.message || 'Failed to grant spendable points.',
       };
     }
+
+    const persistedId =
+      insertRes.data?.id != null && String(insertRes.data.id).trim()
+        ? String(insertRes.data.id).trim()
+        : typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${now}`;
+    const persistedCreatedAt = parseCloudTimestampMs(insertRes.data?.created_at) ?? now;
 
     return {
       ok: true,
       grant: {
-        id: grantId,
+        id: persistedId,
         targetUserId: cleanTargetId,
         targetEmail: cleanTargetEmail,
-        grantedById: params.actorUserId || session?.user?.id,
+        grantedById: grantedById ?? undefined,
         grantedByEmail: (session?.user?.email || params.actorEmail || '').trim().toLowerCase(),
         points: parsedPoints,
         reason: cleanReason,
         balanceType: 'spendable',
         claimedAt: null,
-        createdAt: now,
+        createdAt: persistedCreatedAt,
       },
     };
   } catch (err) {
@@ -2524,8 +2607,8 @@ export async function fetchPendingAdminPointGrantsFromCloud(
       points: Math.max(0, Math.floor(Number(row.points) || 0)),
       reason: typeof row.reason === 'string' && row.reason.trim() ? row.reason.trim() : undefined,
       balanceType: 'spendable' as const,
-      claimedAt: row.claimed_at ? Number(row.claimed_at) : null,
-      createdAt: Number(row.created_at) || Date.now(),
+      claimedAt: parseCloudTimestampMs(row.claimed_at),
+      createdAt: parseCloudTimestampMs(row.created_at) ?? Date.now(),
     }));
   } catch {
     return [];
@@ -2533,45 +2616,12 @@ export async function fetchPendingAdminPointGrantsFromCloud(
 }
 
 export async function markAdminPointGrantsClaimedInCloud(
-  user: Pick<AuthUser, 'id' | 'name' | 'email' | 'role' | 'isGuest'> | string,
+  _user: Pick<AuthUser, 'id' | 'name' | 'email' | 'role' | 'isGuest'> | string,
   grantIds: string[]
 ): Promise<boolean> {
   const uniqueIds = Array.from(new Set(grantIds.map((id) => id.trim()).filter(Boolean)));
   if (uniqueIds.length === 0) return true;
-
-  const client = getSupabaseClient();
-  const userId = typeof user === 'string' ? user : user?.id;
-  if (!client || !userId || userId === 'guest-demo') return false;
-
-  try {
-    const {
-      data: { session },
-    } = await client.auth.getSession();
-
-    if (session?.access_token) {
-      try {
-        const resp = await fetch('/api/wallet/claim-grants', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({ grantIds: uniqueIds }),
-        });
-        if (resp.ok) return true;
-      } catch {
-        // Fallback to direct RLS update
-      }
-    }
-
-    const { error } = await client
-      .from(TABLE_ADMIN_POINT_GRANTS)
-      .update({ claimed_at: Date.now() })
-      .in('id', uniqueIds)
-      .is('claimed_at', null);
-
-    return !error;
-  } catch {
-    return false;
-  }
+  // Claimed grant IDs are persisted in user_progress.rewards_wallet.claimedAdminGrantIds.
+  // Never send UPDATE to public.admin_point_grants so trg_protect_admin_point_grants_immutable is respected.
+  return true;
 }

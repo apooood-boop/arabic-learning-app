@@ -801,10 +801,10 @@ Return strict JSON with:
         'You are a native-speaking Arabic linguist and curriculum designer. Strictly match example sentence complexity, length, and vocabulary to the requested learner level (beginner, intermediate, or advanced), provide complete internal vocalization without final case endings in vocalizedWord, and return Smart Partial Tashkeel in display fields.',
       responseSchema,
       preferredModels: [
-        'gemini-4-hydrogen',
         'gemini-3.5-flash-lite',
         'gemini-2.5-flash',
         'gemini-2.5-flash-lite',
+        'gemini-4-hydrogen',
       ],
       timeoutMs: 13000,
       preferMinimalThinking: true,
@@ -953,6 +953,276 @@ app.post('/api/word/analyze', handleWordAnalyze);
 app.get('/api/word/analyze', handleWordAnalyze);
 app.post('/api/analyze', handleWordAnalyze);
 app.get('/api/analyze', handleWordAnalyze);
+
+app.post('/api/word/analyze-batch', async (req, res) => {
+  const bodyObj = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    items?: Array<{
+      id?: string;
+      word?: string;
+      contextSentence?: string;
+      level?: string;
+      isPhrase?: boolean;
+      phraseCategory?: PhraseCategory;
+    }>;
+  };
+
+  const rawItems = Array.isArray(bodyObj.items) ? bodyObj.items.slice(0, 5) : [];
+  const validItems = rawItems
+    .map((item, idx) => ({
+      id: typeof item?.id === 'string' && item.id.trim() ? item.id.trim() : `item_${idx}`,
+      word: typeof item?.word === 'string' ? item.word.trim() : '',
+      contextSentence:
+        typeof item?.contextSentence === 'string' && item.contextSentence.trim()
+          ? item.contextSentence.trim().slice(0, 240)
+          : '',
+      level: normalizeProficiencyLevel(item?.level),
+      isPhrase: Boolean(item?.isPhrase),
+      phraseCategory:
+        typeof item?.phraseCategory === 'string'
+          ? (item.phraseCategory as PhraseCategory)
+          : undefined,
+    }))
+    .filter((item) => item.word.length > 0);
+
+  if (validItems.length === 0) {
+    return res.json({ ok: true, results: {} });
+  }
+
+  const apiKey = getConfiguredApiKey();
+  if (!apiKey) {
+    return res.json({
+      ok: false,
+      notConfigured: true,
+      errorMessage: 'Missing GEMINI_API_KEY on server.',
+      results: {},
+    });
+  }
+
+  const batchSchema = {
+    type: Type.OBJECT,
+    properties: {
+      items: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING },
+            wordWithTashkeel: { type: Type.STRING },
+            vocalizedWord: { type: Type.STRING },
+            partOfSpeech: { type: Type.STRING },
+            wordType: { type: Type.STRING },
+            root: { type: Type.STRING },
+            transliteration: { type: Type.STRING },
+            simpleArabicMeaning: { type: Type.STRING },
+            englishMeaning: { type: Type.STRING },
+            examples: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  arabic: { type: Type.STRING },
+                  english: { type: Type.STRING },
+                  contextLabel: { type: Type.STRING },
+                },
+                required: ['arabic', 'english'],
+              },
+            },
+          },
+          required: [
+            'id',
+            'wordWithTashkeel',
+            'vocalizedWord',
+            'partOfSpeech',
+            'wordType',
+            'root',
+            'transliteration',
+            'englishMeaning',
+            'examples',
+          ],
+        },
+      },
+    },
+    required: ['items'],
+  };
+
+  const formattedItems = validItems
+    .map((item) => {
+      const ctx = item.contextSentence || item.word;
+      return `- id: "${item.id}", word: "${item.word}", level: "${item.level}", isPhrase: ${item.isPhrase}, context: "${ctx}"`;
+    })
+    .join('\n');
+
+  const prompt = `Analyze each of the following ${validItems.length} Arabic words/phrases independently for Arabic learners.
+Return strictly valid JSON matching the schema with an "items" array containing ONE entry per input id (preserving each exact "id").
+For every item:
+- "wordWithTashkeel": Smart Partial Tashkeel display form (standalone dictionary form for single words).
+- "vocalizedWord": Complete internal diacritics without trailing case vowel (pausal form).
+- "partOfSpeech": English POS (e.g., Noun, Verb, Adjective, Preposition, Adverb, Idiom, Phrase).
+- "wordType": Arabic type (اسم، فعل، صفة، ظرف، حرف، ضمير، or phrase label).
+- "root": 3-letter Arabic root spaced like "ك ت ب", or "" for particles/pronouns/phrases.
+- "transliteration": Accurate phonetic Latin transliteration.
+- "simpleArabicMeaning": Brief simple Arabic synonym/explanation if level is intermediate or advanced, else "".
+- "englishMeaning": Clear, accurate English meaning.
+- "examples": 2 natural contextual sentences matching that item's level (arabic with Smart Partial Tashkeel + accurate english translation).
+
+Items:
+${formattedItems}`;
+
+  try {
+    const sdkResult = await runServerGeminiTextJson<{
+      items?: Array<{
+        id?: string;
+        wordWithTashkeel?: string;
+        vocalizedWord?: string;
+        partOfSpeech?: string;
+        wordType?: string;
+        root?: string;
+        transliteration?: string;
+        simpleArabicMeaning?: string;
+        englishMeaning?: string;
+        examples?: Array<{ arabic?: string; english?: string; contextLabel?: string }>;
+      }>;
+    }>({
+      apiKey,
+      contents: prompt,
+      systemInstruction:
+        'You are a native-speaking Arabic linguist and curriculum designer. Analyze every item accurately in ONE compact valid JSON object matching the exact schema.',
+      responseSchema: batchSchema,
+      preferredModels: [
+        'gemini-3.5-flash-lite',
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+        'gemini-4-hydrogen',
+      ],
+      timeoutMs: 22000,
+      preferMinimalThinking: true,
+    });
+
+    if (!sdkResult.data || !Array.isArray(sdkResult.data.items)) {
+      return res.json({
+        ok: false,
+        quotaExceeded: Boolean(sdkResult.quotaExceeded),
+        errorMessage: sdkResult.errorMessage || 'Empty batch response from Gemini API.',
+        results: {},
+      });
+    }
+
+    const byId = new Map(validItems.map((it) => [it.id, it]));
+    const results: Record<string, WordAnalysis> = {};
+
+    for (const parsed of sdkResult.data.items) {
+      const id = typeof parsed?.id === 'string' ? parsed.id.trim() : '';
+      const input = byId.get(id);
+      if (!input) continue;
+
+      const rawMeaning = (parsed.englishMeaning || '').trim();
+      if (!rawMeaning) continue;
+
+      const validExamples = Array.isArray(parsed.examples)
+        ? parsed.examples
+            .filter((ex) => Boolean(ex?.arabic?.trim() && ex?.english?.trim()))
+            .slice(0, 3)
+            .map((ex) => ({
+              arabic: applySmartPartialTashkeel(ex.arabic!.trim()),
+              english: ex.english!.trim(),
+              contextLabel: ex.contextLabel?.trim(),
+            }))
+        : [];
+
+      const posBase = (parsed.partOfSpeech || '').trim() || 'Word';
+      const inferredType = inferArabicWordType(parsed.wordType || posBase);
+      const standaloneAr = normalizeStandaloneVocabWord(
+        parsed.wordWithTashkeel || input.word,
+        { wordType: inferredType, partOfSpeech: posBase }
+      );
+      const finalDisplayWord = applySmartPartialTashkeel(
+        standaloneAr || parsed.wordWithTashkeel || input.word
+      );
+      const isMulti =
+        input.isPhrase || stripTashkeel(input.word).replace(/\s+/g, ' ').trim().includes(' ');
+      const phraseMeta = getCardPhraseMeta({
+        word: input.word,
+        wordWithTashkeel: finalDisplayWord,
+        wordType: inferredType,
+        partOfSpeech: posBase,
+        isPhrase: isMulti,
+        phraseCategory: input.phraseCategory,
+      });
+      const resolvedPos =
+        phraseMeta.isPhrase && !/idiom|connector|phrase/i.test(posBase)
+          ? phraseMeta.labelEn
+          : posBase;
+      const enrichedMeta = enrichWordMeta(
+        finalDisplayWord,
+        resolvedPos,
+        phraseMeta.isPhrase ? phraseMeta.labelAr : inferredType,
+        parsed.root
+      );
+      const finalWordType = phraseMeta.isPhrase
+        ? phraseMeta.labelAr
+        : enrichedMeta.wordType || inferredType;
+      const finalVocalized = stripFinalIrabForSpeech(parsed.vocalizedWord || finalDisplayWord, {
+        wordType: finalWordType,
+        partOfSpeech: resolvedPos,
+      });
+      const finalTranslit =
+        (parsed.transliteration || '').trim() ||
+        transliterateArabic(finalVocalized || finalDisplayWord);
+      const includeSimpleAr = input.level === 'intermediate' || input.level === 'advanced';
+      const cleanSimpleAr =
+        includeSimpleAr &&
+        typeof parsed.simpleArabicMeaning === 'string' &&
+        /[\u0621-\u064A]/.test(parsed.simpleArabicMeaning)
+          ? applySmartPartialTashkeel(parsed.simpleArabicMeaning.trim())
+          : undefined;
+      const finalExamples =
+        validExamples.length > 0
+          ? validExamples
+          : buildResilientWordAnalysis(
+              input.word,
+              input.contextSentence || input.word,
+              undefined,
+              input.level
+            ).examples;
+
+      const analysis: WordAnalysis = {
+        word: stripTashkeel(finalDisplayWord),
+        wordWithTashkeel: finalDisplayWord,
+        vocalizedWord: finalVocalized,
+        partOfSpeech: resolvedPos,
+        wordType: finalWordType,
+        root: phraseMeta.isPhrase ? '' : formatMinimalArabicRoot(parsed.root || enrichedMeta.root),
+        transliteration: finalTranslit,
+        ...(cleanSimpleAr ? { simpleArabicMeaning: cleanSimpleAr } : {}),
+        englishMeaning: rawMeaning,
+        examples: finalExamples,
+        level: input.level,
+        source: 'gemini',
+        ...(phraseMeta.isPhrase
+          ? { isPhrase: true, phraseCategory: phraseMeta.category }
+          : {}),
+      };
+
+      const cacheKey = `v3::${input.level}::${phraseMeta.isPhrase ? 'phr' : 'w'}::${normalizeArabicWord(input.word)}::${(input.contextSentence || input.word).slice(0, 80)}`;
+      setServerCache(cacheKey, analysis);
+      results[id] = analysis;
+    }
+
+    return res.json({
+      ok: Object.keys(results).length > 0,
+      modelUsed: sdkResult.modelUsed,
+      results,
+    });
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : 'Batch analysis failed.';
+    return res.json({
+      ok: false,
+      quotaExceeded: isGeminiQuotaError(rawMsg),
+      errorMessage: rawMsg.slice(0, 220),
+      results: {},
+    });
+  }
+});
 
 app.post('/api/lesson/phrases', async (req, res) => {
   const { lessonId, textAr, level } = req.body as {
@@ -5413,7 +5683,7 @@ app.post('/api/admin/grant-points', async (req, res) => {
     }
 
     const now = Date.now();
-    const grantId = `grant_${now}_${Math.random().toString(36).slice(2, 8)}`;
+    const nowIso = new Date(now).toISOString();
     const serviceHeaders = {
       'Content-Type': 'application/json',
       apikey: cfg.serviceKey,
@@ -5421,27 +5691,51 @@ app.post('/api/admin/grant-points', async (req, res) => {
       Prefer: 'return=representation',
     };
 
-    const insertResp = await fetch(`${cfg.supabaseUrl}/rest/v1/admin_point_grants`, {
+    // Omit id so Postgres generates a UUID via gen_random_uuid().
+    const baseGrantPayload = {
+      target_user_id: targetProfile.id,
+      target_email: targetProfile.email,
+      granted_by_id: actorProfile?.id || verifiedActor.id,
+      granted_by_email: verifiedActor.email,
+      points: parsedPoints,
+      reason: cleanReason,
+      balance_type: 'spendable',
+      claimed_at: null,
+      created_at: nowIso,
+    };
+
+    let insertResp = await fetch(`${cfg.supabaseUrl}/rest/v1/admin_point_grants`, {
       method: 'POST',
       headers: serviceHeaders,
-      body: JSON.stringify({
-        id: grantId,
-        target_user_id: targetProfile.id,
-        target_email: targetProfile.email,
-        granted_by_id: actorProfile?.id || verifiedActor.id,
-        granted_by_email: verifiedActor.email,
-        points: parsedPoints,
-        reason: cleanReason,
-        balance_type: 'spendable',
-        claimed_at: null,
-        created_at: now,
-      }),
+      body: JSON.stringify(baseGrantPayload),
     });
 
-    const insertedJson = (await insertResp.json().catch(() => null)) as
+    let insertedJson = (await insertResp.json().catch(() => null)) as
       | Array<Record<string, unknown>>
       | { message?: string; code?: string }
       | null;
+
+    // Only supply an explicit UUID if the DB column is NOT NULL without a default (code 23502).
+    if (
+      !insertResp.ok &&
+      insertedJson &&
+      !Array.isArray(insertedJson) &&
+      insertedJson.code === '23502' &&
+      /"id"|\bid\b/i.test(String(insertedJson.message || ''))
+    ) {
+      insertResp = await fetch(`${cfg.supabaseUrl}/rest/v1/admin_point_grants`, {
+        method: 'POST',
+        headers: serviceHeaders,
+        body: JSON.stringify({
+          id: crypto.randomUUID(),
+          ...baseGrantPayload,
+        }),
+      });
+      insertedJson = (await insertResp.json().catch(() => null)) as
+        | Array<Record<string, unknown>>
+        | { message?: string; code?: string }
+        | null;
+    }
 
     if (!insertResp.ok) {
       const msg =
@@ -5450,6 +5744,17 @@ app.post('/api/admin/grant-points', async (req, res) => {
           : `Failed to store admin point grant (${insertResp.status}).`;
       return res.status(insertResp.status).json({ ok: false, error: msg });
     }
+
+    const insertedRow = Array.isArray(insertedJson) ? insertedJson[0] : null;
+    const persistedGrantId =
+      insertedRow?.id != null && String(insertedRow.id).trim()
+        ? String(insertedRow.id).trim()
+        : crypto.randomUUID();
+    const persistedCreatedAtRaw = insertedRow?.created_at;
+    const persistedCreatedAt =
+      typeof persistedCreatedAtRaw === 'string' && !Number.isNaN(Date.parse(persistedCreatedAtRaw))
+        ? Date.parse(persistedCreatedAtRaw)
+        : now;
 
     // Compute target user's up-to-date spendable balance (never modifies totalEarned)
     let spendableBalance = parsedPoints;
@@ -5502,7 +5807,7 @@ app.post('/api/admin/grant-points', async (req, res) => {
     return res.json({
       ok: true,
       grant: {
-        id: grantId,
+        id: persistedGrantId,
         targetUserId: targetProfile.id,
         targetEmail: targetProfile.email,
         grantedById: actorProfile?.id || verifiedActor.id,
@@ -5511,7 +5816,7 @@ app.post('/api/admin/grant-points', async (req, res) => {
         reason: cleanReason || undefined,
         balanceType: 'spendable',
         claimedAt: null,
-        createdAt: now,
+        createdAt: persistedCreatedAt,
       },
       spendableBalance,
     });
@@ -5570,8 +5875,29 @@ app.get('/api/wallet/pending-grants', async (req, res) => {
           points: Math.max(0, Math.floor(Number(row.points) || 0)),
           reason: typeof row.reason === 'string' && row.reason.trim() ? row.reason.trim() : undefined,
           balanceType: 'spendable' as const,
-          claimedAt: row.claimed_at ? Number(row.claimed_at) : null,
-          createdAt: Number(row.created_at) || Date.now(),
+          claimedAt: (() => {
+            const raw = row.claimed_at;
+            if (raw === null || raw === undefined || raw === '') return null;
+            if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : null;
+            const trimmed = String(raw).trim();
+            if (/^\d+$/.test(trimmed)) return Number.isFinite(Number(trimmed)) ? Math.trunc(Number(trimmed)) : null;
+            const parsed = Date.parse(trimmed);
+            return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
+          })(),
+          createdAt: (() => {
+            const raw = row.created_at;
+            if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.trunc(raw);
+            if (typeof raw === 'string') {
+              const trimmed = raw.trim();
+              if (/^\d+$/.test(trimmed)) {
+                const n = Number(trimmed);
+                if (Number.isFinite(n) && n > 0) return Math.trunc(n);
+              }
+              const parsed = Date.parse(trimmed);
+              if (Number.isFinite(parsed) && parsed > 0) return Math.trunc(parsed);
+            }
+            return Date.now();
+          })(),
         }))
       : [];
 
@@ -5607,40 +5933,9 @@ app.post('/api/wallet/claim-grants', async (req, res) => {
     return res.json({ ok: true, claimedCount: 0 });
   }
 
-  try {
-    const profile = await fetchProfileRowAsService(cfg, {
-      id: verifiedUser.id,
-      email: verifiedUser.email,
-    });
-    const serviceHeaders = {
-      'Content-Type': 'application/json',
-      apikey: cfg.serviceKey,
-      Authorization: `Bearer ${cfg.serviceKey}`,
-    };
-
-    const orFilters = [
-      `target_user_id.eq.${verifiedUser.id}`,
-      `target_email.eq.${verifiedUser.email}`,
-    ];
-    if (profile?.id && profile.id !== verifiedUser.id) {
-      orFilters.push(`target_user_id.eq.${profile.id}`);
-    }
-
-    const resp = await fetch(
-      `${cfg.supabaseUrl}/rest/v1/admin_point_grants?id=in.(${grantIds
-        .map((id) => encodeURIComponent(id))
-        .join(',')})&claimed_at=is.null&or=(${encodeURIComponent(orFilters.join(','))})`,
-      {
-        method: 'PATCH',
-        headers: serviceHeaders,
-        body: JSON.stringify({ claimed_at: Date.now() }),
-      }
-    );
-
-    return res.json({ ok: resp.ok });
-  } catch {
-    return res.status(502).json({ ok: false, error: 'Failed to claim grants.' });
-  }
+  // Claimed grant IDs are tracked inside user_progress.rewards_wallet.claimedAdminGrantIds.
+  // Never issue UPDATE/PATCH on public.admin_point_grants so trg_protect_admin_point_grants_immutable is respected.
+  return res.json({ ok: true, claimedCount: grantIds.length, trackedInWallet: true });
 });
 
 app.get('/api/admin/feedback', async (req, res) => {

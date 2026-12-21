@@ -85,6 +85,7 @@ import {
 import { YouTubePlayer, VideoTimeSyncInfo } from './YouTubePlayer';
 import { normalizeReadingTheme } from '../utils/readerTheme';
 import { playCorrectSfx, playWrongSfx } from '../utils/uiSounds';
+import { AudioWaveform } from './AudioWaveform';
 
 interface LessonReaderProps {
   lesson: Lesson;
@@ -2319,12 +2320,12 @@ export function LessonReader({
                 >
                   {isSpeaking && isLoadingSpeech ? (
                     <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E8B948]" aria-hidden="true" />
+                      <AudioWaveform size="xs" state="loading" className="text-[#E8B948]" />
                       <span>تحميل الصوت... · Loading</span>
                     </>
                   ) : isSpeaking ? (
                     <>
-                      <Volume2 className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
+                      <AudioWaveform size="xs" state="playing" />
                       <span>يعمل · Pause</span>
                     </>
                   ) : (

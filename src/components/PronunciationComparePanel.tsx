@@ -1,6 +1,7 @@
 import { ArrowLeftRight, Mic, Play, Square, Trash2, Volume2 } from 'lucide-react';
 import { formatTimestamp } from '../utils/arabic';
 import { type SavedPronunciationRecording } from '../utils/recordingStore';
+import { AudioWaveform } from './AudioWaveform';
 import { SpeechSpeedControl, type SpeechSpeedValue } from './SpeechSpeedControl';
 
 interface PronunciationComparePanelProps {
@@ -95,10 +96,7 @@ export function PronunciationComparePanel({
           className="flex items-center justify-between gap-2 rounded-xl border border-[#D4A338]/70 bg-[#FEF9EC] px-3.5 py-2 text-xs font-semibold text-[#5E4410]"
         >
           <span className="inline-flex items-center gap-2 min-w-0">
-            <span
-              className="h-2 w-2 shrink-0 rounded-full bg-[#D4A338] animate-pulse"
-              aria-hidden="true"
-            />
+            <AudioWaveform size="xs" state="playing" className="text-[#9A6F14]" />
             <span className="truncate">
               {compareStage === 'model' || (isPlayingModel && !isComparing)
                 ? `Playing AI Model (${activeRateLabel}) · نموذج الذكاء الاصطناعي`
@@ -151,7 +149,10 @@ export function PronunciationComparePanel({
             }`}
           >
             {isPlayingModel && !isComparing ? (
-              <Square className="h-3.5 w-3.5 fill-current shrink-0" aria-hidden="true" />
+              <>
+                <AudioWaveform size="xs" state="playing" />
+                <Square className="h-3 w-3 fill-current shrink-0" aria-hidden="true" />
+              </>
             ) : (
               <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
             )}

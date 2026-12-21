@@ -1399,10 +1399,10 @@ Return strict JSON with keys:
       systemInstruction:
         'You are a native-speaking Arabic linguist and curriculum designer. Return strictly valid compact JSON matching the requested schema.',
       preferredModels: [
-        'gemini-4-hydrogen',
         'gemini-3.5-flash-lite',
         'gemini-2.5-flash',
         'gemini-2.5-flash-lite',
+        'gemini-4-hydrogen',
       ],
       responseJsonSchema: wordAnalyzeSchema,
       timeoutMs: 13000,
@@ -1530,6 +1530,288 @@ Return strict JSON with keys:
       targetLevel
     );
     return jsonResponse({ ...fallback, geminiError: rawMsg.slice(0, 220) });
+  }
+}
+
+async function handleWorkerWordAnalyzeBatch(
+  request: Request,
+  env: WorkerEnv
+): Promise<Response> {
+  if (request.method !== 'POST') {
+    return methodNotAllowedResponse(request.method, ['POST']);
+  }
+
+  let bodyObj: {
+    items?: Array<{
+      id?: string;
+      word?: string;
+      contextSentence?: string;
+      level?: string;
+      isPhrase?: boolean;
+      phraseCategory?: PhraseCategory;
+    }>;
+  } = {};
+  try {
+    bodyObj = (await request.json()) as typeof bodyObj;
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid JSON request body.' }, 400);
+  }
+
+  const rawItems = Array.isArray(bodyObj.items) ? bodyObj.items.slice(0, 5) : [];
+  const validItems = rawItems
+    .map((item, idx) => ({
+      id: typeof item?.id === 'string' && item.id.trim() ? item.id.trim() : `item_${idx}`,
+      word: typeof item?.word === 'string' ? item.word.trim() : '',
+      contextSentence:
+        typeof item?.contextSentence === 'string' && item.contextSentence.trim()
+          ? item.contextSentence.trim().slice(0, 240)
+          : '',
+      level: normalizeProficiencyLevel(item?.level),
+      isPhrase: Boolean(item?.isPhrase),
+      phraseCategory:
+        typeof item?.phraseCategory === 'string'
+          ? (item.phraseCategory as PhraseCategory)
+          : undefined,
+    }))
+    .filter((item) => item.word.length > 0);
+
+  if (validItems.length === 0) {
+    return jsonResponse({ ok: true, results: {} });
+  }
+
+  const { apiKey } = await resolveWorkerGeminiKey(env);
+  if (!apiKey) {
+    return jsonResponse({
+      ok: false,
+      notConfigured: true,
+      errorMessage: 'Missing GEMINI_API_KEY on Worker.',
+      results: {},
+    });
+  }
+
+  const batchSchema: Record<string, unknown> = {
+    type: 'object',
+    properties: {
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            wordWithTashkeel: { type: 'string' },
+            vocalizedWord: { type: 'string' },
+            partOfSpeech: { type: 'string' },
+            wordType: { type: 'string' },
+            root: { type: 'string' },
+            transliteration: { type: 'string' },
+            simpleArabicMeaning: { type: 'string' },
+            englishMeaning: { type: 'string' },
+            examples: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  arabic: { type: 'string' },
+                  english: { type: 'string' },
+                  contextLabel: { type: 'string' },
+                },
+                required: ['arabic', 'english'],
+              },
+            },
+          },
+          required: [
+            'id',
+            'wordWithTashkeel',
+            'vocalizedWord',
+            'partOfSpeech',
+            'wordType',
+            'root',
+            'transliteration',
+            'englishMeaning',
+            'examples',
+          ],
+        },
+      },
+    },
+    required: ['items'],
+  };
+
+  const formattedItems = validItems
+    .map((item) => {
+      const ctx = item.contextSentence || item.word;
+      return `- id: "${item.id}", word: "${item.word}", level: "${item.level}", isPhrase: ${item.isPhrase}, context: "${ctx}"`;
+    })
+    .join('\n');
+
+  const prompt = `Analyze each of the following ${validItems.length} Arabic words/phrases independently for Arabic learners.
+Return strictly valid JSON matching the schema with an "items" array containing ONE entry per input id (preserving each exact "id").
+For every item:
+- "wordWithTashkeel": Smart Partial Tashkeel display form (standalone dictionary form for single words).
+- "vocalizedWord": Complete internal diacritics without trailing case vowel (pausal form).
+- "partOfSpeech": English POS (e.g., Noun, Verb, Adjective, Preposition, Adverb, Idiom, Phrase).
+- "wordType": Arabic type (اسم، فعل، صفة، ظرف، حرف، ضمير، or phrase label).
+- "root": 3-letter Arabic root spaced like "ك ت ب", or "" for particles/pronouns/phrases.
+- "transliteration": Accurate phonetic Latin transliteration.
+- "simpleArabicMeaning": Brief simple Arabic synonym/explanation if level is intermediate or advanced, else "".
+- "englishMeaning": Clear, accurate English meaning.
+- "examples": 2 natural contextual sentences matching that item's level (arabic with Smart Partial Tashkeel + accurate english translation).
+
+Items:
+${formattedItems}`;
+
+  try {
+    const sdkResult = await runWorkerGeminiTextJson<{
+      items?: Array<{
+        id?: string;
+        wordWithTashkeel?: string;
+        vocalizedWord?: string;
+        partOfSpeech?: string;
+        wordType?: string;
+        root?: string;
+        transliteration?: string;
+        simpleArabicMeaning?: string;
+        englishMeaning?: string;
+        examples?: Array<{ arabic?: string; english?: string; contextLabel?: string }>;
+      }>;
+    }>({
+      apiKey,
+      prompt,
+      systemInstruction:
+        'You are a native-speaking Arabic linguist and curriculum designer. Analyze every item accurately in ONE compact valid JSON object matching the exact schema.',
+      preferredModels: [
+        'gemini-3.5-flash-lite',
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+        'gemini-4-hydrogen',
+      ],
+      responseJsonSchema: batchSchema,
+      timeoutMs: 22000,
+      maxOutputTokens: 6144,
+    });
+
+    if (!sdkResult.data || !Array.isArray(sdkResult.data.items)) {
+      return jsonResponse({
+        ok: false,
+        quotaExceeded: Boolean(sdkResult.quotaExceeded),
+        errorMessage: sdkResult.errorMessage || 'Empty batch response from Gemini API.',
+        results: {},
+      });
+    }
+
+    const byId = new Map(validItems.map((it) => [it.id, it]));
+    const results: Record<string, WordAnalysis> = {};
+
+    for (const parsed of sdkResult.data.items) {
+      const id = typeof parsed?.id === 'string' ? parsed.id.trim() : '';
+      const input = byId.get(id);
+      if (!input) continue;
+
+      const rawMeaning = (parsed.englishMeaning || '').trim();
+      if (!rawMeaning) continue;
+
+      const validExamples = Array.isArray(parsed.examples)
+        ? parsed.examples
+            .filter((ex) => Boolean(ex?.arabic?.trim() && ex?.english?.trim()))
+            .slice(0, 3)
+            .map((ex) => ({
+              arabic: applySmartPartialTashkeel(ex.arabic!.trim()),
+              english: ex.english!.trim(),
+              contextLabel: ex.contextLabel?.trim(),
+            }))
+        : [];
+
+      const posBase = (parsed.partOfSpeech || '').trim() || 'Word';
+      const inferredType = inferArabicWordType(parsed.wordType || posBase);
+      const standaloneAr = normalizeStandaloneVocabWord(
+        parsed.wordWithTashkeel || input.word,
+        { wordType: inferredType, partOfSpeech: posBase }
+      );
+      const finalDisplayWord = applySmartPartialTashkeel(
+        standaloneAr || parsed.wordWithTashkeel || input.word
+      );
+      const isMulti =
+        input.isPhrase || stripTashkeel(input.word).replace(/\s+/g, ' ').trim().includes(' ');
+      const phraseMeta = getCardPhraseMeta({
+        word: input.word,
+        wordWithTashkeel: finalDisplayWord,
+        wordType: inferredType,
+        partOfSpeech: posBase,
+        isPhrase: isMulti,
+        phraseCategory: input.phraseCategory,
+      });
+      const resolvedPos =
+        phraseMeta.isPhrase && !/idiom|connector|phrase/i.test(posBase)
+          ? phraseMeta.labelEn
+          : posBase;
+      const enrichedMeta = enrichWordMeta(
+        finalDisplayWord,
+        resolvedPos,
+        phraseMeta.isPhrase ? phraseMeta.labelAr : inferredType,
+        parsed.root
+      );
+      const finalWordType = phraseMeta.isPhrase
+        ? phraseMeta.labelAr
+        : enrichedMeta.wordType || inferredType;
+      const finalVocalized = stripFinalIrabForSpeech(parsed.vocalizedWord || finalDisplayWord, {
+        wordType: finalWordType,
+        partOfSpeech: resolvedPos,
+      });
+      const finalTranslit =
+        (parsed.transliteration || '').trim() ||
+        transliterateArabic(finalVocalized || finalDisplayWord);
+      const includeSimpleAr = input.level === 'intermediate' || input.level === 'advanced';
+      const cleanSimpleAr =
+        includeSimpleAr &&
+        typeof parsed.simpleArabicMeaning === 'string' &&
+        /[\u0621-\u064A]/.test(parsed.simpleArabicMeaning)
+          ? applySmartPartialTashkeel(parsed.simpleArabicMeaning.trim())
+          : undefined;
+      const finalExamples =
+        validExamples.length > 0
+          ? validExamples
+          : buildResilientWordAnalysis(
+              input.word,
+              input.contextSentence || input.word,
+              undefined,
+              input.level
+            ).examples;
+
+      const analysis: WordAnalysis = {
+        word: stripTashkeel(finalDisplayWord),
+        wordWithTashkeel: finalDisplayWord,
+        vocalizedWord: finalVocalized,
+        partOfSpeech: resolvedPos,
+        wordType: finalWordType,
+        root: phraseMeta.isPhrase ? '' : formatMinimalArabicRoot(parsed.root || enrichedMeta.root),
+        transliteration: finalTranslit,
+        ...(cleanSimpleAr ? { simpleArabicMeaning: cleanSimpleAr } : {}),
+        englishMeaning: rawMeaning,
+        examples: finalExamples,
+        level: input.level,
+        source: 'gemini',
+        ...(phraseMeta.isPhrase
+          ? { isPhrase: true, phraseCategory: phraseMeta.category }
+          : {}),
+      };
+
+      const cacheKey = `v3::${input.level}::${phraseMeta.isPhrase ? 'phr' : 'w'}::${normalizeArabicWord(input.word)}::${(input.contextSentence || input.word).slice(0, 80)}`;
+      setWorkerWordCache(cacheKey, analysis);
+      results[id] = analysis;
+    }
+
+    return jsonResponse({
+      ok: Object.keys(results).length > 0,
+      modelUsed: sdkResult.modelUsed,
+      results,
+    });
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : 'Batch analysis failed.';
+    return jsonResponse({
+      ok: false,
+      quotaExceeded: isGeminiQuotaError(rawMsg),
+      errorMessage: rawMsg.slice(0, 220),
+      results: {},
+    });
   }
 }
 
@@ -1865,6 +2147,10 @@ export default {
 
     if (pathname === '/api/tts') {
       return handleWorkerTtsRequest(request, url, env);
+    }
+
+    if (pathname === '/api/word/analyze-batch') {
+      return handleWorkerWordAnalyzeBatch(request, env);
     }
 
     if (pathname === '/api/word/analyze' || pathname === '/api/analyze') {
@@ -3192,12 +3478,21 @@ Return JSON with: clarityScore (integer 0-100), strengthsAr (1-3 strings highlig
       return jsonResponse(buildFallbackFreeSpeechEvaluation(cleanTranscript, undefined, targetLevel));
     }
 
-    if (pathname === '/api/admin/feedback' || pathname.startsWith('/api/admin/feedback/')) {
+    if (
+      pathname === '/api/admin/feedback' ||
+      pathname.startsWith('/api/admin/feedback/') ||
+      pathname === '/api/admin/grant-points' ||
+      pathname === '/api/admin/update-role' ||
+      pathname === '/api/admin/user-balances' ||
+      pathname === '/api/lessons/cloud-upsert' ||
+      pathname === '/api/wallet/pending-grants' ||
+      pathname === '/api/wallet/claim-grants'
+    ) {
       return jsonResponse(
         {
           ok: false,
           notConfigured: true,
-          error: 'Use direct authenticated Supabase RLS client for feedback management on Worker.',
+          error: 'Use direct authenticated Supabase RLS client on Worker.',
         },
         501
       );

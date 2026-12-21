@@ -19,7 +19,12 @@ import {
   stripFinalIrabForSpeech,
   stripTashkeel,
 } from './arabic';
-import { analyzeArabicWordClient, isFakePlaceholderTranslation } from './geminiClient';
+import {
+  analyzeArabicWordClient,
+  analyzeArabicWordsBatchClient,
+  type BatchAnalyzeWordRequestItem,
+  isFakePlaceholderTranslation,
+} from './geminiClient';
 import { isSupabaseConfigured } from './supabaseClient';
 import { upsertVocabCardsToCloudWithResult } from './supabaseSync';
 
@@ -45,7 +50,8 @@ export interface TranslationRepairProgress {
   currentWord: string;
   fixedCount: number;
   retryCount: number;
-  phase: 'translating' | 'syncing';
+  phase: 'translating' | 'waiting' | 'retrying' | 'syncing';
+  waitSecondsRemaining?: number;
 }
 
 export interface TranslationRepairBreakdown {
@@ -180,8 +186,39 @@ export function filterCardsOwnedByUser(
   return cards.filter((card) => !card.userId || validIds.has(card.userId));
 }
 
+const REPAIR_BATCH_SIZE = 5;
+const REPAIR_CARD_DELAY_MS = 4500;
+const REPAIR_QUOTA_RETRY_DELAY_MS = 18000;
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function isQuotaExceededSignal(analysis?: WordAnalysis | null, err?: unknown): boolean {
+  const extended = analysis as (WordAnalysis & { geminiError?: string }) | null | undefined;
+  const haystack = [
+    analysis?.notice || '',
+    extended?.geminiError || '',
+    err instanceof Error ? err.message : typeof err === 'string' ? err : '',
+  ]
+    .join(' ')
+    .trim();
+  return /\b429\b|RESOURCE_EXHAUSTED|quota|rate[- ]?limit|too many requests|free quota/i.test(
+    haystack
+  );
+}
+
+async function waitWithCountdown(
+  totalMs: number,
+  onTick: (remainingSeconds: number) => void
+): Promise<void> {
+  let remainingMs = Math.max(0, totalMs);
+  while (remainingMs > 0) {
+    onTick(Math.max(1, Math.ceil(remainingMs / 1000)));
+    const stepMs = Math.min(1000, remainingMs);
+    await delay(stepMs);
+    remainingMs -= stepMs;
+  }
 }
 
 function resolveTargetLevel(card: VocabCard): ProficiencyLevel {
@@ -306,285 +343,501 @@ export async function repairMissingCardTranslations(params: {
     Object.keys(nextAnalysisCache).length !==
     Object.keys(params.analysisCache || {}).length;
 
-  for (let i = 0; i < affectedEntries.length; i += 1) {
-    const { card, issues } = affectedEntries[i];
-    const displayWord = (card.wordWithTashkeel || card.word || '').trim();
+  let processedCount = 0;
+
+  for (let batchStart = 0; batchStart < affectedEntries.length; batchStart += REPAIR_BATCH_SIZE) {
+    const rawChunk = affectedEntries.slice(batchStart, batchStart + REPAIR_BATCH_SIZE);
+    const chunk: Array<{
+      card: VocabCard;
+      issues: VocabRepairField[];
+      displayWord: string;
+      contextSentence: string;
+      targetLevel: ProficiencyLevel;
+    }> = [];
+
+    for (const entry of rawChunk) {
+      const displayWord = (entry.card.wordWithTashkeel || entry.card.word || '').trim();
+      if (!displayWord) {
+        retryItems.push({
+          cardId: entry.card.id,
+          word: '(empty)',
+          reason: 'Card has no Arabic word text.',
+        });
+        processedCount += 1;
+        continue;
+      }
+      const contextSentence =
+        entry.card.examples?.find((ex) => ex?.arabic?.trim())?.arabic?.trim() || displayWord;
+      chunk.push({
+        card: entry.card,
+        issues: entry.issues,
+        displayWord,
+        contextSentence,
+        targetLevel: resolveTargetLevel(entry.card),
+      });
+    }
+
+    if (chunk.length === 0) {
+      continue;
+    }
+
+    const batchLabel =
+      chunk.length === 1
+        ? chunk[0].displayWord
+        : `${chunk[0].displayWord} (+${chunk.length - 1})`;
+
+    if (batchStart > 0) {
+      await waitWithCountdown(REPAIR_CARD_DELAY_MS, (waitSecondsRemaining) => {
+        params.onProgress?.({
+          total: affectedEntries.length,
+          completed: processedCount,
+          currentWord: batchLabel,
+          fixedCount: fixedWords.length,
+          retryCount: retryItems.length,
+          phase: 'waiting',
+          waitSecondsRemaining,
+        });
+      });
+    }
 
     params.onProgress?.({
       total: affectedEntries.length,
-      completed: i,
-      currentWord: displayWord,
+      completed: processedCount,
+      currentWord: batchLabel,
       fixedCount: fixedWords.length,
       retryCount: retryItems.length,
       phase: 'translating',
     });
 
-    if (!displayWord) {
-      retryItems.push({
-        cardId: card.id,
-        word: '(empty)',
-        reason: 'Card has no Arabic word text.',
+    const batchRequestItems: BatchAnalyzeWordRequestItem[] = chunk.map((item) => {
+      const phraseMeta = getCardPhraseMeta({
+        word: item.displayWord,
+        wordWithTashkeel: item.displayWord,
+        wordType: item.card.wordType,
+        partOfSpeech: item.card.partOfSpeech,
+        isPhrase: item.card.isPhrase,
+        phraseCategory: item.card.phraseCategory,
       });
-      continue;
-    }
+      return {
+        id: item.card.id,
+        word: item.displayWord,
+        contextSentence: item.contextSentence,
+        level: item.targetLevel,
+        isPhrase: phraseMeta.isPhrase,
+        phraseCategory: phraseMeta.isPhrase ? phraseMeta.category : undefined,
+      };
+    });
 
-    if (i > 0) {
-      await delay(140);
-    }
+    const batchResults: Record<string, WordAnalysis> = {};
+    let batchEndpointUnavailable = false;
+    let batchRetried = false;
+    let batchQuotaExceeded = false;
+    let batchErrorMessage: string | undefined;
 
-    const contextSentence =
-      card.examples?.find((ex) => ex?.arabic?.trim())?.arabic?.trim() || displayWord;
-    const targetLevel = resolveTargetLevel(card);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const missingItems = batchRequestItems.filter((req) => !batchResults[req.id]);
+      if (missingItems.length === 0) break;
 
-    try {
-      const analysis = await analyzeArabicWordClient({
-        word: displayWord,
-        contextSentence,
-        level: targetLevel,
-        bypassCache: true,
-      });
+      const batchRes = await analyzeArabicWordsBatchClient(missingItems);
+      batchEndpointUnavailable = Boolean(batchRes.endpointUnavailable);
+      batchErrorMessage = batchRes.errorMessage || batchErrorMessage;
 
-      const lexiconMatch = lookupFallbackWord(
-        displayWord,
-        contextSentence,
-        undefined,
-        targetLevel
-      );
-      const isGeminiValid = !isFakePlaceholderTranslation(analysis);
-
-      // 1. Translation
-      const needsTranslation = issues.includes('translation');
-      let nextMeaning = card.englishMeaning;
-      let fixedTranslation = false;
-
-      if (needsTranslation) {
-        const candidateMeaning = isGeminiValid
-          ? analysis.englishMeaning.trim()
-          : lexiconMatch && !isFakePlaceholderTranslation(lexiconMatch)
-            ? lexiconMatch.englishMeaning.trim()
-            : '';
-
-        if (
-          candidateMeaning &&
-          !isCardMissingOrPlaceholderTranslation({
-            englishMeaning: candidateMeaning,
-            word: card.word,
-            wordWithTashkeel: card.wordWithTashkeel,
-          })
-        ) {
-          nextMeaning = candidateMeaning;
-          fixedTranslation = true;
+      for (const [id, value] of Object.entries(batchRes.results || {})) {
+        if (value && !isFakePlaceholderTranslation(value)) {
+          batchResults[id] = value;
         }
       }
 
-      // 2. Part of Speech & Arabic Word Type (نوع الكلمة)
-      const needsPos = issues.includes('partOfSpeech');
-      const candidatePos =
-        (isGeminiValid ? analysis.partOfSpeech?.trim() : '') ||
-        lexiconMatch?.partOfSpeech?.trim() ||
-        '';
-      const currentPosValid =
-        Boolean(card.partOfSpeech?.trim()) && !GENERIC_POS_REGEX.test(card.partOfSpeech.trim());
-      const nextPartOfSpeech =
-        currentPosValid && (card.hasCustomEdits || !needsPos)
-          ? card.partOfSpeech
-          : candidatePos && !GENERIC_POS_REGEX.test(candidatePos)
-            ? candidatePos
-            : card.partOfSpeech || 'Noun';
+      const hitQuota =
+        Boolean(batchRes.quotaExceeded) ||
+        isQuotaExceededSignal(null, batchRes.errorMessage);
+      batchQuotaExceeded = hitQuota;
 
-      const currentWordTypeClean = stripTashkeel((card.wordType || '').trim());
-      const currentWordTypeValid = Boolean(
-        currentWordTypeClean && VALID_ARABIC_WORD_TYPES.has(currentWordTypeClean)
-      );
-      const enrichedMeta = enrichWordMeta(
-        displayWord,
-        nextPartOfSpeech,
-        currentWordTypeValid ? card.wordType : analysis.wordType || lexiconMatch?.wordType,
-        card.root || analysis.root || lexiconMatch?.root
-      );
-      const nextWordType = currentWordTypeValid
-        ? currentWordTypeClean
-        : inferArabicWordType(
-            analysis.wordType || lexiconMatch?.wordType || enrichedMeta.wordType || nextPartOfSpeech
-          );
-      const fixedPos =
-        needsPos &&
-        VALID_ARABIC_WORD_TYPES.has(stripTashkeel(nextWordType)) &&
-        !GENERIC_POS_REGEX.test(nextPartOfSpeech);
-
-      // 3. Arabic Root (الجذر)
-      const needsRoot = issues.includes('root');
-      const existingRoot = formatMinimalArabicRoot(card.root);
-      const candidateRoot =
-        formatMinimalArabicRoot(analysis.root) ||
-        formatMinimalArabicRoot(lexiconMatch?.root) ||
-        formatMinimalArabicRoot(enrichedMeta.root);
-      const nextRoot = existingRoot || candidateRoot || card.root || '';
-      const fixedRoot = needsRoot && Boolean(formatMinimalArabicRoot(nextRoot));
-
-      // 4. Contextual Examples
-      const needsExamples = issues.includes('examples');
-      const candidateExamplesSource =
-        isGeminiValid && Array.isArray(analysis.examples) && analysis.examples.length > 0
-          ? analysis.examples
-          : lexiconMatch?.examples;
-      const nextExamples = needsExamples
-        ? mergeRepairedExamples(card.examples, candidateExamplesSource)
-        : card.examples;
-      const beforeValidCount = Array.isArray(card.examples)
-        ? card.examples.filter((ex) => isExampleSentenceComplete(ex)).length
-        : 0;
-      const afterValidCount = Array.isArray(nextExamples)
-        ? nextExamples.filter((ex) => isExampleSentenceComplete(ex)).length
-        : 0;
-      const fixedExamples = needsExamples && afterValidCount > beforeValidCount;
-
-      const repairedFields: VocabRepairField[] = [];
-      if (fixedTranslation) {
-        repairedFields.push('translation');
-        breakdown.translations += 1;
-      }
-      if (fixedExamples) {
-        repairedFields.push('examples');
-        breakdown.examples += 1;
-      }
-      if (fixedRoot) {
-        repairedFields.push('root');
-        breakdown.roots += 1;
-      }
-      if (fixedPos) {
-        repairedFields.push('partOfSpeech');
-        breakdown.partsOfSpeech += 1;
+      if (batchEndpointUnavailable) {
+        break;
       }
 
-      if (repairedFields.length === 0) {
-        retryItems.push({
-          cardId: card.id,
-          word: displayWord,
-          reason:
-            analysis.notice ||
-            'Translation service temporarily busy — tap Retry to try again.',
+      if (hitQuota && attempt === 0) {
+        batchRetried = true;
+        await waitWithCountdown(REPAIR_QUOTA_RETRY_DELAY_MS, (waitSecondsRemaining) => {
+          params.onProgress?.({
+            total: affectedEntries.length,
+            completed: processedCount,
+            currentWord: batchLabel,
+            fixedCount: fixedWords.length,
+            retryCount: retryItems.length,
+            phase: 'retrying',
+            waitSecondsRemaining,
+          });
+        });
+        params.onProgress?.({
+          total: affectedEntries.length,
+          completed: processedCount,
+          currentWord: batchLabel,
+          fixedCount: fixedWords.length,
+          retryCount: retryItems.length,
+          phase: 'translating',
         });
         continue;
       }
 
-      const rawTashkeel =
-        !card.hasCustomEdits && analysis.wordWithTashkeel?.trim()
-          ? applySmartPartialTashkeel(
-              normalizeStandaloneVocabWord(analysis.wordWithTashkeel, {
-                wordType: nextWordType,
-                partOfSpeech: nextPartOfSpeech,
-              }) || analysis.wordWithTashkeel
-            )
-          : card.wordWithTashkeel;
+      break;
+    }
 
-      const nextWordWithTashkeel = rawTashkeel || card.wordWithTashkeel;
-      const nextWord = card.hasCustomEdits
-        ? card.word
-        : stripTashkeel(nextWordWithTashkeel) || card.word;
-      const nextKey = card.hasCustomEdits
-        ? card.normalizedKey
-        : normalizeStandaloneArabicKey(nextWordWithTashkeel) || card.normalizedKey;
-      const nextVocalized = card.hasCustomEdits
-        ? card.vocalizedWord
-        : analysis.vocalizedWord?.trim() ||
-          stripFinalIrabForSpeech(nextWordWithTashkeel, {
-            wordType: nextWordType,
-            partOfSpeech: nextPartOfSpeech,
-          });
+    const batchExhaustedQuota = batchQuotaExceeded && batchRetried;
 
-      if (nextWordWithTashkeel !== card.wordWithTashkeel) {
-        invalidateCachedArabicAudio(card.wordWithTashkeel, 'word');
-      }
+    for (const item of chunk) {
+      const { card, issues, displayWord, contextSentence, targetLevel } = item;
 
-      const phraseMeta = getCardPhraseMeta({
-        word: nextWordWithTashkeel,
-        wordWithTashkeel: nextWordWithTashkeel,
-        wordType: analysis.wordType || nextWordType,
-        partOfSpeech: nextPartOfSpeech,
-        isPhrase: card.isPhrase || analysis.isPhrase,
-        phraseCategory: card.phraseCategory || analysis.phraseCategory,
+      params.onProgress?.({
+        total: affectedEntries.length,
+        completed: processedCount,
+        currentWord: displayWord,
+        fixedCount: fixedWords.length,
+        retryCount: retryItems.length,
+        phase: 'translating',
       });
 
-      const resolvedPartOfSpeech =
-        phraseMeta.isPhrase && !/idiom|connector|phrase/i.test(nextPartOfSpeech)
-          ? phraseMeta.labelEn
-          : nextPartOfSpeech;
-      const resolvedWordType = phraseMeta.isPhrase ? phraseMeta.labelAr : nextWordType;
+      try {
+        let analysis: WordAnalysis | null = batchResults[card.id] ?? null;
+        let lastAttemptError: unknown = null;
 
-      const nextSimpleArabicMeaning =
-        targetLevel === 'intermediate' || targetLevel === 'advanced'
-          ? card.simpleArabicMeaning?.trim() ||
-            (isGeminiValid ? analysis.simpleArabicMeaning?.trim() : '') ||
-            lexiconMatch?.simpleArabicMeaning?.trim() ||
-            undefined
-          : undefined;
+        // Fall back to single-card endpoint only when the batch endpoint is unavailable
+        // or when a card was omitted without exhausting the batch quota retry.
+        if (!analysis && (batchEndpointUnavailable || !batchExhaustedQuota)) {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            try {
+              analysis = await analyzeArabicWordClient({
+                word: displayWord,
+                contextSentence,
+                level: targetLevel,
+                bypassCache: true,
+              });
+              lastAttemptError = null;
+            } catch (attemptErr) {
+              analysis = null;
+              lastAttemptError = attemptErr;
+            }
 
-      const resolvedTransliteration =
-        card.hasCustomEdits && card.transliteration?.trim()
-          ? card.transliteration
-          : analysis.transliteration?.trim() ||
-            lexiconMatch?.transliteration?.trim() ||
-            card.transliteration?.trim() ||
-            transliterateArabic(nextVocalized || nextWordWithTashkeel);
+            const hitQuota =
+              lastAttemptError !== null
+                ? isQuotaExceededSignal(null, lastAttemptError)
+                : isFakePlaceholderTranslation(analysis) && isQuotaExceededSignal(analysis);
 
-      const updatedCard: VocabCard = {
-        ...card,
-        userId:
-          card.userId ||
-          (params.activeUser && !params.activeUser.isGuest ? params.activeUser.id : undefined),
-        word: nextWord,
-        wordWithTashkeel: nextWordWithTashkeel,
-        vocalizedWord: nextVocalized,
-        normalizedKey: nextKey,
-        englishMeaning: nextMeaning,
-        simpleArabicMeaning: nextSimpleArabicMeaning,
-        transliteration: resolvedTransliteration,
-        partOfSpeech: resolvedPartOfSpeech,
-        wordType: resolvedWordType,
-        root: phraseMeta.isPhrase ? undefined : formatMinimalArabicRoot(nextRoot) || nextRoot || undefined,
-        ...(phraseMeta.isPhrase
-          ? { isPhrase: true, phraseCategory: phraseMeta.category }
-          : {}),
-        examples: nextExamples,
-      };
-
-      repairedById.set(card.id, updatedCard);
-      fixedWords.push({
-        cardId: card.id,
-        word: nextWordWithTashkeel,
-        englishMeaning: nextMeaning,
-        source: isGeminiValid ? analysis.source || 'gemini' : 'lexicon',
-        repairedFields,
-      });
-
-      if (isGeminiValid) {
-        const cacheWordKey = normalizeArabicWord(nextWordWithTashkeel);
-        if (cacheWordKey) {
-          nextAnalysisCache[cacheWordKey] = analysis;
-          cacheTouched = true;
+            if (hitQuota && attempt === 0 && !batchRetried) {
+              batchRetried = true;
+              await waitWithCountdown(REPAIR_QUOTA_RETRY_DELAY_MS, (waitSecondsRemaining) => {
+                params.onProgress?.({
+                  total: affectedEntries.length,
+                  completed: processedCount,
+                  currentWord: displayWord,
+                  fixedCount: fixedWords.length,
+                  retryCount: retryItems.length,
+                  phase: 'retrying',
+                  waitSecondsRemaining,
+                });
+              });
+              params.onProgress?.({
+                total: affectedEntries.length,
+                completed: processedCount,
+                currentWord: displayWord,
+                fixedCount: fixedWords.length,
+                retryCount: retryItems.length,
+                phase: 'translating',
+              });
+              continue;
+            }
+            break;
+          }
         }
-      }
 
-      // If translation itself failed even though another field improved, let user know retry is available
-      if (needsTranslation && !fixedTranslation) {
+        const lexiconMatch = lookupFallbackWord(
+          displayWord,
+          contextSentence,
+          undefined,
+          targetLevel
+        );
+
+        if (!analysis && !lexiconMatch) {
+          if (batchExhaustedQuota) {
+            retryItems.push({
+              cardId: card.id,
+              word: displayWord,
+              reason:
+                batchErrorMessage ||
+                'Gemini API free quota temporarily exceeded — please retry shortly.',
+            });
+            processedCount += 1;
+            continue;
+          }
+          throw lastAttemptError ?? new Error(batchErrorMessage || 'Failed to analyze card.');
+        }
+
+        const resolvedAnalysis: WordAnalysis = analysis ?? {
+          word: displayWord,
+          wordWithTashkeel: lexiconMatch?.wordWithTashkeel || displayWord,
+          vocalizedWord: lexiconMatch?.vocalizedWord || displayWord,
+          transliteration: lexiconMatch?.transliteration || transliterateArabic(displayWord),
+          englishMeaning: '',
+          partOfSpeech: lexiconMatch?.partOfSpeech || card.partOfSpeech || 'Noun',
+          wordType: lexiconMatch?.wordType || card.wordType,
+          root: lexiconMatch?.root || card.root,
+          examples: lexiconMatch?.examples || [],
+          source: 'lexicon',
+          notice:
+            batchErrorMessage ||
+            'Gemini API free quota temporarily exceeded — please retry shortly.',
+        };
+
+        const isGeminiValid = Boolean(analysis) && !isFakePlaceholderTranslation(analysis);
+
+        // 1. Translation
+        const needsTranslation = issues.includes('translation');
+        let nextMeaning = card.englishMeaning;
+        let fixedTranslation = false;
+
+        if (needsTranslation) {
+          const candidateMeaning = isGeminiValid
+            ? resolvedAnalysis.englishMeaning.trim()
+            : lexiconMatch && !isFakePlaceholderTranslation(lexiconMatch)
+              ? lexiconMatch.englishMeaning.trim()
+              : '';
+
+          if (
+            candidateMeaning &&
+            !isCardMissingOrPlaceholderTranslation({
+              englishMeaning: candidateMeaning,
+              word: card.word,
+              wordWithTashkeel: card.wordWithTashkeel,
+            })
+          ) {
+            nextMeaning = candidateMeaning;
+            fixedTranslation = true;
+          }
+        }
+
+        // 2. Part of Speech & Arabic Word Type (نوع الكلمة)
+        const needsPos = issues.includes('partOfSpeech');
+        const candidatePos =
+          (isGeminiValid ? resolvedAnalysis.partOfSpeech?.trim() : '') ||
+          lexiconMatch?.partOfSpeech?.trim() ||
+          '';
+        const currentPosValid =
+          Boolean(card.partOfSpeech?.trim()) && !GENERIC_POS_REGEX.test(card.partOfSpeech.trim());
+        const nextPartOfSpeech =
+          currentPosValid && (card.hasCustomEdits || !needsPos)
+            ? card.partOfSpeech
+            : candidatePos && !GENERIC_POS_REGEX.test(candidatePos)
+              ? candidatePos
+              : card.partOfSpeech || 'Noun';
+
+        const currentWordTypeClean = stripTashkeel((card.wordType || '').trim());
+        const currentWordTypeValid = Boolean(
+          currentWordTypeClean && VALID_ARABIC_WORD_TYPES.has(currentWordTypeClean)
+        );
+        const enrichedMeta = enrichWordMeta(
+          displayWord,
+          nextPartOfSpeech,
+          currentWordTypeValid ? card.wordType : resolvedAnalysis.wordType || lexiconMatch?.wordType,
+          card.root || resolvedAnalysis.root || lexiconMatch?.root
+        );
+        const nextWordType = currentWordTypeValid
+          ? currentWordTypeClean
+          : inferArabicWordType(
+              resolvedAnalysis.wordType ||
+                lexiconMatch?.wordType ||
+                enrichedMeta.wordType ||
+                nextPartOfSpeech
+            );
+        const fixedPos =
+          needsPos &&
+          VALID_ARABIC_WORD_TYPES.has(stripTashkeel(nextWordType)) &&
+          !GENERIC_POS_REGEX.test(nextPartOfSpeech);
+
+        // 3. Arabic Root (الجذر)
+        const needsRoot = issues.includes('root');
+        const existingRoot = formatMinimalArabicRoot(card.root);
+        const candidateRoot =
+          formatMinimalArabicRoot(resolvedAnalysis.root) ||
+          formatMinimalArabicRoot(lexiconMatch?.root) ||
+          formatMinimalArabicRoot(enrichedMeta.root);
+        const nextRoot = existingRoot || candidateRoot || card.root || '';
+        const fixedRoot = needsRoot && Boolean(formatMinimalArabicRoot(nextRoot));
+
+        // 4. Contextual Examples
+        const needsExamples = issues.includes('examples');
+        const candidateExamplesSource =
+          isGeminiValid && Array.isArray(resolvedAnalysis.examples) && resolvedAnalysis.examples.length > 0
+            ? resolvedAnalysis.examples
+            : lexiconMatch?.examples;
+        const nextExamples = needsExamples
+          ? mergeRepairedExamples(card.examples, candidateExamplesSource)
+          : card.examples;
+        const beforeValidCount = Array.isArray(card.examples)
+          ? card.examples.filter((ex) => isExampleSentenceComplete(ex)).length
+          : 0;
+        const afterValidCount = Array.isArray(nextExamples)
+          ? nextExamples.filter((ex) => isExampleSentenceComplete(ex)).length
+          : 0;
+        const fixedExamples = needsExamples && afterValidCount > beforeValidCount;
+
+        const repairedFields: VocabRepairField[] = [];
+        if (fixedTranslation) {
+          repairedFields.push('translation');
+          breakdown.translations += 1;
+        }
+        if (fixedExamples) {
+          repairedFields.push('examples');
+          breakdown.examples += 1;
+        }
+        if (fixedRoot) {
+          repairedFields.push('root');
+          breakdown.roots += 1;
+        }
+        if (fixedPos) {
+          repairedFields.push('partOfSpeech');
+          breakdown.partsOfSpeech += 1;
+        }
+
+        if (repairedFields.length === 0) {
+          retryItems.push({
+            cardId: card.id,
+            word: displayWord,
+            reason:
+              resolvedAnalysis.notice ||
+              batchErrorMessage ||
+              'Translation service temporarily busy — tap Retry to try again.',
+          });
+          processedCount += 1;
+          continue;
+        }
+
+        const rawTashkeel =
+          !card.hasCustomEdits && resolvedAnalysis.wordWithTashkeel?.trim()
+            ? applySmartPartialTashkeel(
+                normalizeStandaloneVocabWord(resolvedAnalysis.wordWithTashkeel, {
+                  wordType: nextWordType,
+                  partOfSpeech: nextPartOfSpeech,
+                }) || resolvedAnalysis.wordWithTashkeel
+              )
+            : card.wordWithTashkeel;
+
+        const nextWordWithTashkeel = rawTashkeel || card.wordWithTashkeel;
+        const nextWord = card.hasCustomEdits
+          ? card.word
+          : stripTashkeel(nextWordWithTashkeel) || card.word;
+        const nextKey = card.hasCustomEdits
+          ? card.normalizedKey
+          : normalizeStandaloneArabicKey(nextWordWithTashkeel) || card.normalizedKey;
+        const nextVocalized = card.hasCustomEdits
+          ? card.vocalizedWord
+          : resolvedAnalysis.vocalizedWord?.trim() ||
+            stripFinalIrabForSpeech(nextWordWithTashkeel, {
+              wordType: nextWordType,
+              partOfSpeech: nextPartOfSpeech,
+            });
+
+        if (nextWordWithTashkeel !== card.wordWithTashkeel) {
+          invalidateCachedArabicAudio(card.wordWithTashkeel, 'word');
+        }
+
+        const phraseMeta = getCardPhraseMeta({
+          word: nextWordWithTashkeel,
+          wordWithTashkeel: nextWordWithTashkeel,
+          wordType: resolvedAnalysis.wordType || nextWordType,
+          partOfSpeech: nextPartOfSpeech,
+          isPhrase: card.isPhrase || resolvedAnalysis.isPhrase,
+          phraseCategory: card.phraseCategory || resolvedAnalysis.phraseCategory,
+        });
+
+        const resolvedPartOfSpeech =
+          phraseMeta.isPhrase && !/idiom|connector|phrase/i.test(nextPartOfSpeech)
+            ? phraseMeta.labelEn
+            : nextPartOfSpeech;
+        const resolvedWordType = phraseMeta.isPhrase ? phraseMeta.labelAr : nextWordType;
+
+        const nextSimpleArabicMeaning =
+          targetLevel === 'intermediate' || targetLevel === 'advanced'
+            ? card.simpleArabicMeaning?.trim() ||
+              (isGeminiValid ? resolvedAnalysis.simpleArabicMeaning?.trim() : '') ||
+              lexiconMatch?.simpleArabicMeaning?.trim() ||
+              undefined
+            : undefined;
+
+        const resolvedTransliteration =
+          card.hasCustomEdits && card.transliteration?.trim()
+            ? card.transliteration
+            : resolvedAnalysis.transliteration?.trim() ||
+              lexiconMatch?.transliteration?.trim() ||
+              card.transliteration?.trim() ||
+              transliterateArabic(nextVocalized || nextWordWithTashkeel);
+
+        const updatedCard: VocabCard = {
+          ...card,
+          userId:
+            card.userId ||
+            (params.activeUser && !params.activeUser.isGuest ? params.activeUser.id : undefined),
+          word: nextWord,
+          wordWithTashkeel: nextWordWithTashkeel,
+          vocalizedWord: nextVocalized,
+          normalizedKey: nextKey,
+          englishMeaning: nextMeaning,
+          simpleArabicMeaning: nextSimpleArabicMeaning,
+          transliteration: resolvedTransliteration,
+          partOfSpeech: resolvedPartOfSpeech,
+          wordType: resolvedWordType,
+          root: phraseMeta.isPhrase
+            ? undefined
+            : formatMinimalArabicRoot(nextRoot) || nextRoot || undefined,
+          ...(phraseMeta.isPhrase
+            ? { isPhrase: true, phraseCategory: phraseMeta.category }
+            : {}),
+          examples: nextExamples,
+        };
+
+        repairedById.set(card.id, updatedCard);
+        fixedWords.push({
+          cardId: card.id,
+          word: nextWordWithTashkeel,
+          englishMeaning: nextMeaning,
+          source: isGeminiValid ? resolvedAnalysis.source || 'gemini' : 'lexicon',
+          repairedFields,
+        });
+
+        // Immediately persist each repaired card so progress is never lost if the batch stops early
+        params.onCardsRepaired(safeCards.map((existing) => repairedById.get(existing.id) ?? existing));
+
+        if (isGeminiValid && analysis) {
+          const cacheWordKey = normalizeArabicWord(nextWordWithTashkeel);
+          if (cacheWordKey) {
+            nextAnalysisCache[cacheWordKey] = analysis;
+            cacheTouched = true;
+            params.onAnalysisCacheRepaired?.({ ...nextAnalysisCache });
+          }
+        }
+
+        // If translation itself failed even though another field improved, let user know retry is available
+        if (needsTranslation && !fixedTranslation) {
+          retryItems.push({
+            cardId: card.id,
+            word: displayWord,
+            reason:
+              resolvedAnalysis.notice ||
+              'Updated partial metadata, but English translation still needs retry.',
+          });
+        }
+      } catch (err) {
         retryItems.push({
           cardId: card.id,
           word: displayWord,
           reason:
-            analysis.notice ||
-            'Updated partial metadata, but English translation still needs retry.',
+            err instanceof Error
+              ? err.message
+              : 'Failed to repair card — tap Retry to try again.',
         });
       }
-    } catch (err) {
-      retryItems.push({
-        cardId: card.id,
-        word: displayWord,
-        reason:
-          err instanceof Error
-            ? err.message
-            : 'Failed to repair card — tap Retry to try again.',
-      });
+
+      processedCount += 1;
     }
   }
 
@@ -594,9 +847,6 @@ export async function repairMissingCardTranslations(params: {
       ? safeCards.map((card) => repairedById.get(card.id) ?? card)
       : safeCards;
 
-  if (fixedCards.length > 0) {
-    params.onCardsRepaired(nextCards);
-  }
   if (cacheTouched && params.onAnalysisCacheRepaired) {
     params.onAnalysisCacheRepaired(nextAnalysisCache);
   }

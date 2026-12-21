@@ -1457,7 +1457,7 @@ const LEGACY_PERSISTENT_TTS_CACHE_KEYS = [
   'qalam_tts_audio_cache_v3',
   'qalam_tts_audio_cache_v4',
 ];
-const MAX_PERSISTENT_TTS_ENTRIES = 40;
+const MAX_PERSISTENT_TTS_ENTRIES = 80;
 const MAX_PERSISTENT_CLIP_B64_CHARS = 420_000;
 const CLIENT_GEMINI_COOLDOWN_KEY = 'qalam_gemini_tts_cooldown_until';
 const CLIENT_GEMINI_REJECTED_KEY = 'qalam_gemini_tts_rejected_reason';

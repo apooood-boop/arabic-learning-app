@@ -110,6 +110,7 @@ import {
   savePronunciationRecording,
 } from '../utils/recordingStore';
 import { useAudioRecorder } from '../utils/useAudioRecorder';
+import { AudioWaveform } from './AudioWaveform';
 import { PronunciationComparePanel } from './PronunciationComparePanel';
 import { SoundCueGraphic } from './SoundCueGraphic';
 import {
@@ -3126,7 +3127,11 @@ export function ListeningPronunciationView({
                             : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
                         }`}
                       >
-                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        {isPlayingModel ? (
+                          <AudioWaveform size="xs" state="playing" />
+                        ) : (
+                          <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
                         <span className="font-arabic-cairo">النموذج · Model</span>
                       </button>
                       <SpeechSpeedControl
@@ -3447,7 +3452,11 @@ export function ListeningPronunciationView({
                         : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
                     }`}
                   >
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    {playingId === `rep-normal-${activeRepeatItem.id}` ? (
+                      <AudioWaveform size="xs" state="playing" />
+                    ) : (
+                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    )}
                     <span className="font-arabic-cairo">استماع · Listen</span>
                   </button>
                   <SpeechSpeedControl
@@ -4052,7 +4061,11 @@ export function ListeningPronunciationView({
                         : 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
                     }`}
                   >
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    {playingId === `dic-normal-${activeDictation.id}` ? (
+                      <AudioWaveform size="xs" state="playing" />
+                    ) : (
+                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    )}
                     <span className="font-arabic-cairo">تشغيل · Play</span>
                   </button>
                   <SpeechSpeedControl
@@ -4516,7 +4529,11 @@ export function ListeningPronunciationView({
                                   : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
                               }`}
                             >
-                              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              {playingId === clipIdNormal ? (
+                                <AudioWaveform size="xs" state="playing" />
+                              ) : (
+                                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
                               <span className="font-arabic-cairo">استماع · Listen</span>
                             </button>
                             <SpeechSpeedControl
@@ -4591,7 +4608,11 @@ export function ListeningPronunciationView({
                                 : 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
                             }`}
                           >
-                            <Volume2 className="h-4 w-4" aria-hidden="true" />
+                            {playingId === `test-q-n-${testQuestionIdx}` ? (
+                              <AudioWaveform size="xs" state="playing" />
+                            ) : (
+                              <Volume2 className="h-4 w-4" aria-hidden="true" />
+                            )}
                             <span className="font-arabic-cairo">اسمع · Listen</span>
                           </button>
                           <SpeechSpeedControl
@@ -4973,7 +4994,11 @@ export function ListeningPronunciationView({
                           : 'bg-[#2D3B22] text-[#FACC15] hover:bg-[#3B4D2B]'
                       }`}
                     >
-                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      {playingId === `lc-n-${activeLcItem.id}` ? (
+                        <AudioWaveform size="xs" state="playing" />
+                      ) : (
+                        <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      )}
                       <span className="font-arabic-cairo">استمع · Listen</span>
                     </button>
                     <SpeechSpeedControl
@@ -5257,7 +5282,11 @@ export function ListeningPronunciationView({
                           : 'border-[#DCE5D3] bg-white text-[#2D3B22] hover:border-[#2D3B22]'
                       }`}
                     >
-                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      {playingId === `sr-n-${activeSrItem.id}` ? (
+                        <AudioWaveform size="xs" state="playing" />
+                      ) : (
+                        <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      )}
                       <span className="font-arabic-cairo">نموذج · Model</span>
                     </button>
                     <SpeechSpeedControl
@@ -5693,7 +5722,11 @@ export function ListeningPronunciationView({
                                 : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#2D3B22] hover:border-[#2D3B22]'
                             }`}
                           >
-                            <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            {playingId === `guide-${phrase.id}` ? (
+                              <AudioWaveform size="xs" state="playing" />
+                            ) : (
+                              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
                             <span>اسمع · Play</span>
                           </button>
                           <button

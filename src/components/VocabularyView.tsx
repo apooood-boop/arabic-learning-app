@@ -479,8 +479,19 @@ export function VocabularyView({
     [userOwnedCards]
   );
 
+  const repairInFlightRef = useRef(false);
+
   const handleRepairMissingTranslations = useCallback(async () => {
-    if (repairingTranslations || !onCardsRepaired || !currentUser || currentUser.isGuest) return;
+    if (
+      repairInFlightRef.current ||
+      repairingTranslations ||
+      !onCardsRepaired ||
+      !currentUser ||
+      currentUser.isGuest
+    ) {
+      return;
+    }
+    repairInFlightRef.current = true;
     setRepairingTranslations(true);
     setRepairProgress(null);
     try {
@@ -495,6 +506,7 @@ export function VocabularyView({
       });
       setRepairSummary(summary);
     } finally {
+      repairInFlightRef.current = false;
       setRepairingTranslations(false);
       setRepairProgress(null);
     }
@@ -2150,12 +2162,22 @@ export function VocabularyView({
                     </div>
 
                     {repairingTranslations && repairProgress && (
-                      <div className="rounded-xl border border-[#E5CE8F] bg-[#FBF3DC]/70 px-3 py-2 text-xs text-[#2D3B22] flex flex-wrap items-center justify-between gap-2">
+                      <div
+                        className={`rounded-xl border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                          repairProgress.phase === 'retrying'
+                            ? 'border-amber-300 bg-amber-50/90 text-[#4A3405]'
+                            : 'border-[#E5CE8F] bg-[#FBF3DC]/70 text-[#2D3B22]'
+                        }`}
+                      >
                         <span className="font-semibold">
                           {repairProgress.phase === 'syncing'
                             ? 'جاري مزامنة الكروت المحدّثة مع Supabase...'
-                            : `إصلاح ${repairProgress.completed + 1} / ${repairProgress.total}: `}
-                          {repairProgress.phase === 'translating' && repairProgress.currentWord && (
+                            : repairProgress.phase === 'waiting'
+                              ? `انتظار آمن (${repairProgress.waitSecondsRemaining ?? 0}ث) قبل الكرت ${repairProgress.completed + 1} / ${repairProgress.total}: `
+                              : repairProgress.phase === 'retrying'
+                                ? `تجاوز مؤقت للحصة — إعادة المحاولة بعد (${repairProgress.waitSecondsRemaining ?? 0}ث) للكرت: `
+                                : `إصلاح ${repairProgress.completed + 1} / ${repairProgress.total}: `}
+                          {repairProgress.phase !== 'syncing' && repairProgress.currentWord && (
                             <span
                               dir="rtl"
                               lang="ar"

@@ -71,6 +71,7 @@ const ADMIN_SECTIONS = [
   {
     id: 'users' as AdminTab,
     labelAr: 'المستخدمون',
+    mobileLabelAr: 'المستخدمون',
     labelEn: 'Users & Roles',
     Icon: Users,
     descAr: 'إدارة الأدوار وصلاحيات الحسابات ومنح النقاط الرصيدية',
@@ -78,6 +79,7 @@ const ADMIN_SECTIONS = [
   {
     id: 'drafts' as AdminTab,
     labelAr: 'المسودات',
+    mobileLabelAr: 'المسودات',
     labelEn: 'Curriculum Drafts',
     Icon: BookOpenText,
     descAr: 'مراجعة وتعديل ونشر النصوص والدروس المقترحة',
@@ -85,6 +87,7 @@ const ADMIN_SECTIONS = [
   {
     id: 'feedback' as AdminTab,
     labelAr: 'رسائل واقتراحات المستخدمين',
+    mobileLabelAr: 'رسائل واقتراحات',
     labelEn: 'User Feedback',
     Icon: MessageSquareText,
     descAr: 'متابعة آراء ومقترحات وبلاغات الطلاب التقنية',
@@ -92,6 +95,7 @@ const ADMIN_SECTIONS = [
   {
     id: 'diagnostics' as AdminTab,
     labelAr: 'الفحص والصحة',
+    mobileLabelAr: 'الفحص',
     labelEn: 'Health & Diagnostics',
     Icon: Wrench,
     descAr: 'فحص الاتصال، كاش النظام، والإصلاح التلقائي للبيانات',
@@ -328,9 +332,13 @@ export function UserManagementModal({
           </button>
         </div>
 
-        {/* Mobile Horizontal Scrollable Tabs Strip */}
-        <div className="lg:hidden border-b border-[#DCE5D3] bg-white px-3 py-2 shrink-0 overflow-x-auto no-scrollbar">
-          <div role="tablist" aria-label="Admin sections mobile" className="flex items-center gap-1.5 min-w-max">
+        {/* Mobile Wrapped Tabs Strip (no clipped edges) */}
+        <div className="lg:hidden border-b border-[#DCE5D3] bg-white px-3 py-2 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Admin sections mobile"
+            className="flex flex-wrap items-center gap-1.5 w-full"
+          >
             {ADMIN_SECTIONS.map((sec) => {
               const active = activeAdminTab === sec.id;
               const IconComp = sec.Icon;
@@ -350,15 +358,15 @@ export function UserManagementModal({
                   role="tab"
                   aria-selected={active}
                   onClick={() => handleSwitchAdminTab(sec.id)}
-                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap touch-manipulation ${
+                  className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap touch-manipulation max-w-full ${
                     active
                       ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15] shadow-xs'
                       : 'border-[#DCE5D3] bg-[#FAFBF8] text-[#4A5543] hover:bg-[#EEF2E9]'
                   }`}
                 >
-                  <IconComp className={`h-3.5 w-3.5 ${active ? 'text-[#FACC15]' : 'text-[#9A6F14]'}`} aria-hidden="true" />
+                  <IconComp className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#FACC15]' : 'text-[#9A6F14]'}`} aria-hidden="true" />
                   <span dir="rtl" lang="ar" className="font-arabic-cairo">
-                    {sec.labelAr}
+                    {sec.mobileLabelAr}
                   </span>
                   {badgeNum !== null && badgeNum > 0 && (
                     <span
@@ -372,7 +380,7 @@ export function UserManagementModal({
                   {sec.id === 'diagnostics' && health && !isScanning && (
                     <span
                       aria-hidden="true"
-                      className={`h-2 w-2 rounded-full ${
+                      className={`h-2 w-2 shrink-0 rounded-full ${
                         health.apiKeyConfigured ? 'bg-emerald-500' : 'bg-rose-500'
                       }`}
                     />
@@ -591,13 +599,13 @@ export function UserManagementModal({
               };
 
               return (
-                <div className="border-b border-[#DCE5D3] bg-white px-3.5 sm:px-5 py-2 shrink-0">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="border-b border-[#DCE5D3] bg-white px-3 sm:px-5 py-2.5 shrink-0">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
                     {/* Prominent Search Icon Button + Compact Expandable Input */}
                     <div
-                      className={`inline-flex items-center rounded-xl border bg-[#FAFBF8] p-0.5 transition-all duration-150 ${
+                      className={`inline-flex w-full sm:w-auto items-center rounded-xl border bg-[#FAFBF8] p-0.5 transition-all duration-150 ${
                         isSearchOpen
-                          ? 'flex-1 min-w-[170px] sm:flex-none border-[#3B4D2B] ring-2 ring-[#FACC15]/35 bg-white max-w-full'
+                          ? 'border-[#3B4D2B] ring-2 ring-[#FACC15]/35 bg-white max-w-full'
                           : 'border-[#DCE5D3] hover:border-[#3B4D2B]/50'
                       }`}
                     >
@@ -625,10 +633,10 @@ export function UserManagementModal({
                         }}
                         onChange={(e) => setActiveQuery(e.target.value)}
                         placeholder={isSearchOpen ? searchPlaceholder : 'بحث...'}
-                        className={`h-8 bg-transparent px-2 text-xs text-[#1F2718] placeholder:text-[#6B7861] focus:outline-none transition-all duration-150 ${
+                        className={`h-8 bg-transparent px-2 text-xs text-[#1F2718] placeholder:text-[#6B7861] focus:outline-none transition-all duration-150 min-w-0 flex-1 sm:flex-none ${
                           isSearchOpen
-                            ? 'w-full min-w-[120px] sm:w-56 md:w-64'
-                            : 'w-14 sm:w-20 cursor-pointer'
+                            ? 'sm:w-56 md:w-64'
+                            : 'sm:w-20 cursor-pointer'
                         }`}
                       />
 
@@ -648,9 +656,9 @@ export function UserManagementModal({
                     </div>
 
                     {/* Contextual Quick Filters per Section */}
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0 w-full sm:w-auto sm:flex-1">
                     {activeAdminTab === 'users' && (
-                      <div role="group" aria-label="Filter users by role" className="flex flex-wrap items-center gap-1">
+                      <div role="group" aria-label="Filter users by role" className="grid w-full grid-cols-4 gap-1 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
                         {(
                           [
                             { id: 'all', labelAr: 'الكل', count: accounts.length },
@@ -678,7 +686,7 @@ export function UserManagementModal({
                               type="button"
                               aria-pressed={active}
                               onClick={() => setUsersRoleFilter(pill.id)}
-                              className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer tabular-nums touch-manipulation ${
+                              className={`inline-flex min-h-[32px] min-w-0 items-center justify-center gap-0.5 sm:gap-1 rounded-lg border px-1.5 sm:px-2.5 py-1 text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer tabular-nums touch-manipulation ${
                                 active
                                   ? 'border-[#2D3B22] bg-[#2D3B22] text-[#FACC15]'
                                   : 'border-[#DCE5D3] bg-white text-[#4A5543] hover:bg-[#EEF2E9]'

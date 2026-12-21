@@ -180,8 +180,8 @@ CREATE TABLE IF NOT EXISTS public.admin_point_grants (
   points INTEGER NOT NULL CHECK (points > 0 AND points <= 10000),
   reason TEXT,
   balance_type TEXT NOT NULL DEFAULT 'spendable' CHECK (balance_type = 'spendable'),
-  claimed_at BIGINT,
-  created_at BIGINT NOT NULL
+  claimed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_admin_point_grants_target

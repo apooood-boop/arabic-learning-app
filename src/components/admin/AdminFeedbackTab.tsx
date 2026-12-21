@@ -344,7 +344,7 @@ export function AdminFeedbackTab({
                     </span>
                   </div>
 
-                  <span className="font-mono text-[11px] text-[#6B7861] tabular-nums">
+                  <span dir="ltr" className="font-mono text-[11px] text-[#6B7861] tabular-nums whitespace-nowrap">
                     {formatFeedbackTime(item.createdAt)}
                   </span>
                 </div>
@@ -360,17 +360,17 @@ export function AdminFeedbackTab({
                 {/* Sender + Page Context + Actions */}
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-0.5">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#5A6552] min-w-0">
-                    <span className="inline-flex items-center gap-1 font-semibold text-[#2D3B22] min-w-0">
+                    <span className="inline-flex flex-wrap items-center gap-1 font-semibold text-[#2D3B22] min-w-0 max-w-full">
                       <User className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
                       <span className="truncate">{item.userName}</span>
                       {item.userEmail && (
-                        <span className="text-[#6B7861] font-normal truncate">
+                        <span dir="ltr" className="text-[#6B7861] font-normal break-all sm:truncate min-w-0">
                           ({item.userEmail})
                         </span>
                       )}
                     </span>
                     {item.pageContext && (
-                      <span className="inline-flex items-center gap-1 text-[#5A6552] min-w-0">
+                      <span className="inline-flex items-center gap-1 text-[#5A6552] min-w-0 max-w-full">
                         <MapPin className="h-3.5 w-3.5 shrink-0 text-[#9A6F14]" aria-hidden="true" />
                         <span dir="auto" className="truncate">
                           {item.pageContext}
@@ -379,7 +379,7 @@ export function AdminFeedbackTab({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                     <button
                       type="button"
                       disabled={isBusy}

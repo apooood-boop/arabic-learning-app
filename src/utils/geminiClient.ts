@@ -516,6 +516,102 @@ export async function analyzeArabicWordClient(params: {
   }
 }
 
+export interface BatchAnalyzeWordRequestItem {
+  id: string;
+  word: string;
+  contextSentence?: string;
+  level?: ProficiencyLevel;
+  isPhrase?: boolean;
+  phraseCategory?: PhraseCategory;
+}
+
+export interface BatchAnalyzeWordsResult {
+  ok: boolean;
+  results: Record<string, WordAnalysis>;
+  quotaExceeded?: boolean;
+  errorMessage?: string;
+  endpointUnavailable?: boolean;
+}
+
+export async function analyzeArabicWordsBatchClient(
+  items: BatchAnalyzeWordRequestItem[]
+): Promise<BatchAnalyzeWordsResult> {
+  const cleanItems = items
+    .filter((item) => Boolean(item?.id && item?.word?.trim()))
+    .slice(0, 5)
+    .map((item) => ({
+      id: item.id,
+      word: item.word.trim(),
+      contextSentence: item.contextSentence?.trim() || item.word.trim(),
+      level: item.level ?? 'intermediate',
+      isPhrase: Boolean(
+        item.isPhrase || stripTashkeel(item.word).replace(/\s+/g, ' ').trim().includes(' ')
+      ),
+      phraseCategory: item.phraseCategory,
+    }));
+
+  if (cleanItems.length === 0) {
+    return { ok: true, results: {} };
+  }
+
+  try {
+    const res = await postServerApiJson<{
+      ok?: boolean;
+      results?: Record<string, WordAnalysis>;
+      quotaExceeded?: boolean;
+      errorMessage?: string;
+      notConfigured?: boolean;
+    }>('/api/word/analyze-batch', { items: cleanItems }, 28000);
+
+    if (res.status === 404 || res.status === 405 || res.data?.notConfigured) {
+      return {
+        ok: false,
+        results: {},
+        endpointUnavailable: true,
+        errorMessage: res.data?.errorMessage || res.errorMessage,
+      };
+    }
+
+    const hitQuota =
+      Boolean(res.data?.quotaExceeded) ||
+      res.status === 429 ||
+      /RESOURCE_EXHAUSTED|quota|rate[- ]?limit/i.test(res.data?.errorMessage || res.rawText);
+
+    if (hitQuota) {
+      const quota = parseGeminiQuotaInfo(res.data?.errorMessage || res.rawText, 'text');
+      setCooldown(quota.cooldownMs, quota.userMessage);
+      notifyGeminiQuotaNotice(quota.userMessage);
+    }
+
+    const results: Record<string, WordAnalysis> = {};
+    if (res.data?.results && typeof res.data.results === 'object') {
+      for (const item of cleanItems) {
+        const entry = res.data.results[item.id];
+        if (entry && !isFakePlaceholderTranslation(entry)) {
+          results[item.id] = entry;
+          const cacheKey = `word::${item.level}::${item.isPhrase ? 'phr' : 'w'}::${normalizeStandaloneArabicKey(item.word)}::${normalizePhraseCacheKey(item.contextSentence).slice(0, 120)}`;
+          if (entry.source === 'gemini' || entry.source === 'lexicon') {
+            setCachedGeminiResult(cacheKey, entry);
+          }
+        }
+      }
+    }
+
+    return {
+      ok: Object.keys(results).length > 0,
+      results,
+      quotaExceeded: hitQuota,
+      errorMessage: res.data?.errorMessage || res.errorMessage,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      results: {},
+      errorMessage: err instanceof Error ? err.message : 'Batch analysis request failed.',
+    };
+  }
+}
+
 export function hasInstantLexiconMatch(word: string): boolean {
   return Boolean(findExactLexiconMatch(word) || findCuratedPhrase(word));
 }

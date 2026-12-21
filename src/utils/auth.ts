@@ -1415,8 +1415,12 @@ export async function adminGrantSpendablePointsAsync(params: {
   }
 
   const now = Date.now();
+  const grantId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${now}-${Math.random().toString(16).slice(2, 10)}`;
   const grant: AdminPointGrantRecord = {
-    id: `grant_${now}_${Math.random().toString(36).slice(2, 8)}`,
+    id: grantId,
     targetUserId: target.id,
     targetEmail: target.email,
     grantedById: params.actorUser?.id,
