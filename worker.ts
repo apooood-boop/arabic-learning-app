@@ -91,7 +91,7 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-goog-api-key',
   'Access-Control-Expose-Headers':
-    'Content-Type, X-Qalam-Tts-Source, X-Qalam-Tts-Fallback-Reason, X-Qalam-Tts-Model, X-TTS-Cache',
+    'Content-Type, X-Qalam-Tts-Source, X-Qalam-Tts-Fallback-Reason, X-Qalam-Tts-Model, X-TTS-Cache, X-Qalam-Cache-Debug',
 };
 
 function jsonResponse(
@@ -624,7 +624,12 @@ function audioBytesResponse(
   contentType: string,
   ttsSource: 'gemini' | 'fallback',
   cacheControl: string,
-  extraMeta?: { model?: string; fallbackReason?: string; cacheStatus?: 'HIT' | 'MISS' }
+  extraMeta?: {
+    model?: string;
+    fallbackReason?: string;
+    cacheStatus?: 'HIT' | 'MISS';
+    cacheDebug?: string;
+  }
 ): Response {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
@@ -643,6 +648,9 @@ function audioBytesResponse(
   if (extraMeta?.cacheStatus) {
     headers['X-TTS-Cache'] = extraMeta.cacheStatus;
   }
+  if (extraMeta?.cacheDebug) {
+    headers['X-Qalam-Cache-Debug'] = extraMeta.cacheDebug;
+  }
   return new Response(copy.buffer, {
     status: 200,
     headers,
@@ -654,31 +662,59 @@ const SUPABASE_TTS_CACHE_BUCKET = 'qalam-tts-cache';
 interface WorkerSupabaseStorageConfig {
   supabaseUrl: string;
   apiKey: string;
+  hasServiceKey: boolean;
 }
 
-function getWorkerSupabaseStorageConfig(env: WorkerEnv): WorkerSupabaseStorageConfig | null {
+interface WorkerSupabaseStorageResolution {
+  cfg: WorkerSupabaseStorageConfig | null;
+  debugReason?: 'missing-url' | 'missing-service-key';
+}
+
+async function resolveWorkerEnvString(value: unknown): Promise<string> {
+  if (typeof value === 'string') return value.trim();
+  if (value && typeof value === 'object') {
+    const binding = value as WorkerSecretBinding;
+    if (typeof binding.get === 'function') {
+      try {
+        const fetched = await binding.get();
+        if (typeof fetched === 'string') return fetched.trim();
+      } catch {
+        return '';
+      }
+    }
+    if (typeof binding.value === 'string') return binding.value.trim();
+    if (typeof binding.secret === 'string') return binding.secret.trim();
+  }
+  return '';
+}
+
+async function getWorkerSupabaseStorageConfig(
+  env: WorkerEnv
+): Promise<WorkerSupabaseStorageResolution> {
   const supabaseUrl = (
-    typeof env?.SUPABASE_URL === 'string' && env.SUPABASE_URL.trim()
-      ? env.SUPABASE_URL
-      : typeof env?.VITE_SUPABASE_URL === 'string'
-        ? env.VITE_SUPABASE_URL
-        : ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  const serviceKey =
-    typeof env?.SUPABASE_SERVICE_ROLE_KEY === 'string'
-      ? env.SUPABASE_SERVICE_ROLE_KEY.trim()
-      : '';
+    (await resolveWorkerEnvString(env?.SUPABASE_URL)) ||
+    (await resolveWorkerEnvString(env?.VITE_SUPABASE_URL))
+  ).replace(/\/+$/, '');
+  if (!supabaseUrl) {
+    return { cfg: null, debugReason: 'missing-url' };
+  }
+
+  const serviceKey = await resolveWorkerEnvString(env?.SUPABASE_SERVICE_ROLE_KEY);
   const anonKey =
-    typeof env?.VITE_SUPABASE_ANON_KEY === 'string' && env.VITE_SUPABASE_ANON_KEY.trim()
-      ? env.VITE_SUPABASE_ANON_KEY.trim()
-      : typeof env?.SUPABASE_ANON_KEY === 'string'
-        ? env.SUPABASE_ANON_KEY.trim()
-        : '';
+    (await resolveWorkerEnvString(env?.VITE_SUPABASE_ANON_KEY)) ||
+    (await resolveWorkerEnvString(env?.SUPABASE_ANON_KEY));
   const apiKey = serviceKey || anonKey;
-  if (!supabaseUrl || !apiKey) return null;
-  return { supabaseUrl, apiKey };
+  if (!apiKey) {
+    return { cfg: null, debugReason: 'missing-service-key' };
+  }
+
+  return {
+    cfg: {
+      supabaseUrl,
+      apiKey,
+      hasServiceKey: Boolean(serviceKey),
+    },
+  };
 }
 
 function encodeStoragePath(objectPath: string): string {
@@ -759,40 +795,52 @@ async function readTtsAudioFromSupabaseStorage(
   }
 }
 
-function uploadTtsAudioToSupabaseStorage(
+async function uploadTtsAudioToSupabaseStorage(
   cfg: WorkerSupabaseStorageConfig | null,
+  missingReason: string | undefined,
   objectPath: string,
   bytes: Uint8Array,
-  contentType: string,
-  ctx?: WorkerExecutionContext
-): void {
-  if (!cfg || !objectPath || bytes.byteLength <= 44) return;
+  contentType: string
+): Promise<string> {
+  if (!cfg) return missingReason || 'missing-url';
+  if (!objectPath) return 'missing-object-path';
+  if (bytes.byteLength <= 44) return 'audio-too-short';
+
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const encodedPath = encodeStoragePath(objectPath);
-  const uploadTask = fetch(
-    `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`,
-    {
-      method: 'POST',
-      headers: {
-        apikey: cfg.apiKey,
-        Authorization: `Bearer ${cfg.apiKey}`,
-        'Content-Type': contentType,
-        'x-upsert': 'true',
-        'cache-control': '31536000',
-      },
-      body: copy.buffer,
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const resp = await fetch(
+      `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: cfg.apiKey,
+          Authorization: `Bearer ${cfg.apiKey}`,
+          'Content-Type': contentType,
+          'x-upsert': 'true',
+          'cache-control': '31536000',
+        },
+        body: copy.buffer,
+        signal: controller.signal,
+      }
+    );
+    if (resp.ok) {
+      return 'ok';
     }
-  )
-    .then(() => undefined)
-    .catch(() => undefined);
-
-  if (ctx && typeof ctx.waitUntil === 'function') {
-    try {
-      ctx.waitUntil(uploadTask);
-    } catch {
-      // Silently ignore waitUntil errors so audio playback is unaffected
+    if ((resp.status === 401 || resp.status === 403) && !cfg.hasServiceKey) {
+      return `upload-${resp.status}-no-service-key`;
     }
+    return `upload-${resp.status}`;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return 'upload-timeout';
+    }
+    return 'upload-error';
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -1161,11 +1209,12 @@ async function handleWorkerTtsRequest(
       cachedAudio.contentType,
       'gemini',
       'public, max-age=86400',
-      { cacheStatus: 'HIT' }
+      { cacheStatus: 'HIT', cacheDebug: 'memory-hit' }
     );
   }
 
-  const supabaseStorageCfg = getWorkerSupabaseStorageConfig(env);
+  const { cfg: supabaseStorageCfg, debugReason: storageConfigMissingReason } =
+    await getWorkerSupabaseStorageConfig(env);
   let storageObjectPath = '';
   if (supabaseStorageCfg) {
     try {
@@ -1191,7 +1240,7 @@ async function handleWorkerTtsRequest(
           storedAudio.contentType,
           'gemini',
           'public, max-age=86400',
-          { cacheStatus: 'HIT' }
+          { cacheStatus: 'HIT', cacheDebug: 'storage-hit' }
         );
       }
     } catch {
@@ -1305,19 +1354,19 @@ async function handleWorkerTtsRequest(
           const wavBytes = ensureWavBytes(rawBytes, inlineAudio.mimeType);
           if (wavBytes.byteLength > 44) {
             setWorkerTtsCache(cacheKey, { bytes: wavBytes, contentType: 'audio/wav' });
-            uploadTtsAudioToSupabaseStorage(
+            const cacheDebug = await uploadTtsAudioToSupabaseStorage(
               supabaseStorageCfg,
+              storageConfigMissingReason,
               storageObjectPath,
               wavBytes,
-              'audio/wav',
-              ctx
+              'audio/wav'
             );
             return audioBytesResponse(
               wavBytes,
               'audio/wav',
               'gemini',
               'public, max-age=86400',
-              { model: attempt.model, cacheStatus: 'MISS' }
+              { model: attempt.model, cacheStatus: 'MISS', cacheDebug }
             );
           }
         }
@@ -1388,19 +1437,19 @@ async function handleWorkerTtsRequest(
             const wavBytes = ensureWavBytes(rawBytes, inlineAudio.mimeType);
             if (wavBytes.byteLength > 44) {
               setWorkerTtsCache(cacheKey, { bytes: wavBytes, contentType: 'audio/wav' });
-              uploadTtsAudioToSupabaseStorage(
+              const cacheDebug = await uploadTtsAudioToSupabaseStorage(
                 supabaseStorageCfg,
+                storageConfigMissingReason,
                 storageObjectPath,
                 wavBytes,
-                'audio/wav',
-                ctx
+                'audio/wav'
               );
               return audioBytesResponse(
                 wavBytes,
                 'audio/wav',
                 'gemini',
                 'public, max-age=86400',
-                { model: 'gemini-2.5-flash-preview-tts', cacheStatus: 'MISS' }
+                { model: 'gemini-2.5-flash-preview-tts', cacheStatus: 'MISS', cacheDebug }
               );
             }
           }
@@ -1425,7 +1474,7 @@ async function handleWorkerTtsRequest(
       cachedFallback.contentType,
       'fallback',
       'no-store',
-      { fallbackReason }
+      { fallbackReason, cacheDebug: storageConfigMissingReason || 'skipped-fallback' }
     );
   }
 
@@ -1460,7 +1509,10 @@ async function handleWorkerTtsRequest(
     }
 
     setWorkerTtsFallbackCache(cacheKey, { bytes: merged, contentType: 'audio/mpeg' });
-    return audioBytesResponse(merged, 'audio/mpeg', 'fallback', 'no-store', { fallbackReason });
+    return audioBytesResponse(merged, 'audio/mpeg', 'fallback', 'no-store', {
+      fallbackReason,
+      cacheDebug: storageConfigMissingReason || 'skipped-fallback',
+    });
   } catch {
     return jsonResponse(
       { error: 'Arabic TTS audio stream is currently unavailable.' },

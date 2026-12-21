@@ -2615,15 +2615,35 @@ function ensureWavBuffer(rawBuffer: Buffer, mimeType?: string): Buffer {
 
 const SUPABASE_TTS_CACHE_BUCKET = 'qalam-tts-cache';
 
-function getServerSupabaseStorageConfig(): { supabaseUrl: string; apiKey: string } | null {
+interface ServerSupabaseStorageConfig {
+  supabaseUrl: string;
+  apiKey: string;
+  hasServiceKey: boolean;
+}
+
+function getServerSupabaseStorageConfig(): {
+  cfg: ServerSupabaseStorageConfig | null;
+  debugReason?: 'missing-url' | 'missing-service-key';
+} {
   const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
     .trim()
     .replace(/\/+$/, '');
+  if (!supabaseUrl) {
+    return { cfg: null, debugReason: 'missing-url' };
+  }
   const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
   const apiKey = serviceKey || anonKey;
-  if (!supabaseUrl || !apiKey) return null;
-  return { supabaseUrl, apiKey };
+  if (!apiKey) {
+    return { cfg: null, debugReason: 'missing-service-key' };
+  }
+  return {
+    cfg: {
+      supabaseUrl,
+      apiKey,
+      hasServiceKey: Boolean(serviceKey),
+    },
+  };
 }
 
 function encodeServerStoragePath(objectPath: string): string {
@@ -2704,32 +2724,53 @@ async function readServerTtsFromSupabaseStorage(
   }
 }
 
-function uploadServerTtsToSupabaseStorage(
-  cfg: { supabaseUrl: string; apiKey: string } | null,
+async function uploadServerTtsToSupabaseStorage(
+  cfg: ServerSupabaseStorageConfig | null,
+  missingReason: string | undefined,
   objectPath: string,
   buffer: Buffer,
   contentType: string
-): void {
-  if (!cfg || !objectPath || buffer.length <= 44) return;
+): Promise<string> {
+  if (!cfg) return missingReason || 'missing-url';
+  if (!objectPath) return 'missing-object-path';
+  if (buffer.length <= 44) return 'audio-too-short';
+
   const encodedPath = encodeServerStoragePath(objectPath);
   const bodyBytes = new Uint8Array(buffer.byteLength);
   bodyBytes.set(buffer);
-  fetch(
-    `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`,
-    {
-      method: 'POST',
-      headers: {
-        apikey: cfg.apiKey,
-        Authorization: `Bearer ${cfg.apiKey}`,
-        'Content-Type': contentType,
-        'x-upsert': 'true',
-        'cache-control': '31536000',
-      },
-      body: bodyBytes,
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const resp = await fetch(
+      `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: cfg.apiKey,
+          Authorization: `Bearer ${cfg.apiKey}`,
+          'Content-Type': contentType,
+          'x-upsert': 'true',
+          'cache-control': '31536000',
+        },
+        body: bodyBytes,
+        signal: controller.signal,
+      }
+    );
+    if (resp.ok) {
+      return 'ok';
     }
-  )
-    .then(() => undefined)
-    .catch(() => undefined);
+    if ((resp.status === 401 || resp.status === 403) && !cfg.hasServiceKey) {
+      return `upload-${resp.status}-no-service-key`;
+    }
+    return `upload-${resp.status}`;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return 'upload-timeout';
+    }
+    return 'upload-error';
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const handleTtsRequest = async (req: any, res: any) => {
@@ -2805,11 +2846,13 @@ const handleTtsRequest = async (req: any, res: any) => {
     res.setHeader('Content-Type', cachedAudio.contentType);
     res.setHeader('X-Qalam-Tts-Source', 'gemini');
     res.setHeader('X-TTS-Cache', 'HIT');
+    res.setHeader('X-Qalam-Cache-Debug', 'memory-hit');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.send(cachedAudio.buffer);
   }
 
-  const supabaseStorageCfg = getServerSupabaseStorageConfig();
+  const { cfg: supabaseStorageCfg, debugReason: storageConfigMissingReason } =
+    getServerSupabaseStorageConfig();
   let storageObjectPath = '';
   if (supabaseStorageCfg) {
     try {
@@ -2833,6 +2876,7 @@ const handleTtsRequest = async (req: any, res: any) => {
         res.setHeader('Content-Type', storedAudio.contentType);
         res.setHeader('X-Qalam-Tts-Source', 'gemini');
         res.setHeader('X-TTS-Cache', 'HIT');
+        res.setHeader('X-Qalam-Cache-Debug', 'storage-hit');
         res.setHeader('Cache-Control', 'public, max-age=86400');
         return res.send(storedAudio.buffer);
       }
@@ -2920,8 +2964,9 @@ const handleTtsRequest = async (req: any, res: any) => {
           const wavBuffer = ensureWavBuffer(rawBuffer, outputAudio.mime_type);
           if (wavBuffer.length > 44) {
             setServerTtsCache(cacheKey, { buffer: wavBuffer, contentType: 'audio/wav' });
-            uploadServerTtsToSupabaseStorage(
+            const cacheDebug = await uploadServerTtsToSupabaseStorage(
               supabaseStorageCfg,
+              storageConfigMissingReason,
               storageObjectPath,
               wavBuffer,
               'audio/wav'
@@ -2930,6 +2975,7 @@ const handleTtsRequest = async (req: any, res: any) => {
             res.setHeader('X-Qalam-Tts-Source', 'gemini');
             res.setHeader('X-Qalam-Tts-Model', attempt.model);
             res.setHeader('X-TTS-Cache', 'MISS');
+            res.setHeader('X-Qalam-Cache-Debug', cacheDebug);
             res.setHeader('Cache-Control', 'public, max-age=86400');
             return res.send(wavBuffer);
           }
@@ -3005,8 +3051,9 @@ const handleTtsRequest = async (req: any, res: any) => {
           const wavBuffer = ensureWavBuffer(rawBuffer, inlineAudio?.mimeType);
           if (wavBuffer.length > 44) {
             setServerTtsCache(cacheKey, { buffer: wavBuffer, contentType: 'audio/wav' });
-            uploadServerTtsToSupabaseStorage(
+            const cacheDebug = await uploadServerTtsToSupabaseStorage(
               supabaseStorageCfg,
+              storageConfigMissingReason,
               storageObjectPath,
               wavBuffer,
               'audio/wav'
@@ -3015,6 +3062,7 @@ const handleTtsRequest = async (req: any, res: any) => {
             res.setHeader('X-Qalam-Tts-Source', 'gemini');
             res.setHeader('X-Qalam-Tts-Model', 'gemini-2.5-flash-preview-tts');
             res.setHeader('X-TTS-Cache', 'MISS');
+            res.setHeader('X-Qalam-Cache-Debug', cacheDebug);
             res.setHeader('Cache-Control', 'public, max-age=86400');
             return res.send(wavBuffer);
           }
@@ -3034,6 +3082,7 @@ const handleTtsRequest = async (req: any, res: any) => {
     res.setHeader('Content-Type', cachedFallback.contentType);
     res.setHeader('X-Qalam-Tts-Source', 'fallback');
     res.setHeader('X-Qalam-Tts-Fallback-Reason', fallbackReason);
+    res.setHeader('X-Qalam-Cache-Debug', storageConfigMissingReason || 'skipped-fallback');
     res.setHeader('Cache-Control', 'no-store');
     return res.send(cachedFallback.buffer);
   }
@@ -3073,6 +3122,7 @@ const handleTtsRequest = async (req: any, res: any) => {
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('X-Qalam-Tts-Source', 'fallback');
     res.setHeader('X-Qalam-Tts-Fallback-Reason', fallbackReason);
+    res.setHeader('X-Qalam-Cache-Debug', storageConfigMissingReason || 'skipped-fallback');
     res.setHeader('Cache-Control', 'no-store');
     return res.send(merged);
   } catch (err) {
