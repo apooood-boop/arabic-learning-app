@@ -975,6 +975,8 @@ export function LessonReader({
   const currentRate = isManualRateOverride
     ? normalizeSpeechRate(preferences.speechRate)
     : getDefaultSpeechRateForLevel(lesson.level);
+  const currentRateRef = useRef<SpeechSpeedValue>(currentRate);
+  currentRateRef.current = currentRate;
 
   // Sync initial reading history on open
   useEffect(() => {
@@ -1579,7 +1581,7 @@ export function LessonReader({
           clearFallbackTimer();
           if (sentenceEnded || playbackSessionRef.current !== sessionId) return;
           sentenceEnded = true;
-          speakSentenceAt(sentenceIdx + 1, rate, sessionId);
+          speakSentenceAt(sentenceIdx + 1, currentRateRef.current, sessionId);
         },
         onError: () => {
           clearFallbackTimer();
@@ -1604,6 +1606,7 @@ export function LessonReader({
   };
 
   const handleChangeSpeed = (nextRate: SpeechSpeedValue) => {
+    currentRateRef.current = nextRate;
     updateActiveArabicPlaybackRate(nextRate);
     try {
       window.localStorage.setItem(SPEECH_RATE_STORAGE_KEY, String(nextRate));
@@ -1615,10 +1618,6 @@ export function LessonReader({
       ...preferences,
       speechRate: nextRate,
     });
-    if (isSpeaking && activeSentenceIdx !== null) {
-      const sessionId = ++playbackSessionRef.current;
-      speakSentenceAt(activeSentenceIdx, nextRate, sessionId);
-    }
   };
 
   const triggerWordFromElement = useCallback(
