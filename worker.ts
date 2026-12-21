@@ -717,11 +717,58 @@ async function getWorkerSupabaseStorageConfig(
   };
 }
 
+function sanitizeStorageObjectKey(objectPath: string): string {
+  const segments = objectPath
+    .split('/')
+    .map((segment) =>
+      segment
+        .trim()
+        .replace(/[^a-zA-Z0-9._-]/g, '')
+        .replace(/^\.+$/, '')
+    )
+    .filter(Boolean);
+  return segments.join('/');
+}
+
 function encodeStoragePath(objectPath: string): string {
-  return objectPath
+  return sanitizeStorageObjectKey(objectPath)
     .split('/')
     .map((segment) => encodeURIComponent(segment))
     .join('/');
+}
+
+function formatSupabaseErrorDetail(rawText: string): string {
+  if (!rawText) return '';
+  let candidate = rawText;
+  try {
+    const parsed = JSON.parse(rawText) as {
+      error?: unknown;
+      message?: unknown;
+      statusCode?: unknown;
+    };
+    const parts = [parsed.error, parsed.message]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim());
+    if (parts.length > 0) {
+      candidate = parts[0];
+    }
+  } catch {
+    // Plain text error body
+  }
+  return candidate
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+}
+
+function isSupabaseNotFoundResponse(status: number, rawText: string): boolean {
+  if (status === 404) return true;
+  if (status === 400 && rawText) {
+    if (/"statusCode"\s*:\s*"?404"?/i.test(rawText)) return true;
+    if (/not[_\s-]*found|object not found/i.test(rawText)) return true;
+  }
+  return false;
 }
 
 interface CanonicalTtsCacheDescriptor {
@@ -754,7 +801,8 @@ async function buildCanonicalTtsCacheDescriptor(params: {
   const normalizedSpeed = (params.speed || params.pace).trim().toLowerCase();
   const normalizedModel = params.model.trim().toLowerCase();
   const normalizedVoice = params.voice.trim().toLowerCase();
-  const normalizedFormat = params.format.trim().toLowerCase().replace(/[^a-z0-9]/g, '') || 'wav';
+  const normalizedFormat =
+    params.format.trim().toLowerCase().replace(/[^a-z0-9]/g, '') || 'wav';
 
   const canonical = JSON.stringify({
     v: 'v4',
@@ -776,7 +824,7 @@ async function buildCanonicalTtsCacheDescriptor(params: {
 
   return {
     l1Key: `tts::v4::${params.level}::${hashHex}.${normalizedFormat}`,
-    storagePath: `tts/${params.level}/${hashHex}.${normalizedFormat}`,
+    storagePath: `tts/${hashHex}.${normalizedFormat}`,
     hashHex,
   };
 }
@@ -791,25 +839,42 @@ async function readTtsAudioFromSupabaseStorage(
   objectPath: string
 ): Promise<SupabaseTtsReadResult> {
   if (!cfg) return { audio: null, debugReason: 'missing-url' };
-  if (!objectPath) return { audio: null, debugReason: 'missing-object-path' };
+  const safeKey = sanitizeStorageObjectKey(objectPath);
+  if (!safeKey) return { audio: null, debugReason: 'missing-object-path' };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2500);
   try {
-    const encodedPath = encodeStoragePath(objectPath);
-    const resp = await fetch(
-      `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`,
-      {
-        method: 'GET',
-        headers: {
+    const encodedPath = encodeStoragePath(safeKey);
+    const readEndpoint = cfg.hasServiceKey
+      ? `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`
+      : `${cfg.supabaseUrl}/storage/v1/object/public/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`;
+    const headers: Record<string, string> = cfg.hasServiceKey
+      ? {
           apikey: cfg.apiKey,
           Authorization: `Bearer ${cfg.apiKey}`,
-        },
-        signal: controller.signal,
-      }
-    );
+        }
+      : {
+          apikey: cfg.apiKey,
+        };
+    const resp = await fetch(readEndpoint, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
     if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      if (isSupabaseNotFoundResponse(resp.status, errText)) {
+        return { audio: null, debugReason: 'read-404' };
+      }
       if ((resp.status === 401 || resp.status === 403) && !cfg.hasServiceKey) {
         return { audio: null, debugReason: `read-${resp.status}-no-service-key` };
+      }
+      if (resp.status === 400) {
+        const detail = formatSupabaseErrorDetail(errText);
+        return {
+          audio: null,
+          debugReason: detail ? `read-400:${detail}` : 'read-400',
+        };
       }
       return { audio: null, debugReason: `read-${resp.status}` };
     }
@@ -839,12 +904,13 @@ async function uploadTtsAudioToSupabaseStorage(
   contentType: string
 ): Promise<string> {
   if (!cfg) return missingReason || 'missing-url';
-  if (!objectPath) return 'missing-object-path';
+  const safeKey = sanitizeStorageObjectKey(objectPath);
+  if (!safeKey) return 'missing-object-path';
   if (bytes.byteLength <= 44) return 'audio-too-short';
 
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  const encodedPath = encodeStoragePath(objectPath);
+  const encodedPath = encodeStoragePath(safeKey);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4000);
   try {
@@ -866,8 +932,13 @@ async function uploadTtsAudioToSupabaseStorage(
     if (resp.ok) {
       return 'ok';
     }
+    const errText = await resp.text().catch(() => '');
     if ((resp.status === 401 || resp.status === 403) && !cfg.hasServiceKey) {
       return `upload-${resp.status}-no-service-key`;
+    }
+    if (resp.status === 400) {
+      const detail = formatSupabaseErrorDetail(errText);
+      return detail ? `upload-400:${detail}` : 'upload-400';
     }
     return `upload-${resp.status}`;
   } catch (err) {
