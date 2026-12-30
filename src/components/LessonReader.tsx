@@ -52,9 +52,9 @@ import {
   REWARDS_SHOP_CATALOG,
 } from '../data/rewardsCatalog';
 import {
-  doesPhraseMatchTokensAt,
+  CURATED_ARABIC_PHRASES,
   extractCuratedPhrasesFromText,
-  normalizeArabicPhraseTokens,
+  toDetectedPhrase,
 } from '../data/arabicPhrases';
 import {
   applySmartPartialTashkeel,
@@ -86,6 +86,107 @@ import { YouTubePlayer, VideoTimeSyncInfo } from './YouTubePlayer';
 import { normalizeReadingTheme } from '../utils/readerTheme';
 import { playCorrectSfx, playWrongSfx } from '../utils/uiSounds';
 import { AudioWaveform } from './AudioWaveform';
+
+const ARABIC_DIACRITICS_REGEX = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
+const ARABIC_INVISIBLE_REGEX = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+const ARABIC_PUNCT_REGEX = /[.,،؛:؟!«»"'()[\]{}<>…\-–—_/\\|@#$%^&*+=~`]/g;
+
+function normalizeArabicPhraseText(input: string): string {
+  return (input || '')
+    .normalize('NFC')
+    .replace(ARABIC_INVISIBLE_REGEX, '')
+    .replace(ARABIC_DIACRITICS_REGEX, '')
+    .replace(/\u0640/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/[ىئ]/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ة/g, 'ه')
+    .replace(ARABIC_PUNCT_REGEX, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenizeNormalizedArabicPhrase(input: string): string[] {
+  const normalized = normalizeArabicPhraseText(input);
+  if (!normalized) return [];
+  return normalized.split(' ').filter(Boolean);
+}
+
+function doesNormalizedPhraseMatchAt(
+  sentenceNormalizedWords: string[],
+  startIndex: number,
+  phraseNormalizedWords: string[]
+): boolean {
+  if (phraseNormalizedWords.length < 2) return false;
+  if (startIndex + phraseNormalizedWords.length > sentenceNormalizedWords.length) return false;
+
+  for (let offset = 0; offset < phraseNormalizedWords.length; offset += 1) {
+    const textTok = sentenceNormalizedWords[startIndex + offset];
+    const targetTok = phraseNormalizedWords[offset];
+    if (textTok === targetTok) continue;
+    if (
+      offset === 0 &&
+      targetTok.length >= 2 &&
+      (textTok === `و${targetTok}` ||
+        textTok === `ف${targetTok}` ||
+        textTok === `ب${targetTok}` ||
+        textTok === `ل${targetTok}` ||
+        textTok === `ك${targetTok}`)
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function extractUnifiedCuratedPhrases(textAr: string): DetectedArabicPhrase[] {
+  const foundMap = new Map<string, DetectedArabicPhrase>();
+  const sentences = (textAr || '')
+    .split(/[.؟!؛\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const sentence of sentences) {
+    const tokens = tokenizeNormalizedArabicPhrase(sentence);
+    if (tokens.length < 2) continue;
+
+    for (const seed of CURATED_ARABIC_PHRASES) {
+      const targetTokens = tokenizeNormalizedArabicPhrase(seed.phraseAr);
+      if (targetTokens.length < 2 || targetTokens.length > tokens.length) continue;
+
+      for (let idx = 0; idx <= tokens.length - targetTokens.length; idx += 1) {
+        if (doesNormalizedPhraseMatchAt(tokens, idx, targetTokens)) {
+          const detected = toDetectedPhrase(seed, 'curated');
+          const unifiedKey = normalizeArabicPhraseText(
+            detected.phraseAr || detected.diacritizedAr || detected.normalizedKey
+          );
+          if (unifiedKey && !foundMap.has(unifiedKey)) {
+            foundMap.set(unifiedKey, {
+              ...detected,
+              normalizedKey: unifiedKey,
+            });
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  for (const legacy of extractCuratedPhrasesFromText(textAr)) {
+    const unifiedKey = normalizeArabicPhraseText(
+      legacy.phraseAr || legacy.diacritizedAr || legacy.normalizedKey
+    );
+    if (unifiedKey && !foundMap.has(unifiedKey)) {
+      foundMap.set(unifiedKey, {
+        ...legacy,
+        normalizedKey: unifiedKey,
+      });
+    }
+  }
+
+  return Array.from(foundMap.values());
+}
 
 interface LessonReaderProps {
   lesson: Lesson;
@@ -707,7 +808,7 @@ export function LessonReader({
   // Highlighting multi-word expressions, idioms & connectors (OFF by default until toggled)
   const [showPhrases, setShowPhrases] = useState(false);
   const [detectedPhrases, setDetectedPhrases] = useState<DetectedArabicPhrase[]>(() =>
-    extractCuratedPhrasesFromText(lesson.textAr)
+    extractUnifiedCuratedPhrases(lesson.textAr)
   );
   const [phrasesLoading, setPhrasesLoading] = useState(false);
   const [phrasesFetchedKey, setPhrasesFetchedKey] = useState<string | null>(null);
@@ -720,6 +821,7 @@ export function LessonReader({
     spanId?: string;
     startFlatIdx?: number;
     endFlatIdx?: number;
+    isProgrammatic?: boolean;
     rect: { top: number; left: number; bottom: number; right: number; width: number };
   } | null>(null);
   const [floatingSpeechPhase, setFloatingSpeechPhase] = useState<'idle' | 'loading' | 'playing'>('idle');
@@ -727,6 +829,8 @@ export function LessonReader({
   const [extendByTapMode, setExtendByTapMode] = useState(false);
   const [tapRangeSelectMode, setTapRangeSelectMode] = useState(false);
   const [tapRangeStartIdx, setTapRangeStartIdx] = useState<number | null>(null);
+  const isTapRangeActiveRef = useRef(false);
+  isTapRangeActiveRef.current = tapRangeSelectMode || extendByTapMode;
   const floatingBarRef = useRef<HTMLDivElement>(null);
 
   const youtubeVideoId = extractYouTubeVideoId(lesson.youtubeUrl);
@@ -838,17 +942,26 @@ export function LessonReader({
     }
 
     const sortedPhrases = [...detectedPhrases]
-      .map((phrase) => ({
-        phrase,
-        tokens: normalizeArabicPhraseTokens(phrase.phraseAr || phrase.diacritizedAr),
-      }))
+      .map((phrase) => {
+        const tokens = tokenizeNormalizedArabicPhrase(
+          phrase.phraseAr || phrase.diacritizedAr || phrase.normalizedKey
+        );
+        const unifiedKey =
+          tokens.join(' ') ||
+          normalizeArabicPhraseText(phrase.normalizedKey || phrase.phraseAr || '');
+        return {
+          phrase: { ...phrase, normalizedKey: unifiedKey },
+          tokens,
+          unifiedKey,
+        };
+      })
       .filter((entry) => entry.tokens.length >= 2)
       .sort((a, b) => b.tokens.length - a.tokens.length);
 
     for (const sentence of allSentences) {
       const arabicTokens = sentence.tokens.filter((t) => t.isArabicWord);
       if (arabicTokens.length < 2) continue;
-      const normalizedSentWords = arabicTokens.map((t) => normalizeArabicWord(t.core));
+      const normalizedSentWords = arabicTokens.map((t) => normalizeArabicPhraseText(t.core));
       const occupiedIndices = new Set<number>();
 
       for (const candidate of sortedPhrases) {
@@ -863,10 +976,10 @@ export function LessonReader({
             }
           }
           if (overlaps) continue;
-          if (!doesPhraseMatchTokensAt(normalizedSentWords, start, candidate.tokens)) continue;
+          if (!doesNormalizedPhraseMatchAt(normalizedSentWords, start, candidate.tokens)) continue;
 
-          const spanId = `s${sentence.sentenceIndex}-p${start}-${candidate.phrase.normalizedKey}`;
-          uniqueSpans.add(candidate.phrase.normalizedKey);
+          const spanId = `s${sentence.sentenceIndex}-p${start}-${candidate.unifiedKey.replace(/\s+/g, '_')}`;
+          uniqueSpans.add(candidate.unifiedKey);
           for (let offset = 0; offset < len; offset += 1) {
             occupiedIndices.add(start + offset);
             const tok = arabicTokens[start + offset];
@@ -1108,7 +1221,7 @@ export function LessonReader({
     setLessonConfettiBurst(null);
     setOpenToolbarMenu(null);
     setShowPhrases(false);
-    setDetectedPhrases(extractCuratedPhrasesFromText(lesson.textAr));
+    setDetectedPhrases(extractUnifiedCuratedPhrases(lesson.textAr));
     setPhrasesLoading(false);
     setPhrasesFetchedKey(null);
     setHoveredPhraseSpanId(null);
@@ -1229,10 +1342,11 @@ export function LessonReader({
 
       let matchedPhrase = opts?.detectedPhrase;
       if (!matchedPhrase) {
-        const normalizedCombined = normalizeArabicWord(rawCombined);
+        const normalizedCombined = normalizeArabicPhraseText(rawCombined);
         matchedPhrase = detectedPhrases.find(
           (p) =>
-            normalizeArabicWord(p.phraseAr || p.diacritizedAr) === normalizedCombined
+            normalizeArabicPhraseText(p.phraseAr || p.diacritizedAr || p.normalizedKey) ===
+            normalizedCombined
         );
       }
 
@@ -1250,6 +1364,7 @@ export function LessonReader({
         spanId: opts?.spanId,
         startFlatIdx: startIdx,
         endFlatIdx: endIdx,
+        isProgrammatic: true,
         rect,
       });
     },
@@ -1257,15 +1372,19 @@ export function LessonReader({
   );
 
   const inspectProseTextSelection = useCallback(() => {
+    // Never interrupt active two-tap / extend-range selection with native selection inspection
+    if (isTapRangeActiveRef.current) {
+      return;
+    }
     const container = proseContainerRef.current;
     const sel = window.getSelection();
     if (!container || !sel || sel.rangeCount === 0 || sel.isCollapsed) {
-      setFloatingSelection((prev) => (prev?.startFlatIdx !== undefined && prev.spanId ? prev : null));
+      setFloatingSelection((prev) => (prev?.isProgrammatic ? prev : null));
       return;
     }
     const range = sel.getRangeAt(0);
     if (!container.contains(range.commonAncestorContainer)) {
-      setFloatingSelection(null);
+      setFloatingSelection((prev) => (prev?.isProgrammatic ? prev : null));
       return;
     }
 
@@ -1323,9 +1442,11 @@ export function LessonReader({
       paragraphHost?.dataset.paragraphText ||
       rawSelected;
 
-    const normalizedSel = normalizeArabicWord(rawSelected);
+    const normalizedSel = normalizeArabicPhraseText(rawSelected);
     const matchedPhrase = detectedPhrases.find(
-      (p) => normalizeArabicWord(p.phraseAr || p.diacritizedAr) === normalizedSel
+      (p) =>
+        normalizeArabicPhraseText(p.phraseAr || p.diacritizedAr || p.normalizedKey) ===
+        normalizedSel
     );
 
     setExtendByTapMode(false);
@@ -1338,6 +1459,7 @@ export function LessonReader({
       detectedPhrase: matchedPhrase,
       startFlatIdx: minFlatIdx,
       endFlatIdx: maxFlatIdx,
+      isProgrammatic: false,
       rect: {
         top: rect.top,
         left: rect.left,
@@ -1350,6 +1472,7 @@ export function LessonReader({
 
   useEffect(() => {
     const handleSelectionChange = () => {
+      if (isTapRangeActiveRef.current) return;
       if (selectionTimerRef.current !== null) {
         window.clearTimeout(selectionTimerRef.current);
       }
@@ -1357,9 +1480,18 @@ export function LessonReader({
         inspectProseTextSelection();
       }, 140);
     };
+    const handleKeyCancelRange = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      setTapRangeStartIdx(null);
+      setTapRangeSelectMode(false);
+      setExtendByTapMode(false);
+      setFloatingSelection(null);
+    };
     document.addEventListener('selectionchange', handleSelectionChange);
+    document.addEventListener('keydown', handleKeyCancelRange);
     return () => {
       document.removeEventListener('selectionchange', handleSelectionChange);
+      document.removeEventListener('keydown', handleKeyCancelRange);
       if (selectionTimerRef.current !== null) {
         window.clearTimeout(selectionTimerRef.current);
         selectionTimerRef.current = null;
@@ -1689,7 +1821,8 @@ export function LessonReader({
     paragraphText: string,
     flatIdx?: number
   ) => {
-    if (e.type === 'click') {
+    const rangeInteractionActive = tapRangeSelectMode || extendByTapMode;
+    if (!rangeInteractionActive && e.type === 'click') {
       const selected = window.getSelection()?.toString().trim();
       if (selected && selected.length > 0) {
         return;
@@ -1702,8 +1835,9 @@ export function LessonReader({
       return;
     }
 
-    // Two-tap custom start -> end word selection when "تحديد بنقرتين" is enabled
-    if (showPhrases && tapRangeSelectMode && flatIdx !== undefined) {
+    // Two-tap custom start -> end word selection
+    if (tapRangeSelectMode && flatIdx !== undefined) {
+      window.getSelection()?.removeAllRanges();
       if (floatingSelection) {
         setFloatingSelection(null);
       }
@@ -1737,6 +1871,7 @@ export function LessonReader({
       floatingSelection?.startFlatIdx !== undefined &&
       floatingSelection?.endFlatIdx !== undefined
     ) {
+      window.getSelection()?.removeAllRanges();
       let nextStart = Math.min(floatingSelection.startFlatIdx, flatIdx);
       let nextEnd = Math.max(floatingSelection.endFlatIdx, flatIdx);
       if (nextEnd - nextStart + 1 > 8) {
@@ -1774,7 +1909,7 @@ export function LessonReader({
   ) => {
     const touch = e.touches[0];
     if (!touch) return;
-    if ((showPhrases && tapRangeSelectMode) || extendByTapMode) {
+    if (isTapRangeActiveRef.current) {
       clearWordLongPressTimer();
       return;
     }
@@ -1783,6 +1918,9 @@ export function LessonReader({
     clearWordLongPressTimer();
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null;
+      if (isTapRangeActiveRef.current) {
+        return;
+      }
       const activeSelection = window.getSelection()?.toString().trim();
       if (activeSelection && activeSelection.length > 0) {
         return;
@@ -1792,7 +1930,7 @@ export function LessonReader({
       window.setTimeout(() => {
         suppressNextClickRef.current = false;
       }, 400);
-    }, 420);
+    }, 450);
   };
 
   const handleWordTouchMove = (e: TouchEvent<HTMLButtonElement>) => {
@@ -1901,6 +2039,19 @@ export function LessonReader({
       return;
     }
 
+    const baseCurated = extractUnifiedCuratedPhrases(lesson.textAr);
+    setDetectedPhrases((prev) => {
+      const mergedMap = new Map<string, DetectedArabicPhrase>();
+      baseCurated.forEach((p) => mergedMap.set(p.normalizedKey, p));
+      prev.forEach((p) => {
+        const key = normalizeArabicPhraseText(p.phraseAr || p.diacritizedAr || p.normalizedKey);
+        if (key && !mergedMap.has(key)) {
+          mergedMap.set(key, { ...p, normalizedKey: key });
+        }
+      });
+      return Array.from(mergedMap.values());
+    });
+
     const lessonSig = `${lesson.id}::${lesson.level}::${lesson.textAr.length}`;
     if (phrasesFetchedKey === lessonSig || phrasesLoading) return;
 
@@ -1912,12 +2063,15 @@ export function LessonReader({
     })
       .then((phrases) => {
         if (Array.isArray(phrases) && phrases.length > 0) {
-          const curated = extractCuratedPhrasesFromText(lesson.textAr);
+          const curated = extractUnifiedCuratedPhrases(lesson.textAr);
           const mergedMap = new Map<string, DetectedArabicPhrase>();
           curated.forEach((p) => mergedMap.set(p.normalizedKey, p));
           phrases.forEach((p) => {
-            if (p.normalizedKey && !mergedMap.has(p.normalizedKey)) {
-              mergedMap.set(p.normalizedKey, p);
+            const unifiedKey = normalizeArabicPhraseText(
+              p.phraseAr || p.diacritizedAr || p.normalizedKey
+            );
+            if (unifiedKey && !mergedMap.has(unifiedKey)) {
+              mergedMap.set(unifiedKey, { ...p, normalizedKey: unifiedKey });
             }
           });
           setDetectedPhrases(Array.from(mergedMap.values()));
@@ -1936,7 +2090,8 @@ export function LessonReader({
     el: HTMLElement,
     spanId: string,
     phrase: DetectedArabicPhrase,
-    contextSentence: string
+    contextSentence: string,
+    clickedFlatIdx?: number
   ) => {
     if (isSpeaking) {
       stopKaraoke();
@@ -1959,31 +2114,47 @@ export function LessonReader({
       floatingSelection?.startFlatIdx !== undefined &&
       floatingSelection?.endFlatIdx !== undefined
     ) {
-      const nextStart = Math.min(floatingSelection.startFlatIdx, spanStartIdx);
-      const nextEnd = Math.max(floatingSelection.endFlatIdx, spanEndIdx);
+      window.getSelection()?.removeAllRanges();
+      const targetStart = clickedFlatIdx ?? spanStartIdx;
+      const targetEnd = clickedFlatIdx ?? spanEndIdx;
+      const nextStart = Math.min(floatingSelection.startFlatIdx, targetStart);
+      const nextEnd = Math.max(floatingSelection.endFlatIdx, targetEnd);
       selectFlatWordRange(nextStart, nextEnd);
       setExtendByTapMode(false);
       return;
     }
 
-    if (
-      showPhrases &&
-      tapRangeSelectMode &&
-      spanStartIdx !== undefined &&
-      spanEndIdx !== undefined
-    ) {
-      if (tapRangeStartIdx !== null) {
-        const nextStart = Math.min(tapRangeStartIdx, spanStartIdx);
-        const nextEnd = Math.max(tapRangeStartIdx, spanEndIdx);
+    // Two-tap selection must work seamlessly even when first or second tap lands inside a highlighted phrase
+    if (tapRangeSelectMode) {
+      const targetIdx = clickedFlatIdx ?? spanStartIdx;
+      if (targetIdx !== undefined) {
+        window.getSelection()?.removeAllRanges();
+        if (floatingSelection) {
+          setFloatingSelection(null);
+        }
+        if (tapRangeStartIdx === null) {
+          setTapRangeStartIdx(targetIdx);
+          return;
+        }
+        if (tapRangeStartIdx === targetIdx) {
+          setTapRangeStartIdx(null);
+          return;
+        }
+        let nextStart = Math.min(tapRangeStartIdx, targetIdx);
+        let nextEnd = Math.max(tapRangeStartIdx, targetIdx);
+        if (nextEnd - nextStart + 1 > 8) {
+          if (targetIdx > tapRangeStartIdx) {
+            nextStart = Math.max(tapRangeStartIdx, targetIdx - 7);
+          } else {
+            nextEnd = Math.min(tapRangeStartIdx, targetIdx + 7);
+          }
+        }
         selectFlatWordRange(nextStart, nextEnd);
         setTapRangeStartIdx(null);
         setTapRangeSelectMode(false);
         return;
       }
     }
-
-    setTapRangeStartIdx(null);
-    setTapRangeSelectMode(false);
 
     let rect = el.getBoundingClientRect();
     if (spanNodes.length > 0) {
@@ -2017,6 +2188,7 @@ export function LessonReader({
       spanId,
       startFlatIdx: spanStartIdx,
       endFlatIdx: spanEndIdx,
+      isProgrammatic: true,
       rect: {
         top: rect.top,
         left: rect.left,
@@ -2799,7 +2971,7 @@ export function LessonReader({
                           ? 'جاري الفحص...'
                           : matchedPhraseCount > 0
                             ? `مفعّل (${matchedPhraseCount})`
-                            : 'مفعّل'
+                            : 'لا توجد عبارات (0)'
                         : 'غير مفعّل'}
                     </span>
                   </button>
@@ -2813,7 +2985,12 @@ export function LessonReader({
                       onClick={() => {
                         setTapRangeSelectMode((prev) => {
                           const next = !prev;
-                          if (!next) setTapRangeStartIdx(null);
+                          setTapRangeStartIdx(null);
+                          if (next) {
+                            window.getSelection()?.removeAllRanges();
+                            setFloatingSelection(null);
+                            setExtendByTapMode(false);
+                          }
                           return next;
                         });
                       }}
@@ -2826,17 +3003,36 @@ export function LessonReader({
                       <span className="font-arabic-cairo">
                         {tapRangeSelectMode
                           ? tapRangeStartIdx !== null
-                            ? 'الآن انقر نهاية العبارة · Tap end'
+                            ? `البداية: «${stripTashkeel(flatArabicTokens[tapRangeStartIdx]?.core || '')}» · انقر النهاية`
                             : 'انقر أول كلمة · Tap start'
                           : 'تحديد بنقرتين · 2-Tap Select'}
                       </span>
                     </button>
+
+                    {tapRangeSelectMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTapRangeStartIdx(null);
+                          setTapRangeSelectMode(false);
+                        }}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-500/20 transition-colors cursor-pointer whitespace-nowrap touch-manipulation"
+                      >
+                        <X className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span className="font-arabic-cairo">إلغاء</span>
+                      </button>
+                    )}
+
                     <p className={`text-[11px] font-medium ${themeStyles.hintText}`}>
-                      {matchedPhraseCount > 0
-                        ? 'انقر أي عبارة مبرزة لتحديدها فوراً · أو فعّل التحديد بنقرتين للكلمات المتجاورة'
+                      {tapRangeSelectMode
+                        ? tapRangeStartIdx !== null
+                          ? 'الآن انقر الكلمة الثانية لتحديد العبارة بينهما (أو انقر البداية لإلغائها)'
+                          : 'انقر الكلمة الأولى لتعيين بداية التحديد'
                         : phrasesLoading
                           ? 'جاري تحليل التراكيب والتعبيرات... · Detecting phrases'
-                          : 'استخدم "تحديد بنقرتين" لاختيار أي عبارة باللمس بسهولة'}
+                          : matchedPhraseCount > 0
+                            ? 'انقر أي عبارة مبرزة لتحديدها فوراً · أو استخدم التحديد بنقرتين'
+                            : 'لا توجد عبارات أو تراكيب مطابقة في هذا النص · يمكنك استخدام التحديد بنقرتين لاختيار أي عبارة'}
                     </p>
                   </div>
                 )}
@@ -2881,11 +3077,19 @@ export function LessonReader({
                 ref={proseContainerRef}
                 dir="rtl"
                 lang="ar"
-                onMouseUp={inspectProseTextSelection}
-                onTouchEnd={() => {
-                  window.setTimeout(inspectProseTextSelection, 60);
+                onMouseUp={() => {
+                  if (!isTapRangeActiveRef.current) {
+                    inspectProseTextSelection();
+                  }
                 }}
-                className={`${arabicFontClass} ${themeStyles.prose} space-y-6 select-text`}
+                onTouchEnd={() => {
+                  if (!isTapRangeActiveRef.current) {
+                    window.setTimeout(inspectProseTextSelection, 60);
+                  }
+                }}
+                className={`${arabicFontClass} ${themeStyles.prose} space-y-6 ${
+                  tapRangeSelectMode || extendByTapMode ? 'select-none!' : 'select-text'
+                }`}
                 style={{
                   fontSize: `${preferences.fontSize}px`,
                   lineHeight: 2.25,
@@ -3100,9 +3304,13 @@ export function LessonReader({
                                             : undefined
                                         }
                                         onClick={(e) => {
-                                          const selected = window.getSelection()?.toString().trim();
-                                          if (selected && selected.length > 0) {
-                                            return;
+                                          const rangeModeOn =
+                                            tapRangeSelectMode || extendByTapMode;
+                                          if (!rangeModeOn) {
+                                            const selected = window.getSelection()?.toString().trim();
+                                            if (selected && selected.length > 0) {
+                                              return;
+                                            }
                                           }
                                           if (phraseMatch) {
                                             e.preventDefault();
@@ -3115,7 +3323,8 @@ export function LessonReader({
                                               e.currentTarget,
                                               phraseMatch.spanId,
                                               phraseMatch.phrase,
-                                              phraseMatch.contextSentence
+                                              phraseMatch.contextSentence,
+                                              flatWordIdx
                                             );
                                             return;
                                           }
@@ -3129,7 +3338,8 @@ export function LessonReader({
                                               e.currentTarget,
                                               phraseMatch.spanId,
                                               phraseMatch.phrase,
-                                              phraseMatch.contextSentence
+                                              phraseMatch.contextSentence,
+                                              flatWordIdx
                                             );
                                             return;
                                           }
@@ -3141,7 +3351,11 @@ export function LessonReader({
                                         onTouchMove={handleWordTouchMove}
                                         onTouchEnd={handleWordTouchEnd}
                                         onTouchCancel={handleWordTouchEnd}
-                                        className={`touch-word-btn inline rounded-lg transition-all duration-150 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${
+                                        className={`${
+                                          tapRangeSelectMode || extendByTapMode
+                                            ? 'select-none! touch-manipulation'
+                                            : 'touch-word-btn'
+                                        } inline rounded-lg transition-all duration-150 cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${
                                           phraseMatch ? 'px-0.5 py-0' : 'px-1.5 py-0.5'
                                         } ${wordHighlightClass}`}
                                       >
@@ -3186,9 +3400,13 @@ export function LessonReader({
                                         )
                                       }
                                       onClick={(e) => {
-                                        const selected = window.getSelection()?.toString().trim();
-                                        if (selected && selected.length > 0) {
-                                          return;
+                                        const rangeModeOn =
+                                          tapRangeSelectMode || extendByTapMode;
+                                        if (!rangeModeOn) {
+                                          const selected = window.getSelection()?.toString().trim();
+                                          if (selected && selected.length > 0) {
+                                            return;
+                                          }
                                         }
                                         e.preventDefault();
                                         e.stopPropagation();
@@ -3203,7 +3421,9 @@ export function LessonReader({
                                           seg.contextSentence
                                         );
                                       }}
-                                      className={`inline cursor-pointer ${groupUnderlineClass}`}
+                                      className={`inline cursor-pointer ${
+                                        tapRangeSelectMode || extendByTapMode ? 'select-none!' : ''
+                                      } ${groupUnderlineClass}`}
                                     >
                                       {seg.tokens.map((gtok) => {
                                         if (gtok.isWhitespace || !gtok.isArabicWord) {
