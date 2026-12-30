@@ -694,7 +694,9 @@ async function getWorkerSupabaseStorageConfig(
   const supabaseUrl = (
     (await resolveWorkerEnvString(env?.SUPABASE_URL)) ||
     (await resolveWorkerEnvString(env?.VITE_SUPABASE_URL))
-  ).replace(/\/+$/, '');
+  )
+    .replace(/\/+$/, '')
+    .replace(/\/storage\/v1$/i, '');
   if (!supabaseUrl) {
     return { cfg: null, debugReason: 'missing-url' };
   }
@@ -704,9 +706,6 @@ async function getWorkerSupabaseStorageConfig(
     (await resolveWorkerEnvString(env?.VITE_SUPABASE_ANON_KEY)) ||
     (await resolveWorkerEnvString(env?.SUPABASE_ANON_KEY));
   const apiKey = serviceKey || anonKey;
-  if (!apiKey) {
-    return { cfg: null, debugReason: 'missing-service-key' };
-  }
 
   return {
     cfg: {
@@ -714,6 +713,7 @@ async function getWorkerSupabaseStorageConfig(
       apiKey,
       hasServiceKey: Boolean(serviceKey),
     },
+    debugReason: apiKey ? undefined : 'missing-service-key',
   };
 }
 
@@ -832,31 +832,37 @@ async function buildCanonicalTtsCacheDescriptor(params: {
 interface SupabaseTtsReadResult {
   audio: { bytes: Uint8Array; contentType: string } | null;
   debugReason: string;
+  matchedPath?: string;
 }
 
-async function readTtsAudioFromSupabaseStorage(
-  cfg: WorkerSupabaseStorageConfig | null,
-  objectPath: string
+const DEFAULT_TTS_STYLE_HINTS = new Set(
+  [
+    'Natural, effortless, fluent Modern Standard Arabic pronunciation of an eloquent native speaker at normal everyday tempo. Articulate every letter and harakah crisply with zero artificial slowdown, ending cleanly in pausal form.',
+    'Fluent, expressive Modern Standard Arabic reading at the natural everyday speaking cadence of an eloquent native speaker—smooth, connected phrasing with accurate diacritics and zero artificial slowdown.',
+    'Calm, deliberate, unhurried Modern Standard Arabic learner pronunciation. Articulate every letter cleanly from start to finish with zero clipping, honoring every Fatha, Kasra, Damma, Shaddah, and Sukun, and ending cleanly on the final consonant without adding trailing case vowels.',
+    'Calm, warm, unhurried Modern Standard Arabic reading for beginners, articulating every word and visible diacritic clearly without rushing.',
+    'Balanced, clear, fluid Modern Standard Arabic pronunciation at a comfortable everyday pace. Articulate every letter and visible diacritic cleanly, ending in pausal form with zero clipping.',
+    'Smooth, warm, articulate Modern Standard Arabic reading at a balanced intermediate pace with natural phrasing and clear diacritics.',
+  ].map((s) => s.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase())
+);
+
+function isBuiltInDefaultTtsStyle(rawStyle: string): boolean {
+  if (!rawStyle) return true;
+  if (/at normal tempo/i.test(rawStyle)) return true;
+  const normalized = rawStyle.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  return DEFAULT_TTS_STYLE_HINTS.has(normalized);
+}
+
+async function fetchStorageObjectBytes(
+  url: string,
+  headers: Record<string, string>,
+  hasServiceKey: boolean,
+  timeoutMs = 3000
 ): Promise<SupabaseTtsReadResult> {
-  if (!cfg) return { audio: null, debugReason: 'missing-url' };
-  const safeKey = sanitizeStorageObjectKey(objectPath);
-  if (!safeKey) return { audio: null, debugReason: 'missing-object-path' };
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const encodedPath = encodeStoragePath(safeKey);
-    const readEndpoint = cfg.hasServiceKey
-      ? `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`
-      : `${cfg.supabaseUrl}/storage/v1/object/public/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`;
-    const headers: Record<string, string> = cfg.hasServiceKey
-      ? {
-          apikey: cfg.apiKey,
-          Authorization: `Bearer ${cfg.apiKey}`,
-        }
-      : {
-          apikey: cfg.apiKey,
-        };
-    const resp = await fetch(readEndpoint, {
+    const resp = await fetch(url, {
       method: 'GET',
       headers,
       signal: controller.signal,
@@ -866,7 +872,7 @@ async function readTtsAudioFromSupabaseStorage(
       if (isSupabaseNotFoundResponse(resp.status, errText)) {
         return { audio: null, debugReason: 'read-404' };
       }
-      if ((resp.status === 401 || resp.status === 403) && !cfg.hasServiceKey) {
+      if ((resp.status === 401 || resp.status === 403) && !hasServiceKey) {
         return { audio: null, debugReason: `read-${resp.status}-no-service-key` };
       }
       if (resp.status === 400) {
@@ -885,7 +891,7 @@ async function readTtsAudioFromSupabaseStorage(
     }
     const rawContentType = resp.headers.get('content-type') || '';
     const contentType = /^audio\//i.test(rawContentType) ? rawContentType : 'audio/wav';
-    return { audio: { bytes, contentType }, debugReason: 'storage-hit' };
+    return { audio: { bytes, contentType }, debugReason: 'read-hit' };
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       return { audio: null, debugReason: 'read-timeout' };
@@ -896,6 +902,74 @@ async function readTtsAudioFromSupabaseStorage(
   }
 }
 
+async function readTtsAudioFromSupabaseStorage(
+  cfg: WorkerSupabaseStorageConfig | null,
+  candidatePaths: string[]
+): Promise<SupabaseTtsReadResult> {
+  if (!cfg || !cfg.supabaseUrl) return { audio: null, debugReason: 'missing-url' };
+
+  const uniquePaths = Array.from(
+    new Set(
+      candidatePaths
+        .map((p) => sanitizeStorageObjectKey(p))
+        .filter((p) => p.length > 0)
+    )
+  );
+  if (uniquePaths.length === 0) {
+    return { audio: null, debugReason: 'missing-object-path' };
+  }
+
+  let primaryFailure = 'read-404';
+  for (let i = 0; i < uniquePaths.length; i += 1) {
+    const safeKey = uniquePaths[i];
+    const encodedPath = encodeStoragePath(safeKey);
+    const publicUrl = `${cfg.supabaseUrl}/storage/v1/object/public/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`;
+
+    // Always try the direct public bucket URL first (works even without service/anon keys)
+    const publicRes = await fetchStorageObjectBytes(publicUrl, {}, cfg.hasServiceKey, 2800);
+    if (publicRes.audio) {
+      return { ...publicRes, debugReason: 'read-hit', matchedPath: safeKey };
+    }
+
+    let lastFailure = publicRes.debugReason;
+
+    // Fallback to authenticated endpoint when a key is available (covers private buckets)
+    if (cfg.apiKey && (cfg.hasServiceKey || publicRes.debugReason !== 'read-404')) {
+      const authUrl = `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`;
+      const authRes = await fetchStorageObjectBytes(
+        authUrl,
+        {
+          apikey: cfg.apiKey,
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        cfg.hasServiceKey,
+        2800
+      );
+      if (authRes.audio) {
+        return { ...authRes, debugReason: 'read-hit', matchedPath: safeKey };
+      }
+      lastFailure = authRes.debugReason;
+    }
+
+    if (i === 0) {
+      primaryFailure = lastFailure;
+    } else if (primaryFailure === 'read-404' && lastFailure !== 'read-404') {
+      primaryFailure = lastFailure;
+    }
+
+    // Don't waste extra round-trips probing alternate keys on hard auth/timeout errors
+    if (
+      lastFailure.startsWith('read-401') ||
+      lastFailure.startsWith('read-403') ||
+      lastFailure === 'read-timeout'
+    ) {
+      return { audio: null, debugReason: lastFailure };
+    }
+  }
+
+  return { audio: null, debugReason: primaryFailure };
+}
+
 async function uploadTtsAudioToSupabaseStorage(
   cfg: WorkerSupabaseStorageConfig | null,
   missingReason: string | undefined,
@@ -903,7 +977,8 @@ async function uploadTtsAudioToSupabaseStorage(
   bytes: Uint8Array,
   contentType: string
 ): Promise<string> {
-  if (!cfg) return missingReason || 'missing-url';
+  if (!cfg || !cfg.supabaseUrl) return missingReason || 'missing-url';
+  if (!cfg.apiKey) return missingReason || 'missing-service-key';
   const safeKey = sanitizeStorageObjectKey(objectPath);
   if (!safeKey) return 'missing-object-path';
   if (bytes.byteLength <= 44) return 'audio-too-short';
@@ -1279,7 +1354,7 @@ async function handleWorkerTtsRequest(
 
   const rawStyle = typeof sourceObj.style === 'string' ? sourceObj.style.trim() : '';
   const hasExplicitCustomStyle =
-    Boolean(rawStyle) && !/at normal tempo/i.test(rawStyle);
+    Boolean(rawStyle) && !isBuiltInDefaultTtsStyle(rawStyle);
   const styleHint = hasExplicitCustomStyle
     ? rawStyle.slice(0, 260)
     : pace === 'natural'
@@ -1322,6 +1397,30 @@ async function handleWorkerTtsRequest(
   const cacheKey = cacheDescriptor.l1Key;
   const storageObjectPath = cacheDescriptor.storagePath;
 
+  // Build deduplicated read candidates to match both canonical `tts/<hash>.wav` and
+  // any previously uploaded legacy style/level object keys without changing the upload key.
+  const storageCandidatePaths: string[] = [
+    storageObjectPath,
+    `tts/${level}/${cacheDescriptor.hashHex}.${audioFormat}`,
+  ];
+  if (rawStyle && !hasExplicitCustomStyle && !/at normal tempo/i.test(rawStyle)) {
+    const legacyStyleDescriptor = await buildCanonicalTtsCacheDescriptor({
+      text: cleanText,
+      level,
+      mode,
+      pace,
+      speed: rawRate,
+      model: ttsPrimaryModel,
+      voice: ttsVoice,
+      style: rawStyle.slice(0, 260),
+      format: audioFormat,
+    });
+    storageCandidatePaths.push(
+      legacyStyleDescriptor.storagePath,
+      `tts/${level}/${legacyStyleDescriptor.hashHex}.${audioFormat}`
+    );
+  }
+
   // 1. Always read from Supabase Storage (`qalam-tts-cache`) FIRST before cooldown or Gemini
   const { cfg: supabaseStorageCfg, debugReason: storageConfigMissingReason } =
     await getWorkerSupabaseStorageConfig(env);
@@ -1330,7 +1429,7 @@ async function handleWorkerTtsRequest(
     try {
       const storageLookup = await readTtsAudioFromSupabaseStorage(
         supabaseStorageCfg,
-        storageObjectPath
+        storageCandidatePaths
       );
       storageReadDebug = storageLookup.debugReason;
       if (storageLookup.audio) {
@@ -1340,8 +1439,15 @@ async function handleWorkerTtsRequest(
           storageLookup.audio.contentType,
           'gemini',
           'public, max-age=86400',
-          { cacheStatus: 'HIT', cacheDebug: 'storage-hit' }
+          { cacheStatus: 'HIT', cacheDebug: 'read-hit' }
         );
+      }
+      if (
+        storageReadDebug === 'read-404' &&
+        hasExplicitCustomStyle &&
+        rawStyle.length > 0
+      ) {
+        storageReadDebug = 'key-mismatch';
       }
     } catch {
       storageReadDebug = 'read-error';
