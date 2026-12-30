@@ -970,6 +970,32 @@ async function readTtsAudioFromSupabaseStorage(
   return { audio: null, debugReason: primaryFailure };
 }
 
+function normalizeTtsUploadContentType(rawContentType: string, safeKey: string): string {
+  const base = (rawContentType || '').split(';')[0].trim().toLowerCase();
+  if (base === 'audio/wav' || base === 'audio/mpeg' || base === 'audio/ogg') {
+    return base;
+  }
+  if (base === 'audio/x-wav' || base === 'audio/wave') {
+    return 'audio/wav';
+  }
+  if (safeKey.endsWith('.mp3')) return 'audio/mpeg';
+  if (safeKey.endsWith('.ogg')) return 'audio/ogg';
+  return 'audio/wav';
+}
+
+function isSupabaseDuplicateResponse(status: number, rawText: string): boolean {
+  if (status === 409) return true;
+  if (status === 400 && rawText) {
+    if (/"statusCode"\s*:\s*"?409"?/i.test(rawText)) return true;
+    if (/duplicate|already\s*exists|resource\s*already\s*exists/i.test(rawText)) return true;
+  }
+  return false;
+}
+
+function isSupabaseMimeErrorResponse(rawText: string): boolean {
+  return Boolean(rawText && /mime|content[-_\s]*type|invalid_mime_type|not supported/i.test(rawText));
+}
+
 async function uploadTtsAudioToSupabaseStorage(
   cfg: WorkerSupabaseStorageConfig | null,
   missingReason: string | undefined,
@@ -986,44 +1012,96 @@ async function uploadTtsAudioToSupabaseStorage(
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const encodedPath = encodeStoragePath(safeKey);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
-  try {
-    const resp = await fetch(
-      `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`,
-      {
-        method: 'POST',
+  const uploadUrl = `${cfg.supabaseUrl}/storage/v1/object/${SUPABASE_TTS_CACHE_BUCKET}/${encodedPath}`;
+  const normalizedMime = normalizeTtsUploadContentType(contentType, safeKey);
+
+  const attemptUpload = async (
+    method: 'POST' | 'PUT',
+    mime: string
+  ): Promise<{ ok: boolean; status: number; errText: string; timedOut?: boolean }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const resp = await fetch(uploadUrl, {
+        method,
         headers: {
           apikey: cfg.apiKey,
           Authorization: `Bearer ${cfg.apiKey}`,
-          'Content-Type': contentType,
+          'Content-Type': mime,
           'x-upsert': 'true',
           'cache-control': '31536000',
         },
         body: copy.buffer,
         signal: controller.signal,
+      });
+      if (resp.ok) {
+        return { ok: true, status: resp.status, errText: '' };
       }
-    );
-    if (resp.ok) {
-      return 'ok';
+      const errText = await resp.text().catch(() => '');
+      return { ok: false, status: resp.status, errText };
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return { ok: false, status: 0, errText: '', timedOut: true };
+      }
+      return { ok: false, status: -1, errText: '' };
+    } finally {
+      clearTimeout(timer);
     }
-    const errText = await resp.text().catch(() => '');
-    if ((resp.status === 401 || resp.status === 403) && !cfg.hasServiceKey) {
-      return `upload-${resp.status}-no-service-key`;
-    }
-    if (resp.status === 400) {
-      const detail = formatSupabaseErrorDetail(errText);
-      return detail ? `upload-400:${detail}` : 'upload-400';
-    }
-    return `upload-${resp.status}`;
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      return 'upload-timeout';
-    }
-    return 'upload-error';
-  } finally {
-    clearTimeout(timer);
+  };
+
+  let res = await attemptUpload('POST', normalizedMime);
+  if (res.ok) return 'ok';
+  if (res.timedOut) return 'upload-timeout';
+  if (res.status === -1) return 'upload-error';
+  if ((res.status === 401 || res.status === 403) && !cfg.hasServiceKey) {
+    return `upload-${res.status}-no-service-key`;
   }
+
+  // Handle already-existing object or strict POST upsert rejection via PUT retry
+  if (res.status === 409 || res.status === 400) {
+    const wasDuplicate = isSupabaseDuplicateResponse(res.status, res.errText);
+    const wasMimeError = isSupabaseMimeErrorResponse(res.errText);
+
+    if (wasDuplicate) {
+      const putRes = await attemptUpload('PUT', normalizedMime);
+      if (putRes.ok || isSupabaseDuplicateResponse(putRes.status, putRes.errText)) {
+        return 'ok';
+      }
+      res = putRes;
+    } else if (wasMimeError) {
+      const fallbackMimes =
+        normalizedMime === 'audio/wav'
+          ? ['audio/x-wav', 'application/octet-stream']
+          : ['application/octet-stream'];
+      for (const altMime of fallbackMimes) {
+        const mimeRes = await attemptUpload('POST', altMime);
+        if (mimeRes.ok || isSupabaseDuplicateResponse(mimeRes.status, mimeRes.errText)) {
+          return 'ok';
+        }
+        res = mimeRes;
+        if (res.timedOut || res.status === -1 || res.status === 401 || res.status === 403) {
+          break;
+        }
+      }
+    } else {
+      const putRes = await attemptUpload('PUT', normalizedMime);
+      if (putRes.ok || isSupabaseDuplicateResponse(putRes.status, putRes.errText)) {
+        return 'ok';
+      }
+      res = putRes;
+    }
+  }
+
+  if (res.timedOut) return 'upload-timeout';
+  if (res.status === -1) return 'upload-error';
+  if ((res.status === 401 || res.status === 403) && !cfg.hasServiceKey) {
+    return `upload-${res.status}-no-service-key`;
+  }
+  if (res.status === 400) {
+    const detail = formatSupabaseErrorDetail(res.errText);
+    return detail ? `upload-400:${detail}` : 'upload-400';
+  }
+  return `upload-${res.status}`;
 }
 
 function extractInteractionsAudio(outer: unknown): { data: string; mimeType?: string } | null {
