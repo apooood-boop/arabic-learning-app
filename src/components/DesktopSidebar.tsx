@@ -142,102 +142,90 @@ export function DesktopSidebar({
         isCollapsed ? 'w-[74px]' : 'w-64'
       }`}
     >
-      {/* Top Collapse / Expand Control */}
-      <div
-        className={`flex items-center border-b border-[#DCE5D3] px-3 py-2.5 ${
-          isCollapsed ? 'justify-center' : 'justify-between gap-2'
-        }`}
-      >
-        {!isCollapsed && (
-          <div className="min-w-0">
-            <p
-              dir="rtl"
-              lang="ar"
-              className="font-arabic-cairo text-xs font-bold text-[#2D3B22] truncate"
-            >
-              الأقسام الرئيسية
-            </p>
-            <p className="text-[10px] font-medium text-[#5A6552] truncate">
-              Main Sections
-            </p>
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setIsCollapsed((prev) => !prev)}
-          aria-expanded={!isCollapsed}
-          aria-label={
-            isCollapsed
-              ? 'توسيع القائمة الجانبية · Expand sidebar'
-              : 'طي القائمة الجانبية · Collapse sidebar'
-          }
-          title={
-            isCollapsed
-              ? 'توسيع القائمة الجانبية · Expand sidebar'
-              : 'طي القائمة الجانبية · Collapse sidebar'
-          }
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#DCE5D3] bg-white text-[#2D3B22] shadow-2xs hover:border-[#3E522D]/50 hover:bg-[#EEF2E9] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338]"
-        >
-          {isCollapsed ? (
-            <PanelLeftOpen className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
-          ) : (
-            <PanelLeftClose className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
-          )}
-        </button>
-      </div>
-
       {/* Scrollable Navigation Links */}
       <nav
         aria-label="Workspace sections"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-1.5"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-2.5 space-y-1.5"
       >
-        {/* Home */}
-        <button
-          type="button"
-          onClick={onSelectHome}
-          aria-current={isHomeActive ? 'page' : undefined}
-          title="الرئيسية · Home"
-          className={`group flex w-full items-center rounded-xl transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${
-            isCollapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-2.5 px-3 py-2.5'
-          } ${
-            isHomeActive
-              ? 'bg-[#2D3B22] text-[#FAFBF8] shadow-xs'
-              : 'text-[#2D3B22] hover:bg-[#E7EDE0]'
+        {/* First Row: Home Overview + independent Collapse / Expand control */}
+        <div
+          className={`flex items-center gap-1.5 ${
+            isCollapsed ? 'flex-col' : 'flex-row'
           }`}
         >
-          <span className="flex items-center gap-2.5 min-w-0">
-            <Home
-              className={`h-4.5 w-4.5 shrink-0 ${
-                isHomeActive ? 'text-[#FACC15]' : 'text-[#3E522D]'
-              }`}
-              aria-hidden="true"
-            />
-            {!isCollapsed && (
-              <span className="flex flex-col items-start min-w-0">
-                <span
-                  dir="rtl"
-                  lang="ar"
-                  className={`font-arabic-cairo text-[13px] font-bold leading-tight truncate ${
-                    isHomeActive ? 'text-[#FEF08A]' : 'text-[#1F2718]'
-                  }`}
-                >
-                  الرئيسية
+          <button
+            type="button"
+            onClick={onSelectHome}
+            aria-current={isHomeActive ? 'page' : undefined}
+            title="الرئيسية · Home Overview"
+            className={`group flex items-center rounded-xl transition-all cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${
+              isCollapsed
+                ? 'h-10 w-10 justify-center p-0 order-2'
+                : 'flex-1 min-w-0 justify-between gap-2 px-3 py-2'
+            } ${
+              isHomeActive
+                ? 'bg-[#2D3B22] text-[#FAFBF8] shadow-xs'
+                : 'text-[#2D3B22] hover:bg-[#E7EDE0]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Home
+                className={`h-4.5 w-4.5 shrink-0 ${
+                  isHomeActive ? 'text-[#FACC15]' : 'text-[#3E522D]'
+                }`}
+                aria-hidden="true"
+              />
+              {!isCollapsed && (
+                <span className="flex flex-col items-start min-w-0">
+                  <span
+                    dir="rtl"
+                    lang="ar"
+                    className={`font-arabic-cairo text-[13px] font-bold leading-tight truncate ${
+                      isHomeActive ? 'text-[#FEF08A]' : 'text-[#1F2718]'
+                    }`}
+                  >
+                    الرئيسية
+                  </span>
+                  <span
+                    className={`text-[10px] leading-tight truncate ${
+                      isHomeActive ? 'text-[#DCE5D3]' : 'text-[#5A6552]'
+                    }`}
+                  >
+                    Home Overview
+                  </span>
                 </span>
-                <span
-                  className={`text-[10px] leading-tight truncate ${
-                    isHomeActive ? 'text-[#DCE5D3]' : 'text-[#5A6552]'
-                  }`}
-                >
-                  Home Overview
-                </span>
-              </span>
+              )}
+            </span>
+            {!isCollapsed && isHomeActive && (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
             )}
-          </span>
-          {!isCollapsed && isHomeActive && (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" aria-hidden="true" />
-          )}
-        </button>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsCollapsed((prev) => !prev)}
+            aria-expanded={!isCollapsed}
+            aria-label={
+              isCollapsed
+                ? 'توسيع القائمة الجانبية · Expand sidebar'
+                : 'طي القائمة الجانبية · Collapse sidebar'
+            }
+            title={
+              isCollapsed
+                ? 'توسيع القائمة الجانبية · Expand sidebar'
+                : 'طي القائمة الجانبية · Collapse sidebar'
+            }
+            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#DCE5D3] bg-white text-[#2D3B22] shadow-2xs hover:border-[#3E522D]/50 hover:bg-[#EEF2E9] transition-colors cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A338] ${
+              isCollapsed ? 'order-1' : ''
+            }`}
+          >
+            {isCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4 text-[#2D3B22]" aria-hidden="true" />
+            )}
+          </button>
+        </div>
 
         {/* Lessons + Quick Level Switcher */}
         <div
